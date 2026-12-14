@@ -246,7 +246,13 @@ def check():
         patch.object(mw.col, "sync_status", return_value=SyncStatus()),
         patch.object(mw.media_syncer, "start_monitoring"),
     ):
+        view.setFixedWidth(720)
+        pump(200)
+        js("""window.syncGeometry=()=>Array.from(document.querySelectorAll('.tabs button'),b=>[b.offsetLeft,b.offsetWidth]);window.beforeSync=JSON.stringify(syncGeometry())""")
         click("[data-view=Sync]")
+        assert js("JSON.stringify(syncGeometry())===beforeSync")
+        view.setMaximumWidth(16777215)
+        view.setMinimumWidth(0)
         assert (
             js("getComputedStyle(document.querySelector('.syncing svg')).animationName")
             == "rotate"
@@ -260,6 +266,7 @@ def check():
         done.set()
         pump(650)
         assert not addon.syncing and mw.menuBar().isEnabled()
+        assert mw.web.isHidden() and mw.bottomWeb.isHidden()
         assert (
             js("document.querySelector('[data-field]').textContent") == "Unsaved draft"
         )

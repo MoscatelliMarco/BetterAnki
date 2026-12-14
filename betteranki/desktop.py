@@ -215,7 +215,8 @@ class BetterAnki(QObject):
     def deck_rendered(self, browser):
         # AnkiWebView.setHtml() explicitly calls show() after every redraw.
         if self.open and mw.state == "deckBrowser":
-            browser.web.setVisible(False)
+            browser.web.hide()
+            mw.bottomWeb.hide()
 
     def state(self, new, old):
         if not self.open:

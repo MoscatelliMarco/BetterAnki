@@ -502,9 +502,7 @@ button:disabled {
   .tools {
     margin-inline: 4px;
   }
-  .nav .tabs .syncing {
-    gap: 2px;
-  }
+
   .qnum {
     font-size: min(7cqw, 29px);
   }

@@ -36,7 +36,6 @@
   opacity: 1;
 }
 .nav .tabs .syncing svg {
-  display: block;
   animation: rotate 1s linear infinite;
 }
 @keyframes rotate {
@@ -84,7 +83,7 @@
     font-size: clamp(11px, 3.35cqw, 14px);
     gap: 3px;
   }
-  .nav .tabs .syncing svg {
+  .nav .tabs [data-view="Sync"] svg {
     width: 13px;
   }
   .nav {
@@ -104,7 +103,7 @@
   }
 }
 @container (max-width:790px) {
-  .nav .tabs .syncing svg {
+  .nav .tabs [data-view="Sync"] svg {
     display: block;
   }
 }
