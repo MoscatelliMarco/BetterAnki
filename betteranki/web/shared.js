@@ -69,6 +69,7 @@ const italian = {
   "Includes subdecks, grouped by current deck.": "Include i sottomazzi in base al mazzo attuale.",
   "All decks includes reviews of deleted cards.": "Il totale include i ripassi delle carte eliminate.",
   "Note type": "Tipo di nota",
+  "Remove tag": "Rimuovi etichetta",
   Tags: "Etichette",
   "Separate tags with spaces": "Separa le etichette con spazi",
   Close: "Chiudi",

@@ -176,9 +176,12 @@ def check():
     js(
         """document.querySelectorAll('[data-field]').forEach((el,i)=>{el.innerText='New field '+i;el.dispatchEvent(new Event('input',{bubbles:true}))})"""
     )
+    js("""let tags=document.querySelector('#tags');tags.value='Course::Math tmp COURSE::Math final';tags.dispatchEvent(new Event('input',{bubbles:true}))""")
+    assert js("document.querySelectorAll('.tagChip').length") == 2
+    click("[data-remove-tag=tmp]")
     click("[data-save]", wait=600)
 
-    assert mw.col.find_cards('"New field 0" "deck:Knowledge Base::SWE::Python"')
+    assert mw.col.find_cards('"New field 0" "deck:Knowledge Base::SWE::Python" tag:Course::Math tag:final -tag:tmp')
     click("[data-view=Browse]", wait=500)
     shot("browse")
     click("aside .twisty")

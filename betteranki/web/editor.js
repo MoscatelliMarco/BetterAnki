@@ -214,15 +214,66 @@ function editorHTML() {
      (v, i) => `<div class="field"><label id="label${i}">${esc(m.fields[i])}</label>${fieldHTML(v, i)}</div>`
    )
    .join("")}
- <label class="field">${t("Tags")}<input id="tags" value="${esc(edit.tags)}" placeholder="${t(
+ <div class="field"><label for="tags">${t(
+   "Tags"
+ )}</label><div class="tagBox"><span class="tagList">${tagChips()}</span>
+ <input id="tags" value="${esc(edit.tagDraft || "")}" placeholder="${t(
     "Separate tags with spaces"
-  )}"></label>
+  )}"></div></div>
  <div class="line"><button class="flagBtn" ${add ? 'data-view="Decks"' : "data-reload"}>${t(
     add ? "Close" : "Reload"
   )}</button><button class="primary" data-save>${t(add ? "Add note" : "Save changes")}${ic(
     add ? "plus" : "right"
   )}</button></div></div>`;
 }
+function tagChips() {
+  return edit.tags
+    .split(/\s+/)
+    .filter(Boolean)
+    .map(
+      tag =>
+        `<span class="tagChip">${esc(tag)}<button type="button" data-remove-tag="${esc(tag)}" aria-label="${t(
+          "Remove tag"
+        )} ${esc(tag)}">×</button></span>`
+    )
+    .join("");
+}
+function collectTags(input, finish = false) {
+  const parts = input.value.split(/\s+/);
+  const draft = finish ? "" : parts.pop();
+  const tags = edit.tags.split(/\s+/).filter(Boolean);
+  const seen = new Set(tags.map(tag => tag.toLowerCase()));
+  for (const tag of parts) {
+    if (tag && !seen.has(tag.toLowerCase())) {
+      tags.push(tag);
+      seen.add(tag.toLowerCase());
+    }
+  }
+  edit.tags = tags.join(" ");
+  edit.tagDraft = draft;
+  if (input.value !== draft) input.value = draft;
+  if (parts.length) $(".tagList").innerHTML = tagChips();
+}
+document.addEventListener("click", e => {
+  const button = e.target.closest("[data-remove-tag]");
+  if (!button) return;
+  edit.tags = edit.tags
+    .split(" ")
+    .filter(tag => tag !== button.dataset.removeTag)
+    .join(" ");
+  dirty = true;
+  $(".tagList").innerHTML = tagChips();
+  $("#tags").focus();
+});
+document.addEventListener("keydown", e => {
+  if (e.target.id === "tags" && !e.isComposing && e.key === "Enter" && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault();
+    collectTags(e.target, true);
+  }
+});
+document.addEventListener("compositionend", e => {
+  if (e.target.id === "tags") collectTags(e.target);
+});
 function addPage() {
   return `<div class="page addpage"><div class="line"><h1>${t(
     "Add"
@@ -232,6 +283,7 @@ function addPage() {
 }
 async function saveNote() {
   if (!edit || saving) return;
+  collectTags($("#tags"), true);
   saving = true;
   $(".editor").inert = true;
   const adding = !edit.id;
@@ -289,7 +341,8 @@ document.addEventListener("input", e => {
     edit.fields[+el.dataset.field] = el.isContentEditable ? el.innerHTML : el.value;
     dirty = true;
   } else if (el.id === "tags") {
-    edit.tags = el.value;
+    if (e.isComposing) edit.tagDraft = el.value;
+    else collectTags(el);
     dirty = true;
   } else if (el.matches(".filterQuery")) {
     filters.query = el.value;

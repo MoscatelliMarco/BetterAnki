@@ -649,8 +649,8 @@ button:disabled {
   color: var(--red);
 }
 #swiss .editor [data-save] {
-  background: var(--fg);
-  color: var(--bg);
+  background: var(--press);
+  color: var(--pressTxt);
 }
 #swiss .editor [data-save] svg {
   color: inherit;
@@ -752,5 +752,56 @@ button:disabled {
   }
   .nav {
     height: 54px;
+  }
+}
+
+#swiss .editor .flagBtn {
+  background: transparent;
+  color: var(--sub);
+}
+#swiss .editor .flagBtn:is(:hover, :focus-visible) {
+  color: var(--fg);
+  opacity: 1;
+}
+.tagBox {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  background: var(--cardbg);
+}
+.tagBox:focus-within {
+  border-color: var(--hot);
+}
+.tagList {
+  display: contents;
+}
+.tagChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  color: var(--fg);
+  font-size: 13px;
+}
+.tagChip button {
+  color: var(--sub);
+  padding: 2px 4px;
+}
+.tagBox #tags {
+  flex: 1 1 145px;
+  min-width: 0;
+  padding: 3px 0;
+  border: 0;
+  outline: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .editor .flagBtn {
+    transition: color 140ms ease;
   }
 }
