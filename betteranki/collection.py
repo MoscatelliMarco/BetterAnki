@@ -123,6 +123,7 @@ def snapshot(col, recent):
         for m in col.models.all_names_and_ids()
     ]
     return dict(
+        revision=col.db.scalar("select mod from col"),
         tree=tree,
         recent=recent,
         current=str(col.decks.get_current_id()),

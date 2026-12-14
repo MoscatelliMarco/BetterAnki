@@ -4,6 +4,7 @@ let screen = "Decks",
   seq = 0,
   timer,
   streak = 0;
+let dashboardSignature;
 const waiting = new Map();
 function rpc(action, params = {}) {
   return new Promise((resolve, reject) => {
@@ -346,7 +347,13 @@ window.BA = {
     else p?.resolve(value);
   },
   update(snapshot) {
+    const { revision, ...dashboard } = snapshot;
+    const signature = JSON.stringify(dashboard);
+    const sameDashboard = signature === dashboardSignature;
+    const sameRevision = revision === data?.revision;
     data = snapshot;
+    dashboardSignature = signature;
+    if (sameDashboard && (sameRevision || !["Browse", "Stats"].includes(screen))) return;
     indexTree();
     streak = streaks(series(data.history, 0))[0];
     if (!decks.has(filters.deck)) filters.deck = "";
