@@ -493,7 +493,7 @@ button:disabled {
   .settings .github svg:last-child {
     display: none;
   }
-  .decktable .head .search input:focus {
+  .decktable .head .search input:is(:focus, :not(:placeholder-shown)) {
     width: 135px;
   }
   .details .score {
@@ -799,6 +799,12 @@ button:disabled {
   outline: 0;
 }
 @media (prefers-reduced-motion: no-preference) {
+  .decktable .search input {
+    transition: width 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .decktable .search {
+    transition: box-shadow 180ms ease;
+  }
   .editor .flagBtn {
     transition: color 140ms ease;
   }
