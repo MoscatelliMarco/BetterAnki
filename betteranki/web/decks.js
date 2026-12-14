@@ -47,9 +47,9 @@ function shortcuts() {
   return `<section class="recent"><h3>${ic("clock")}${t("Recent")}</h3><div class="items">${recent
     .map(
       d =>
-        `<button class="go" data-start="${d.id}" title="${esc(pathOf(d.id))}">${geometric(
-          d.art
-        )}<span>${esc(leaf(d.id))}</span><b>${fmt(d.counts[0])} ${t("due")}</b>${ic("up")}</button>`
+        `<button class="go" data-start="${d.id}" title="${esc(pathOf(d.id))}">${geometric(d.art)}<span>${esc(
+          leaf(d.id)
+        )}</span><b>${fmt(d.counts[0])} ${t("due")}</b>${ic("up")}</button>`
     )
     .join("")}</div></section>`;
 }
@@ -91,8 +91,7 @@ function treeRows(kind, expanded, filter = "", selected = "") {
   return roots.map(d => row(d, 0)).join("") || '<div class="empty">' + t("No decks found") + "</div>";
 }
 function home() {
-  return `<div class="page home">${today() +
-    shortcuts()}<section class="decktable"><div class="head"><h2>${t(
+  return `<div class="page home">${today() + shortcuts()}<section class="decktable"><div class="head"><h2>${t(
     "All decks"
   )}</h2><label class="search">${ic("search")}<input type="search" placeholder="${t(
     "Find a deck"
@@ -101,10 +100,10 @@ function home() {
    .map((name, i) => `<span class="${i === 1 ? "total" : ""}">${t(name)}</span>`)
    .join("")}</div>
  <div class="rows">${treeRows("home", opened, query)}</div></section>
- <div class="tools"><button data-native="create">${ic("plus")}${t(
+ <div class="tools"><button data-create-deck>${ic("plus")}${t(
     "Create deck"
-  )}</button><button data-native="import">${t("Import")}${ic("up")}</button></div>
- <section class="bottomStats">${activity(series(data.history, 322))}</section></div>`;
+  )}</button><button data-native="import">${t("Import")}${ic("import")}</button></div>
+ <section class="bottomStats">${activity(series(data.history, homePeriod, historyEnd.Decks))}</section></div>`;
 }
 function picker(kind, id) {
   return `<button class="pick" data-picker="${kind}" title="${esc(pathOf(id))}">${ic("stack")}<span>${esc(
@@ -120,7 +119,7 @@ function pickDeck(kind) {
   const dlg = $("#popup");
   dlg.innerHTML = `<div class="line"><h3>${t("Choose deck")}</h3><button data-dismiss aria-label="${t(
     "Close"
-  )}">×</button></div>
+  )}">${ic("close")}</button></div>
  <label class="lookup">${ic("search")}<input type="search" id="lookup" placeholder="${t(
     "Search deck or subdeck"
   )}"></label><div class="options"></div>`;
@@ -151,4 +150,30 @@ function toggleTree(el) {
   if (dialog) drawPicker();
   else if (side) drawSidebar();
   else $(".rows").innerHTML = treeRows("home", opened);
+}
+
+function newDeckDialog() {
+  const dlg = $("#popup");
+  dlg.innerHTML = `<form class="newDeck"><h3>${t("Create deck")}</h3>
+    <label class="field">${t("New deck name")}<input name="name" required value="${esc(
+    decks.get(data.current)?.name || ""
+  )}"></label>
+    <div class="actions"><button type="button" data-dismiss>${t(
+      "Cancel"
+    )}</button><button class="primary">${t("Create deck")}</button></div></form>`;
+  const form = dlg.firstElementChild;
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const name = form.elements.name.value.trim();
+    if (!name || form.inert) return;
+    form.inert = true;
+    try {
+      await rpc("createDeck", { name });
+      dlg.close();
+    } finally {
+      form.inert = false;
+    }
+  };
+  dlg.showModal();
+  form.elements.name.select();
 }

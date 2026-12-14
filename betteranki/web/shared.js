@@ -6,6 +6,11 @@ const esc = v =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 const italian = {
+  Reset: "Ripristina",
+  Clear: "Pulisci",
+  Strikethrough: "Barrato",
+  "New deck name": "Nome del nuovo mazzo",
+  "Search between {n} cards, notes or tags": "Cerca tra {n} carte, note o etichette",
   Decks: "Mazzi",
   Add: "Aggiungi",
   Browse: "Sfoglia",
@@ -40,10 +45,12 @@ const italian = {
   "7-day recall": "Ricordo a 7 giorni",
   Less: "Meno",
   More: "Altro",
-  "Last 7 days": "Ultimi 7 giorni",
-  "Last 28 days": "Ultimi 28 giorni",
-  "Last 90 days": "Ultimi 90 giorni",
-  "Last year": "Ultimo anno",
+  "Weekly": "Settimanale",
+  "Monthly": "Mensile",
+  "Trimestral": "Trimestrale",
+  "Yearly": "Annuale",
+  "Anki browser": "Browser Anki",
+  "Numbered list": "Elenco numerato",
   All: "Tutto",
   "Study time": "Tempo di studio",
   "Review recall": "Ricordo",
@@ -93,7 +100,7 @@ const italian = {
   Preview: "Anteprima",
   "Edit source": "Modifica sorgente",
   "Sync failed": "Sincronizzazione non riuscita",
-  "Contribute on GitHub": "Contribuisci su GitHub",
+  "Star on GitHub": "Metti una stella su GitHub",
   Filters: "Filtri",
   "No matching cards": "Nessuna carta trovata",
   "Select a card": "Seleziona una carta",
@@ -136,35 +143,73 @@ const italian = {
   Continue: "Continua",
   "More actions": "Altre azioni"
 };
-const t = s => (prefs.it ? italian[s] ?? s : s);
-const locale = () => (prefs.it ? "it-IT" : "en-GB");
+const t = s => (prefs.it ? italian : translations[prefs.lang])?.[s] ?? s;
+const locale = () => (prefs.lang === "en" ? "en-GB" : prefs.lang);
 const fmt = n => n.toLocaleString(locale());
 const ratings = () => ["Again", "Hard", "Good", "Easy"].map(t);
 const dayCount = n => fmt(n) + " " + t(n === 1 ? "day" : "days");
-function nav(active, streak, busy) {
+function nav(active) {
   const actions = ["Decks", "Add", "Browse", "Stats", "Sync"];
-  return `<div class="nav"><button data-view="Settings" class="brand ${
+  return `<div class="nav"><button data-view="${active === "Settings" ? "Decks" : "Settings"}" class="brand ${
     active === "Settings" ? "is-settings" : ""
-  }" aria-label="${t("Settings")}"><span class="brandMark"><img alt="" src="${
-    prefs.icons[prefs.dark ? "dark" : "light"]
-  }">${ic("settings")}</span><span class="brandText"><span>Anki</span><span>${t(
-    "Settings"
-  )}</span></span></button>
+  }" aria-label="${
+    active === "Settings" ? "Anki" : t("Settings")
+  }"><span class="brandMark"><img alt="" src="${prefs.icons[prefs.dark ? "dark" : "light"]}">${ic(
+    "settings"
+  )}</span><span class="brandText"><span>Anki</span><span>${t("Settings")}</span></span></button>
  <div class="tabs">${actions
    .map(
      (name, i) =>
-       `<button data-view="${name}" aria-label="${t(name)}" class="${name === active ? "on" : ""} ${
-         name === "Sync" && busy ? "syncing" : ""
-       }" title="${t(name)}">${ic(["stack", "plus", "search", "stats", "sync"][i])}<span>${t(
+       `<button data-view="${name}" aria-label="${t(name)}" class="${name === active ? "on" : ""}" title="${t(name)}">${ic(["stack", "plus", "search", "stats", "sync"][i])}<span>${t(
          name
        )}</span></button>`
    )
    .join("")}</div>
- <div class="flex streak">${flame}<span>${fmt(streak)}<span class="suffix">${
-    prefs.it ? (streak === 1 ? " giorno di fila" : " giorni di fila") : "-day streak"
-  }</span></span></div></div>`;
+ <div class="flex streak">${flame}<span></span></div></div>`;
+}
+let navKey;
+function updateNav(active, streak, busy) {
+  const key = [prefs.lang, prefs.dark].join("/");
+  if (key !== navKey) {
+    $(".nav")?.remove();
+    $("#swiss").insertAdjacentHTML("afterbegin", nav(active));
+    navKey = key;
+  }
+  const brand = $(".brand");
+  brand.classList.toggle("is-settings", active === "Settings");
+  brand.dataset.view = active === "Settings" ? "Decks" : "Settings";
+  brand.setAttribute("aria-label", active === "Settings" ? "Anki" : t("Settings"));
+  document.querySelectorAll(".tabs button").forEach(button =>
+    button.classList.toggle("on", button.dataset.view === active)
+  );
+  $(".streak span").textContent = fmt(streak);
+  $(".streak").title = t("Current streak") + " · " + dayCount(streak);
+  showSync(busy);
+}
+let syncColorUntil = 0, syncColorTimer, syncActive = false;
+function showSync(active) {
+  const button = $('.tabs [data-view="Sync"]');
+  if (!button) return;
+  // Only extend the visual state. Never delay collection access or the next sync.
+  if (active && !syncActive) syncColorUntil = performance.now() + 250;
+  syncActive = active;
+  clearTimeout(syncColorTimer);
+  const remaining = syncColorUntil - performance.now();
+  button.classList.toggle("syncing", active || remaining > 0);
+  if (!active && remaining > 0)
+    syncColorTimer = setTimeout(() => button.classList.remove("syncing"), Math.ceil(remaining));
+  const icon = button.querySelector("svg");
+  if (active) button.classList.add("spinning");
+  const spin = icon.getAnimations().find(a => a.animationName === "rotate");
+  if (!spin) return;
+  // Finish the current turn at the same angular velocity, even on a short sync.
+  const turns = (spin.currentTime || 0) / spin.effect.getTiming().duration;
+  spin.effect.updateTiming({ iterations: active ? Infinity : Math.max(1, Math.ceil(turns)) });
+  spin.onfinish = () => {
+    if (!syncActive) button.classList.remove("spinning");
+  };
 }
 function theme() {
-  document.documentElement.lang = prefs.it ? "it" : "en";
+  document.documentElement.lang = prefs.lang;
   $("#swiss").classList.toggle("dark", prefs.dark);
 }

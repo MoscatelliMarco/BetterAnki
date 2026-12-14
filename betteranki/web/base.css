@@ -173,13 +173,14 @@ h3 {
 }
 .streak {
   justify-self: end;
-  gap: 9px;
-  font-weight: 700;
+  gap: 7px;
+  font-size: 15px;
+  font-weight: 600;
 }
 .streak svg {
   color: var(--hot);
-  width: 20px;
-  height: 25px;
+  width: 17px;
+  height: 21px;
 }
 .streak .theme {
   margin-left: 15px;

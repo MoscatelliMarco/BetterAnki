@@ -131,10 +131,75 @@ def check():
     assert js("document.querySelectorAll('.row.parent').length") == 2
     assert js("!!document.querySelector('.brand')", mw.toolbarWeb)
     shot("home")
+    assert js("document.querySelector('.streak').textContent.trim()==='0'")
+    click('[data-history="-1"]', wait=60)
+    assert js("document.querySelectorAll('.legend').length===1 && !document.querySelector('.historyFrame .legend')")
+    pump(290)
+    assert js("!document.querySelector('[data-history=\"1\"]').disabled")
+    click('[data-history="1"]', wait=350)
     assert mw.web.isHidden() and mw.bottomWeb.isHidden() and mw.toolbarWeb.isHidden()
     assert js("!!document.querySelector('.decktable')")
     click(".brand")
     click("[data-value=dark][data-pref=theme]")
+    from aqt.addons import AddonsDialog
+    from aqt.preferences import Preferences
+    from aqt.progress import ProgressDialog
+    from aqt.qt import QMessageBox, QTimer
+
+    for cls, parent in [(AddonsDialog, mw.addonManager), (Preferences, mw), (ProgressDialog, mw)]:
+        dialog = cls(parent)
+        if cls is ProgressDialog:
+            dialog.form.label.setText("Checking…")
+        dialog.show()
+        pump(100)
+        assert "#181917" in dialog.styleSheet() and "#ff603d" in dialog.styleSheet()
+        if folder := os.environ.get("BETTERANKI_SHOTS"):
+            dialog.grab().save(str(Path(folder) / (cls.__name__ + ".png")))
+        dialog.hide()
+        dialog.deleteLater()
+
+    from aqt.deckoptions import DeckOptionsDialog
+    from aqt.import_export.exporting import ExportDialog
+    from aqt.qt import QMenu
+    from aqt.utils import GetTextDialog, tr
+
+    menu = QMenu(mw)
+    aqt.gui_hooks.deck_browser_will_show_options_menu(menu, 1)
+    assert "#ff603d" in menu.styleSheet()
+    rename = GetTextDialog(mw, tr.decks_new_deck_name(), default="Sample")
+    rename.show()
+    assert "#ff603d" in rename.styleSheet()
+    rename.reject()
+    export = ExportDialog(mw, did=mw.col.decks.current()["id"])
+    pump(150)
+    assert export.isVisible() and "#ff603d" in export.styleSheet()
+    export.reject()
+    options = DeckOptionsDialog(mw, mw.col.decks.current())
+    for _ in range(100):
+        pump(50)
+        if options._ready:
+            break
+    assert options._ready
+    pump(300)
+    assert js("document.documentElement.dataset.ba", options.web) == "dark"
+    for tone, accent in [("dark", "rgb(255, 96, 61)"), ("light", "rgb(220, 73, 31)")]:
+        js(f'document.documentElement.dataset.ba="{tone}"', options.web)
+        pump(150)
+        assert js("getComputedStyle(document.querySelector('.deck-options-page li.active > button')).borderBottomColor", options.web) == accent
+        if folder := os.environ.get("BETTERANKI_SHOTS"):
+            options.grab().save(str(Path(folder) / f"DeckOptions-{tone}.png"))
+    options.require_close()
+    pump(150)
+    confirmations = []
+    def cancel_confirm():
+        box = app.activeModalWidget()
+        if isinstance(box, QMessageBox):
+            confirmations.append(box.styleSheet())
+            box.reject()
+
+    QTimer.singleShot(100, cancel_confirm)
+    assert js("confirm('Discard unsaved changes?')") is False
+    assert confirmations and "#181917" in confirmations[0]
     click("[data-value=it]")
     assert js("document.querySelector('h1').textContent") == "Impostazioni"
     shot("settings")
@@ -146,29 +211,61 @@ def check():
     click("[data-value=default]")
     assert mw.app.windowIcon().cacheKey() == addon.original[0].cacheKey()
     click("[data-value=match]")
+    for lang, title in [
+        ("de", "Einstellungen"),
+        ("es", "Ajustes"),
+        ("fr", "Réglages"),
+        ("pt", "Definições"),
+        ("hu", "Beállítások"),
+        ("pl", "Ustawienia"),
+    ]:
+        click(f"[data-value={lang}]")
+        assert js("document.querySelector('h1').textContent") == title
+        if lang in ("hu", "pl"):
+            shot(lang)
+            for width in [390, 670, 800, 1280]:
+                mw.resize(width, 860)
+                pump(120)
+                assert js("document.querySelector('.nav').scrollWidth<=innerWidth+1"), (lang, width)
     click("[data-value=en]")
+    assert js("document.querySelector('.github').textContent.trim()==='Star on GitHub'")
+    click("[data-value=light][data-pref=theme]")
+    shot("settings-light")
+    click("[data-view=Decks]")
+    shot("decks-light")
+    click(".brand")
+    click("[data-value=dark][data-pref=theme]")
     click("[data-view=Stats]")
     click("[data-drop=period]")
     shot("stats")
-    click('[data-choice="0"]')
-    for days in [7, 28, 90, 365, 0]:
+    assert not js("!!document.querySelector('[data-choice=\"0\"]')")
+    click('[data-choice="30"]')
+    for days in [7, 30, 90, 365]:
         click("[data-drop=period]", wait=70)
         click(f'[data-choice="{days}"]', wait=90)
         assert js(
             "document.querySelectorAll('.details .heat .cell:not(.legend .cell)').length"
-        ) == (days or 1)
+        ) == days
+        title = js("document.querySelector('.details .title p').textContent")
+        click('[data-history="-1"]', wait=350)
+        assert js("document.querySelector('.details .title p').textContent") != title
+        click('[data-history="1"]', wait=350)
+        assert js("document.querySelector('.details .title p').textContent") == title
     click("[data-picker=scope]")
     click(".options .name")
     assert js(
         "document.querySelector('.details .title p').textContent.includes('Knowledge Base')"
     )
     click("[data-view=Add]")
+    js("document.querySelector('[data-field]').focus()")
+    click("[data-format=insertOrderedList]")
+    assert js("!!document.querySelector('[data-field] ol li')")
     js(
         """let sample=document.querySelector('[data-field]');sample.textContent='**Area** $$x^2$$';sample.dispatchEvent(new Event('input',{bubbles:true}))"""
     )
     click("[data-mode]", wait=500)
     assert js(
-        "!!document.querySelector('.fieldPreview strong') && !!document.querySelector('.fieldPreview mjx-container:not([display=true]) mjx-msup')"
+        "!!document.querySelector('.fieldPreview strong') && !!document.querySelector('.fieldPreview math msup')"
     )
     click("[data-mode]")
     click("[data-picker=edit]")
@@ -180,16 +277,34 @@ def check():
     js(
         """document.querySelectorAll('[data-field]').forEach((el,i)=>{el.innerText='New field '+i;el.dispatchEvent(new Event('input',{bubbles:true}))})"""
     )
-    js("""let tags=document.querySelector('#tags');tags.value='Course::Math tmp COURSE::Math final';tags.dispatchEvent(new Event('input',{bubbles:true}))""")
+    js(
+        """let tags=document.querySelector('#tags');tags.value='Course::Math tmp COURSE::Math final';tags.dispatchEvent(new Event('input',{bubbles:true}))"""
+    )
     assert js("document.querySelectorAll('.tagChip').length") == 2
     click("[data-remove-tag=tmp]")
+    js("""tags.value='final extra ';tags.dispatchEvent(new Event('input',{bubbles:true}));
+        tags.dispatchEvent(new KeyboardEvent('keydown',{key:'Backspace',bubbles:true}))""")
+    assert js("document.querySelectorAll('.tagChip').length===2 && !document.querySelector('[data-remove-tag=extra]')")
     click("[data-save]", wait=600)
 
-    assert mw.col.find_cards('"New field 0" "deck:Knowledge Base::SWE::Python" tag:Course::Math tag:final -tag:tmp')
+    assert mw.col.find_cards(
+        '"New field 0" "deck:Knowledge Base::SWE::Python" tag:Course::Math tag:final -tag:tmp'
+    )
     click("[data-view=Browse]", wait=500)
+    assert js("document.querySelector('.filterQuery').placeholder.includes('19')")
+    assert js(
+        """(()=>{let s=document.querySelector('.splitter'),panel=document.querySelector('.inspector'),w=panel.offsetWidth;s.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}));return panel.offsetWidth>w})()"""
+    )
     shot("browse")
+    assert js("""(()=>{
+        const aside=document.querySelector("aside").getBoundingClientRect();
+        const item=document.querySelector("aside > button").getBoundingClientRect();
+        return Math.abs(item.left-(aside.right-item.right))<=1;
+    })()""")
     click("aside .twisty")
+    js("window.sidebar=document.querySelector('aside')")
     click("aside .branch .name")
+    assert js("sidebar===document.querySelector('aside')")
     assert js("document.querySelectorAll('.cardList button').length") == 13
     assert js("document.querySelectorAll('.cardList .included').length") == 13
     click("[data-order=state]")
@@ -202,6 +317,9 @@ def check():
     assert mw.col.find_cards('"A revised question"')
     shot("edited")
     click("[data-toggle]")
+    assert js("getComputedStyle(sidebar).visibility==='hidden'")
+    click("[data-toggle]")
+    assert js("getComputedStyle(sidebar).visibility==='visible'")
     click("[data-view=Decks]")
     click(".row .name", wait=800)
     print(
@@ -212,6 +330,10 @@ def check():
         mw.toolbarWeb.size(),
         js("document.body.innerText", mw.web),
         js("document.body.innerText", mw.bottomWeb),
+    )
+    assert js(
+        """(()=>{const q=document.querySelector('#qa').getBoundingClientRect(), trail=document.querySelector('#ba-trail').getBoundingClientRect();return Math.abs(q.top+q.height/2-(trail.bottom+innerHeight)/2)<45})()""",
+        mw.web,
     )
     shot("question")
     assert mw.state == "review"
@@ -252,7 +374,9 @@ def check():
     ):
         view.setFixedWidth(720)
         pump(200)
-        js("""window.syncGeometry=()=>Array.from(document.querySelectorAll('.tabs button'),b=>[b.offsetLeft,b.offsetWidth]);window.beforeSync=JSON.stringify(syncGeometry())""")
+        js(
+            """window.syncGeometry=()=>Array.from(document.querySelectorAll('.tabs button'),b=>[b.offsetLeft,b.offsetWidth]);window.beforeSync=JSON.stringify(syncGeometry())"""
+        )
         click("[data-view=Sync]")
         assert js("JSON.stringify(syncGeometry())===beforeSync")
         view.setMaximumWidth(16777215)
@@ -283,8 +407,18 @@ def check():
         patch.object(mw.col, "sync_status", return_value=SyncStatus()),
     ):
         click("[data-view=Sync]", wait=60)
-        assert js("!!document.querySelector('.syncing svg')")
-        pump(600)
+        assert js("!!document.querySelector('.spinning.syncing svg')")
+        pump(100)
+        assert js("!!document.querySelector('.syncing')")
+        pump(220)
+        assert js("""(()=>{
+          const spin = document.querySelector('.spinning svg').getAnimations()[0];
+          const timing = spin.effect.getTiming();
+          return !document.querySelector('.syncing') && timing.duration === 1000 &&
+            timing.iterations === 1 && spin.playbackRate === 1;
+        })()""")
+        pump(900)
+        assert js("!document.querySelector('.spinning')")
         assert js(
             "!document.querySelector('.syncing') && document.querySelector('#message[role=alert]').textContent.includes('test sync failure')"
         )
@@ -308,11 +442,11 @@ def check():
             )
             assert js("document.querySelector('.nav').scrollWidth<=innerWidth+1")
             if w == 390 and tab == "Browse":
-                click(".mobileSummary button")
+                click(".browseSearch .toggle")
                 assert js(
                     "document.querySelector('aside').offsetWidth > 0 && !document.querySelector('.results').offsetWidth"
                 )
-                click("aside [data-toggle]")
+                click(".browseSearch .toggle")
                 click(".cardList [data-card]")
                 assert js(
                     "document.querySelector('.inspector').offsetWidth > 0 && !document.querySelector('.results').offsetWidth"
@@ -340,6 +474,39 @@ def check():
         replica.close()
         print("Verified synced edit, new card and review in second collection")
         mw.pm.clear_sync_auth()
+    click(".tabs [data-view=Decks]")
+    click("[data-create-deck]")
+    js(
+        """let form=document.querySelector('.newDeck');form.elements.name.value='Test::Nested';form.requestSubmit()"""
+    )
+    pump(450)
+    assert mw.col.decks.by_name("Test::Nested")
+    before = view.geometry()
+    done.clear()
+    closed = Event()
+    with (
+        patch.object(mw, "can_auto_sync", return_value=True),
+        patch.object(mw.pm, "sync_auth", return_value=SyncAuth()),
+        patch.object(mw.col, "sync_collection", side_effect=delayed),
+        patch.object(mw.media_syncer, "start_monitoring"),
+    ):
+        # Offscreen Qt has no focused window after closing the test dialogs.
+        # Anki defers the progress window while the app is in the background.
+        with patch.object(app, "focusWindow", return_value=mw.windowHandle()):
+            mw.unloadProfile(closed.set)
+            pump(350)
+        assert addon.syncing and not addon.open
+        assert view.isVisible() and view.geometry() == before and addon.native_host.isHidden()
+        assert mw.progress._win.isVisible() and "#ff922e" in mw.progress._win.styleSheet()
+        done.set()
+        for _ in range(100):
+            pump(50)
+            if closed.is_set():
+                break
+        assert closed.is_set() and view.isHidden()
+        assert not any(isinstance(w, ProgressDialog) and w.isVisible() for w in app.topLevelWidgets())
+        pump(600)
+        assert not mw.progress.busy()
     print("OK")
 
 

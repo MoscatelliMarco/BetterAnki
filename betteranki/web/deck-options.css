@@ -1,0 +1,105 @@
+/* Anki renders deck options in a dedicated Svelte webview. */
+html[data-ba] {
+  --ba-bg: #f6f5ee;
+  --ba-panel: #fffef9;
+  --ba-fg: #191a18;
+  --ba-line: #cacbc3;
+  --ba-muted: #61625c;
+  --ba-accent: #dc491f;
+  --ba-button: #373834;
+  color-scheme: light;
+  scrollbar-color: var(--ba-line) var(--ba-bg);
+  scrollbar-width: thin;
+}
+html[data-ba="dark"] {
+  --ba-bg: #181917;
+  --ba-panel: #20211f;
+  --ba-fg: #d9dad2;
+  --ba-line: #454641;
+  --ba-muted: #a1a39b;
+  --ba-accent: #ff603d;
+  --ba-button: #40413e;
+  color-scheme: dark;
+}
+html[data-ba] body {
+  --fg: var(--ba-fg);
+  --fg-subtle: var(--ba-muted);
+  --border-focus: var(--ba-accent);
+  --border-subtle: var(--ba-line);
+  --canvas: var(--ba-bg);
+  --canvas-elevated: var(--ba-panel);
+}
+html[data-ba] body,
+html[data-ba] .sticky-container {
+  background: var(--ba-bg) !important;
+  color: var(--ba-fg);
+  font: 400 14px/1.45 "DM Sans", sans-serif;
+  border-color: var(--ba-line);
+}
+html[data-ba] :is(.deck-options-page .row-columns > .container, .modal-content, .popover) {
+  background: var(--ba-panel) !important;
+  color: var(--ba-fg);
+  border: 1px solid var(--ba-line);
+  box-shadow: none;
+  border-radius: 0;
+}
+html[data-ba] .deck-options-page :is(h1, h2, h3) {
+  font: 700 21px/1.2 "Space Grotesk", sans-serif;
+  letter-spacing: -.04em;
+  color: var(--ba-fg);
+}
+html[data-ba] :is(.setting-title, .button-bar, .config-input) {
+  color: var(--ba-fg);
+  font-size: 14px;
+}
+html[data-ba] :is(.select-container, .spin-box, input:not([type="checkbox"],[type="radio"]), textarea, .button-bar button) {
+  font: 500 14px/1.4 "DM Sans", sans-serif;
+  color: var(--ba-fg);
+  background: var(--ba-bg);
+  border-color: var(--ba-line);
+  border-radius: 0;
+  box-shadow: none;
+}
+html[data-ba] .button-bar :is(.select-container, button) {
+  min-height: 34px;
+  background: var(--ba-panel);
+}
+html[data-ba] .button-bar button.primary {
+  background: var(--ba-button);
+  color: #fffef9;
+}
+html[data-ba] .button-bar button:hover,
+html[data-ba] .deck-options-page a {
+  color: var(--ba-accent);
+}
+html[data-ba] .form-check-input:checked {
+  background-color: var(--ba-accent);
+  border-color: var(--ba-accent);
+}
+html[data-ba] :focus-visible {
+  outline: 1px solid var(--ba-accent);
+  outline-offset: 1px;
+}
+html[data-ba] .button-bar .select-container .inner .label {
+  top: 50%;
+  bottom: auto;
+  transform: translateY(-50%);
+}
+html[data-ba] .button-bar .select-container .chevron {
+  height: auto;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+}
+html[data-ba] .deck-options-page li.active > button {
+  color: var(--ba-fg);
+  border-bottom: 2px solid var(--ba-accent);
+}
+html[data-ba] .help-badge .badge {
+  color: var(--ba-muted);
+}
+html[data-ba] .form-switch .form-check-input:not(:checked) {
+  background-color: var(--ba-bg);
+  border-color: var(--ba-line);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-4 -4 8 8'%3E%3Ccircle r='3' fill='%23878980'/%3E%3C/svg%3E");
+}

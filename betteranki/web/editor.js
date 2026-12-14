@@ -34,6 +34,10 @@ function showPanel(panel) {
   const browser = $(".browser");
   if (!browser) return;
   browser.dataset.panel = panel;
+  browser.querySelector("aside").inert = narrowBrowse.matches ? panel !== "filters" : collapsed;
+  browser
+    .querySelector(".toggle")
+    .setAttribute("aria-expanded", narrowBrowse.matches ? panel === "filters" : !collapsed);
 
   if (panel === "edit") $(".inspector").scrollTop = 0;
 }
@@ -42,9 +46,7 @@ narrowBrowse.addEventListener("change", () =>
 );
 function sidebar() {
   const states = ["", "Due", "New", "Learning", "Review", "Suspended", "Buried"];
-  return `<div class="line"><h3>${t("Browse")}</h3><button data-toggle aria-label="${t("Collapse")}">${ic(
-    "left"
-  )}</button></div><b>${t("Card state")}</b>
+  return `<h3>${t("Browse")}</h3><b>${t("Card state")}</b>
  ${states
    .map(
      s =>
@@ -60,41 +62,37 @@ function drawSidebar() {
   aside.innerHTML = sidebar();
   aside.scrollTop = y;
 }
-function browserPage() {
-  return `<div class="browser" data-panel="${mobilePanel}" data-sidebar="${
-    collapsed ? "collapsed" : "expanded"
-  }"><aside>${sidebar()}</aside><section class="results">
- <div class="line"><button class="toggle" data-toggle title="${t("Filters")}" aria-label="${t(
-    "Filters"
-  )}">${ic("filters")}<span>${t("Filters")}</span></button>
- <input type="search" class="filterQuery" value="${esc(filters.query)}" placeholder="${t(
-    "Search cards, notes or tags"
-  )}" aria-label="${t("Search")}">
- <span class="numResults"></span></div>
- <div class="mobileSummary"><button data-toggle>${esc(leaf(filters.deck) || t("All decks"))} · ${t(
-    filters.state || "All cards"
-  )}${ic("right")}</button><span class="numResults"></span></div>
- <div class="cardLine headers">${sortOptions
+function sortHeaders() {
+  return sortOptions
    .map(
      ([v, k]) =>
        `<button data-order="${v}" class="${
          filters.sort === v ? "sorted" : ""
        }" aria-pressed="${filters.sort === v}">${t(k)} ${
-         filters.sort === v ? (filters.desc ? "↓" : "↑") : ""
+         filters.sort === v ? ic(filters.desc ? "down" : "asc") : ""
        }</button>`
    )
-   .join("")}</div>
+   .join("");
+}
+function browserPage() {
+  return `<div class="browser" data-panel="${mobilePanel}" data-sidebar="${
+    collapsed ? "collapsed" : "expanded"
+  }"><aside>${sidebar()}</aside><section class="results">
+ <div class="browseSearch"><button class="toggle" data-toggle aria-label="${t("Filters")}" aria-expanded="${
+    narrowBrowse.matches ? mobilePanel === "filters" : !collapsed
+  }">${ic("filters")}</button>
+ <input type="search" class="filterQuery" value="${esc(filters.query)}" placeholder="${t(
+    "Search between {n} cards, notes or tags"
+  ).replace("{n}", fmt(roots.reduce((n, d) => n + d.size, 0)))}" aria-label="${t("Search")}"></div>
+ <div class="cardLine headers">${sortHeaders()}</div>
  <div class="cardList"></div><div class="pagination"></div>
- <button class="miniLink" data-native="browser">${t("Open Anki browser")}${ic("up")}</button>
- </section><section class="inspector"></section></div>`;
+ <button class="miniLink" data-native="browser">${t("Anki browser")}${ic("up")}</button>
+ </section><div class="splitter" tabindex="0" role="separator" aria-orientation="vertical" aria-label="${t(
+   "Edit note"
+ )}"></div><section class="inspector"></section></div>`;
 }
 function drawResults() {
   if (!result) return;
-  document
-    .querySelectorAll(".numResults")
-    .forEach(
-      el => (el.textContent = fmt(result.total) + " " + t(selectAll ? "selected" : "Cards").toLowerCase())
-    );
   const list = $(".cardList");
   list.innerHTML =
     result.cards
@@ -122,19 +120,35 @@ function drawResults() {
         } aria-label="${t("Next")}">${ic("right")}</button>`
       : "";
 }
-async function search(reset = true) {
+async function search(reset = true, refresh = false) {
   clearTimeout(searchTimer);
   if (reset) filters.page = 0;
   const token = ++searchToken;
   try {
     const out = await rpc("browse", filters);
     if (token !== searchToken || screen !== "Browse") return;
+    const changed = !refresh || JSON.stringify(result) !== JSON.stringify(out);
     result = out;
     filters.page = out.page;
-    drawResults();
+    if (changed) drawResults();
+    if (!refresh) $(".cardList").scrollTop = 0;
+    $(".cardList").inert = false;
     if (!dirty && !saving) {
       const id = out.cards.find(c => c.id === edit?.id)?.id ?? out.cards[0]?.id;
-      if (id && (!selectAll || out.total === 1)) openCard(id);
+      if (refresh && id && edit?.id === id) {
+        const card = await rpc("editor", { id });
+        if (
+          token === searchToken &&
+          screen === "Browse" &&
+          edit?.id === id &&
+          !dirty &&
+          !saving &&
+          card.revision !== edit.revision
+        ) {
+          edit = card;
+          drawEditor();
+        }
+      } else if (id && (!selectAll || out.total === 1)) openCard(id);
       else {
         editToken++;
         edit = null;
@@ -144,9 +158,11 @@ async function search(reset = true) {
   } catch (e) {
     if (token === searchToken && screen === "Browse") {
       $(".cardList").textContent = t(errors[e.message] ?? e.message);
-      document.querySelectorAll(".numResults").forEach(el => (el.textContent = ""));
       $(".pagination").innerHTML = "";
+      $(".cardList").inert = false;
       result = null;
+      edit = null;
+      drawEditor();
     }
   }
 }
@@ -154,9 +170,14 @@ async function openCard(id, inspect = false) {
   if (!canLeave()) return;
   const token = ++editToken;
   selectAll = false;
-  edit = null;
-  drawEditor();
-  const card = await rpc("editor", { id });
+  $(".inspector").inert = true;
+  let card;
+  try {
+    card = await rpc("editor", { id });
+  } catch (error) {
+    if (token === editToken && screen === "Browse") drawEditor();
+    throw error;
+  }
   if (token !== editToken || screen !== "Browse") return;
   edit = card;
   document.querySelectorAll("[data-card]").forEach(row => {
@@ -164,12 +185,11 @@ async function openCard(id, inspect = false) {
     row.classList.toggle("on", row.dataset.card === id);
     row.setAttribute("aria-pressed", row.dataset.card === id);
   });
-  $(".mobileSummary .numResults").textContent = $(".results .numResults").textContent =
-    fmt(result.total) + " " + t("Cards").toLowerCase();
   drawEditor();
   if (inspect && narrowBrowse.matches) showPanel("edit");
 }
 function drawEditor() {
+  $(".inspector").inert = false;
   if (selectAll && result?.total > 1) {
     $(".inspector").innerHTML = `<h3>${esc(pathOf(filters.deck) || t("All decks"))}</h3>
    <div class="bulk"><b>${fmt(result.total)} ${t("selected")}</b>
@@ -190,15 +210,6 @@ function editorHTML() {
   const deck = `<div class="field">${t("Deck")}${
     edit.filtered ? esc(pathOf(edit.deck)) : picker("edit", edit.deck)
   }</div>`;
-  const tools = [
-    ["bold", "<b>B</b>"],
-    ["italic", "<i>I</i>"],
-    ["underline", "<u>U</u>"],
-    ["superscript", "x²"],
-    ["subscript", "x₂"],
-    ["insertUnorderedList", "• " + t("List")],
-    ["removeFormat", t("Clear formatting")]
-  ];
   return `<div class="editor">${
     add
       ? `<div class="double"><div class="field">${t("Note type")}${dropdown(
@@ -208,10 +219,10 @@ function editorHTML() {
         )}</div>${deck}</div>`
       : deck
   }
- <div class="format">${tools.map(([a, l]) => `<button data-format="${a}">${l}</button>`).join("")}</div>
+
  ${edit.fields
    .map(
-     (v, i) => `<div class="field"><label id="label${i}">${esc(m.fields[i])}</label>${fieldHTML(v, i)}</div>`
+     (v, i) => `<div class="field">${fieldHTML(v, i, m.fields[i])}</div>`
    )
    .join("")}
  <div class="field"><label for="tags">${t(
@@ -221,7 +232,7 @@ function editorHTML() {
     "Separate tags with spaces"
   )}"></div></div>
  <div class="line"><button class="flagBtn" ${add ? 'data-view="Decks"' : "data-reload"}>${t(
-    add ? "Close" : "Reload"
+    add ? "Close" : "Reset"
   )}</button><button class="primary" data-save>${t(add ? "Add note" : "Save changes")}${ic(
     add ? "plus" : "right"
   )}</button></div></div>`;
@@ -232,9 +243,9 @@ function tagChips() {
     .filter(Boolean)
     .map(
       tag =>
-        `<span class="tagChip">${esc(tag)}<button type="button" data-remove-tag="${esc(tag)}" aria-label="${t(
+        `<button class="tagChip" type="button" data-remove-tag="${esc(tag)}" aria-label="${t(
           "Remove tag"
-        )} ${esc(tag)}">×</button></span>`
+        )} ${esc(tag)}">${esc(tag)}<span aria-hidden="true">×</span></button>`
     )
     .join("");
 }
@@ -266,6 +277,11 @@ document.addEventListener("click", e => {
   $("#tags").focus();
 });
 document.addEventListener("keydown", e => {
+  if (e.target.id === "tags" && !e.isComposing && e.key === "Backspace" && !e.target.value) {
+    e.preventDefault();
+    if (!e.repeat) $(".tagChip:last-child")?.click();
+    return;
+  }
   if (e.target.id === "tags" && !e.isComposing && e.key === "Enter" && !e.ctrlKey && !e.metaKey) {
     e.preventDefault();
     collectTags(e.target, true);
@@ -315,10 +331,14 @@ function changeFilter(changes) {
   if ("deck" in changes) selectAll = true;
   mobilePanel = "list";
   Object.assign(filters, changes);
-  result = null;
-  edit = null;
   editToken++;
-  render(true);
+  edit = null;
+  showPanel("list");
+  drawSidebar();
+  $(".headers").innerHTML = sortHeaders();
+  // Keep the previous results painted until their replacements arrive.
+  $(".inspector").inert = true;
+  $(".cardList").inert = true;
   search(false);
 }
 document.addEventListener("focusin", e => {
@@ -349,5 +369,25 @@ document.addEventListener("input", e => {
     clearTimeout(searchTimer);
     searchToken++;
     searchTimer = setTimeout(() => search(), 190);
+  }
+});
+function resizeInspector(el, pixels) {
+  const box = el.parentElement.getBoundingClientRect();
+  const inspectorWidth = Math.max(280, Math.min(box.width * 0.55, pixels));
+  document.documentElement.style.setProperty("--inspector", inspectorWidth + "px");
+}
+document.addEventListener("pointerdown", e => {
+  if (!e.target.matches(".splitter") || e.button !== 0) return;
+  e.preventDefault();
+  e.target.setPointerCapture(e.pointerId);
+});
+document.addEventListener("pointermove", e => {
+  if (e.target.matches(".splitter") && e.target.hasPointerCapture(e.pointerId))
+    resizeInspector(e.target, e.target.parentElement.getBoundingClientRect().right - e.clientX);
+});
+document.addEventListener("keydown", e => {
+  if (e.target.matches(".splitter") && ["ArrowRight", "ArrowLeft"].includes(e.key)) {
+    e.preventDefault();
+    resizeInspector(e.target, $(".inspector").offsetWidth + (e.key === "ArrowLeft" ? 16 : -16));
   }
 });

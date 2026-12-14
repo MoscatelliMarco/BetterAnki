@@ -23,7 +23,7 @@ def build():
     files.extend(
         p
         for p in (SOURCE / "web").iterdir()
-        if p.suffix in {".js", ".css", ".svg", ".txt"}
+        if p.suffix in {".js", ".css", ".qss", ".svg", ".txt"}
     )
     with ZipFile(OUTPUT, "w", ZIP_DEFLATED, compresslevel=9) as package:
         for path in sorted(files):

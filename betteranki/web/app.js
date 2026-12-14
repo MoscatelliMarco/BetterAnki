@@ -13,20 +13,6 @@ function rpc(action, params = {}) {
     pycmd("ba:" + JSON.stringify({ id, action, params }));
   });
 }
-let spinUntil = 0,
-  spinTimer;
-function showSync(active) {
-  clearTimeout(spinTimer);
-  const btn = $('[data-view="Sync"]');
-  if (active) {
-    if (!btn?.classList.contains("syncing")) spinUntil = performance.now() + 320;
-    btn?.classList.add("syncing");
-    return;
-  }
-  const remaining = spinUntil - performance.now();
-  if (remaining > 0) spinTimer = setTimeout(() => showSync(false), remaining + 1);
-  else btn?.classList.remove("syncing");
-}
 function toast(text, error = false) {
   $("#message")?.remove();
   const msg = document.createElement("div");
@@ -71,7 +57,13 @@ function settings() {
       [
         ["auto", "Auto"],
         ["en", "English"],
-        ["it", "Italiano"]
+        ["it", "Italiano"],
+        ["es", "Español"],
+        ["fr", "Français"],
+        ["pt", "Português"],
+        ["de", "Deutsch"],
+        ["hu", "Magyar"],
+        ["pl", "Polski"]
       ]
     ],
     [
@@ -94,10 +86,10 @@ function settings() {
       ]
     ]
   ];
-  return `<div class="page settings"><h1>${t("Settings")}</h1>
+  return `<div class="page settings">
  <button class="github" data-native="github" ${prefs.github ? "" : "disabled"} title="${t(
     prefs.github ? "View code on GitHub" : "Link coming soon"
-  )}">${ic("code")} ${t("Contribute on GitHub")} ${ic("up")}</button>
+  )}">${ic("star")} ${t("Star on GitHub")} ${ic("up")}</button><h1>${t("Settings")}</h1>
  ${options
    .map(
      ([k, label, options]) =>
@@ -120,13 +112,11 @@ function render(preserve = false) {
   const html = { Decks: home, Stats: details, Browse: browserPage, Add: addPage, Settings: settings }[
     screen
   ]();
-  const notice = $("#message");
-  $("#swiss").innerHTML =
-    nav(screen, streak, busy || performance.now() < spinUntil) +
-    '<div class="screen">' +
-    html +
-    '</div><dialog id="popup"></dialog>';
-  if (notice) $("#swiss").append(notice);
+  $(".startup")?.remove();
+  updateNav(screen, streak, busy);
+  if (!$(".screen"))
+    $("#swiss").insertAdjacentHTML("beforeend", '<div class="screen"></div><dialog id="popup"></dialog>');
+  $(".screen").innerHTML = html;
   theme();
   $(".screen").scrollTop = y || 0;
   if (screen === "Browse") {
@@ -137,10 +127,7 @@ function render(preserve = false) {
   if (screen === "Stats") $(".heat")?.scrollTo(1e6, 0);
 }
 function navigate(name) {
-  if (name === "Sync") {
-    showSync(true);
-    return rpc("sync").finally(() => showSync(busy));
-  }
+  if (name === "Sync") return rpc("sync");
   if (!data) return;
   if (name === "Browse" && screen === name) {
     if (narrowBrowse.matches && canLeave()) {
@@ -159,6 +146,7 @@ function navigate(name) {
   result = null;
   if (name === "Add") edit = blank();
   if (name === "Stats") {
+    historyEnd.Stats = 0;
     scope = "";
     statsHistory = data.history;
   }
@@ -195,7 +183,9 @@ async function click(e) {
         .click();
     return;
   }
+  if (d.history) return moveHistory(Number(d.history));
   if (d.view) return navigate(d.view);
+  if ("createDeck" in d) return newDeckDialog();
   if (d.native)
     return rpc("native", {
       name: d.native,
@@ -213,6 +203,7 @@ async function click(e) {
     if (el.closest("dialog")) {
       $("#popup").close();
       if (modalKind === "scope") {
+        historyEnd.Stats = 0;
         scope = d.deck;
         getStats();
         render(true);
@@ -248,6 +239,7 @@ async function click(e) {
     const key = el.closest(".dropdown").firstElementChild.dataset.drop;
     closeMenus();
     if (key === "period") {
+      historyEnd.Stats = 0;
       period = +d.choice;
       render(true);
     }
@@ -261,7 +253,13 @@ async function click(e) {
   if ("toggle" in d) {
     if (narrowBrowse.matches) return showPanel(mobilePanel === "filters" ? "list" : "filters");
     collapsed = !collapsed;
-    $(".browser").dataset.sidebar = collapsed ? "collapsed" : "expanded";
+    const browser = $(".browser");
+    browser.classList.add("sliding");
+    browser.dataset.sidebar = collapsed ? "collapsed" : "expanded";
+    browser.querySelector("aside").inert = collapsed;
+    clearTimeout(browser.slideTimer);
+    browser.slideTimer = setTimeout(() => browser.classList.remove("sliding"), 230);
+    el.setAttribute("aria-expanded", !collapsed);
   }
   if ("back" in d) {
     if (canLeave()) {
@@ -277,7 +275,9 @@ async function click(e) {
   if (d.card) return openCard(d.card, true);
   if ("reload" in d) openCard(edit.id);
   if (d.format) {
-    if (!lastField?.isConnected || lastField.hidden) $("[contenteditable]:not([hidden])")?.focus();
+    el.closest(".field")
+      .querySelector("[contenteditable]")
+      .focus();
     document.execCommand(d.format);
   }
   if ("save" in d) saveNote();
@@ -358,6 +358,8 @@ window.BA = {
     streak = streaks(series(data.history, 0))[0];
     if (!decks.has(filters.deck)) filters.deck = "";
     if (!decks.has(scope)) scope = "";
+    if (sameDashboard && screen === "Browse") return search(false, true);
+    if (sameDashboard && screen === "Stats" && !scope) return;
     if (screen === "Stats") return getStats();
     if (!dirty && !saving && !$("#popup")?.open) {
       render(true);
@@ -380,3 +382,6 @@ window.BA = {
   }
 };
 theme();
+$("#swiss").insertAdjacentHTML("afterbegin",
+  `<div class="startup"><img alt="" src="${prefs.icons[prefs.dark ? "dark" : "light"]}">Anki</div>`
+);

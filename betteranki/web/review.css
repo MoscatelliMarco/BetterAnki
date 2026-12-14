@@ -243,3 +243,44 @@ body.ba-bottom #outer {
 #ba-trail span {
   min-width: 0;
 }
+#ba-trail,
+#qa {
+  width: min(800px, calc(100% - clamp(32px, 8vw, 100px)));
+}
+#ba-trail {
+  min-height: 60px;
+}
+.ba-study {
+  display: grid;
+  align-items: center;
+  min-height: calc(100vh - 65px);
+}
+#qa {
+  box-sizing: border-box;
+  padding-block: 24px;
+  text-align: center;
+}
+#qa :is(ul, ol, pre, table) {
+  text-align: start;
+}
+#qa img {
+  max-height: 72vh;
+  object-fit: contain;
+}
+.ba-bottom #innertable #middle button {
+  width: min(116px, calc((100vw - 56px) / 4));
+  height: 48px;
+  font-size: 16px;
+}
+.ba-bottom #innertable #middle #ansbut {
+  width: min(220px, 74vw);
+  height: 44px;
+}
+#ba-counts,
+#ba-counts b {
+  font-weight: 400;
+  word-spacing: 0.28em;
+}
+:root[data-ba="dark"] {
+  --ba-accent: #ff8969;
+}

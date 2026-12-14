@@ -1,0 +1,84 @@
+QDialog, QMessageBox, QTabWidget::pane, QTabWidget QStackedWidget > QWidget {
+  background: @bg;
+  color: @fg;
+}
+QLabel, QCheckBox, QRadioButton, QGroupBox {
+  color: @fg;
+  background: transparent;
+}
+QGroupBox {
+  background: transparent;
+  border: none;
+  border-top: 1px solid @rule;
+  margin-top: 10px;
+  padding-top: 10px;
+}
+QGroupBox::title {
+  left: 10px;
+  padding: 0 5px;
+  subcontrol-origin: margin;
+}
+QListView, QLineEdit, QComboBox, QAbstractSpinBox, QTabBar::tab, QPushButton {
+  color: @fg;
+  background: @panel;
+  border: 1px solid @line;
+  padding: 5px 8px;
+  selection-background-color: @line;
+  selection-color: @fg;
+}
+QPushButton, QTabBar::tab {
+  padding: 6px 10px;
+}
+QListView::item {
+  padding: 5px;
+}
+QListView::item:selected, QTabBar::tab:selected {
+  background: @bg;
+  color: @accent;
+  border-bottom: 2px solid @accent;
+}
+QPushButton:default, QPushButton:focus, QComboBox:focus, QLineEdit:focus {
+  border-color: @accent;
+}
+QPushButton:hover, QTabBar::tab:hover {
+  background: @line;
+}
+QPushButton:disabled, QLabel:disabled, QCheckBox:disabled {
+  color: @muted;
+}
+QProgressBar {
+  background: @panel;
+  color: @fg;
+  border: 1px solid @line;
+  text-align: center;
+}
+QProgressBar::chunk {
+  background: @progress;
+}
+QCheckBox::indicator:unchecked {
+  background: @panel;
+  border: 1px solid @muted;
+  width: 12px;
+  height: 12px;
+}
+QCheckBox::indicator:unchecked:hover {
+  border-color: @accent;
+}
+QMenu {
+  color: @fg;
+  background: @panel;
+  border: 1px solid @line;
+  padding: 5px;
+}
+QMenu::item {
+  padding: 7px 22px 7px 12px;
+  border-left: 2px solid transparent;
+}
+QMenu::item:selected {
+  color: @accent;
+  border-left-color: @accent;
+  background: @bg;
+}
+QMenu::item:disabled {
+  color: @muted;
+}

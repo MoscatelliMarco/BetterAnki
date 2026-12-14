@@ -70,7 +70,8 @@
   gap: clamp(20px, 2cqw, 35px);
 }
 .nav .tabs .on:after {
-  background: #ff4b30;
+  background: #ff603d;
+  height: 2px;
 }
 .app .page {
   max-width: 1392px;
@@ -173,6 +174,9 @@
 }
 .decktable {
   margin-top: 42px;
+}
+.recent + .decktable {
+  padding-top: 4px;
 }
 .decktable .head {
   margin: 0 10px 10px;
@@ -549,9 +553,6 @@
   .nav .tabs svg {
     display: none;
   }
-  .streak .suffix {
-    display: none;
-  }
   .nav .brand {
     font-size: 22px;
   }
@@ -712,9 +713,6 @@
   .nav .tabs button {
     font-size: 14px;
   }
-  .nav .streak .suffix {
-    display: inline;
-  }
   .nav .brand {
     font-size: 21px;
   }
@@ -722,8 +720,8 @@
     font-size: 13px;
   }
   .streak svg {
-    width: 15px;
-    height: 18px;
+    width: 14px;
+    height: 16px;
   }
   .today {
     gap: 21px 6px;

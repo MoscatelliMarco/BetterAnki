@@ -23,19 +23,19 @@
 .brandText span + span {
   display: none;
 }
-.brand:is(:hover, :focus-visible, .is-settings) .brandText span:first-child,
-.brand:is(:hover, :focus-visible, .is-settings) .brandMark img {
+.brand:not(.is-settings):is(:hover, :focus-visible) .brandText span:first-child,
+.brand:not(.is-settings):is(:hover, :focus-visible) .brandMark img {
   display: none;
 }
-.brand:is(:hover, :focus-visible, .is-settings) .brandText span + span,
-.brand:is(:hover, :focus-visible, .is-settings) .brandMark svg {
+.brand:not(.is-settings):is(:hover, :focus-visible) .brandText span + span,
+.brand:not(.is-settings):is(:hover, :focus-visible) .brandMark svg {
   display: block;
 }
-.nav .tabs .syncing {
+#swiss .tabs .syncing {
   color: #ff7352;
   opacity: 1;
 }
-.nav .tabs .syncing svg {
+.nav .tabs .spinning svg {
   animation: rotate 1s linear infinite;
 }
 @keyframes rotate {
@@ -44,9 +44,6 @@
   }
 }
 @container (max-width:930px) {
-  .nav .streak .suffix {
-    display: none;
-  }
   .nav .tabs {
     gap: 14px;
   }
@@ -105,5 +102,58 @@
 @container (max-width:790px) {
   .nav .tabs [data-view="Sync"] svg {
     display: block;
+  }
+}
+
+.brandMark {
+  width: 27px;
+}
+.brandMark img {
+  width: 27px;
+  height: 27px;
+}
+.brandMark svg {
+  width: 19px;
+  height: 19px;
+  stroke-width: 2;
+  opacity: 0.8;
+}
+.brandText {
+  display: inline-grid;
+  align-items: baseline;
+}
+.brandText span {
+  grid-area: 1/1;
+}
+.brandText span + span {
+  font-size: 0.87em;
+  letter-spacing: -0.04em;
+}
+.brand:not(.is-settings):is(:hover, :focus-visible) .brandText span:first-child {
+  display: block;
+  visibility: hidden;
+}
+
+.nav .tabs [data-view="Sync"] {
+  transition: color 220ms ease, opacity 220ms ease;
+}
+.nav .tabs button {
+  font-weight: 500;
+  gap: 7px;
+}
+@container (min-width:791px) {
+  .nav {
+    padding-inline: max(18px, (100cqw - 1080px) / 2);
+    height: 50px;
+  }
+  .nav .tabs {
+    gap: clamp(18px, 2cqw, 30px);
+  }
+  .nav .tabs button {
+    font-size: 14px;
+  }
+  .nav .tabs svg {
+    width: 17px;
+    height: 17px;
   }
 }

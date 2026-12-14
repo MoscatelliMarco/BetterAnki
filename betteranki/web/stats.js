@@ -16,7 +16,7 @@ const timeStr = t =>
 const dateAgo = n => new Date(Date.parse(data.history.today + "T00:00:00Z") - n * DAY);
 const dateText = (n, opts = { day: "numeric", month: "short" }) =>
   dateAgo(n).toLocaleDateString(locale(), { ...opts, timeZone: "UTC" });
-function series(history, count) {
+function series(history, count, end = 0) {
   const byDay = new Map(history.rows.map(([date, ...row]) => [date, row]));
   if (!count)
     count = Math.max(
@@ -27,7 +27,7 @@ function series(history, count) {
     { length: count },
     (_, i) =>
       byDay.get(
-        dateAgo(count - i - 1)
+        dateAgo(end + count - i - 1)
           .toISOString()
           .slice(0, 10)
       ) ?? Array(9).fill(0)
@@ -46,31 +46,67 @@ function streaks(rows) {
 function shade(c) {
   return !c ? 0 : c < 50 ? 18 : c < 125 ? 37 : c < 250 ? 57 : c < 400 ? 78 : 100;
 }
+function reviewCount(count) {
+  if (prefs.lang === "pl") {
+    const form = new Intl.PluralRules("pl").select(count);
+    return fmt(count) + " " + ({ one: "powtórka", few: "powtórki" }[form] ?? "powtórek");
+  }
+  return fmt(count) + " " + t("reviews");
+}
 function tooltipDay(n, r) {
   return (
-    dateText(n, { dateStyle: "medium" }) + " · " + fmt(r[0]) + " " + t("reviews") + " · " + timeStr(r[1])
+    dateText(n, { dateStyle: "medium" }) + " · " + reviewCount(r[0]) + " · " + timeStr(r[1])
   );
 }
-function calendar(days) {
+const historyEnd = { Decks: 0, Stats: 0 };
+const homePeriod = 322;
+function historyControls() {
+  const end = historyEnd[screen];
+  return `<span class="historyControls">
+    <button data-history="-1" aria-label="${t("Previous")}">${ic("left")}</button>
+    <button data-history="1" aria-label="${t("Next")}" ${end ? "" : "disabled"}>${ic("right")}</button>
+  </span>`;
+}
+function moveHistory(direction) {
+  const size = screen === "Stats" ? period : homePeriod;
+  const end = historyEnd[screen] - direction * size;
+  if (end < 0 || !Number.isSafeInteger(end) || !Number.isFinite(+dateAgo(end + size))) return;
+  historyEnd[screen] = end;
+  const old = $(".heat");
+  const scroll = old.scrollLeft;
+  render(true);
+  const next = $(".heat");
+  if (!next || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const frame = next.parentElement;
+  old.classList.add("outgoing");
+  old.inert = true;
+  frame.append(old);
+  old.scrollLeft = scroll;
+  const options = { duration: 240, easing: "cubic-bezier(.22,.7,.25,1)" };
+  next.animate([{ transform: `translateX(${direction * 100}%)` }, { transform: "none" }], options);
+  old.animate([{ transform: "none" }, { transform: `translateX(${-direction * 100}%)` }], options)
+    .finished.then(() => old.remove(), () => old.remove());
+  $('[data-history="' + direction + '"]:enabled')?.focus({ preventScroll: true });
+}
+function calendar(days, end) {
   const cols = 7;
-  return `<div class="heat short"><div class="calendar" style="--cols:${cols}">${
+  return `<div class="historyFrame"><div class="heat short"><div class="calendar" style="--cols:${cols}">${
     days.length < 7 ? '<div class="placeholder"></div>'.repeat(7 - days.length) : ""
   }${days
     .map((r, j) => {
-      const n = days.length - j - 1;
+      const n = end + days.length - j - 1;
       return `<div class="cell" style="--pct:${shade(r[0])}%" title="${tooltipDay(
         n,
         r
       )}"><span>${dateText(n, { day: "numeric" })}</span><b>${fmt(r[0])}</b></div>`;
     })
-    .join("")}</div>
- <div class="legend"><span>${dateText(days.length - 1)}</span><span>${fmt(sum(days, 0))} ${t(
-    "reviews"
-  )}</span><span>${dateText(0)}</span></div></div>`;
+    .join("")}</div></div></div>
+ <div class="legend"><span>${reviewCount(sum(days, 0))}</span>${historyControls()}
+ <span>${dateText(end + days.length - 1)} – ${dateText(end)}</span></div>`;
 }
-function heat(days) {
-  if (days.length <= 35) return calendar(days);
-  const offset = (dateAgo(days.length - 1).getUTCDay() + 6) % 7,
+function heat(days, end) {
+  if (days.length <= 35) return calendar(days, end);
+  const offset = (dateAgo(end + days.length - 1).getUTCDay() + 6) % 7,
     cols = Math.ceil((days.length + offset) / 7);
   const grid = "grid-template-columns:repeat(" + cols + ",minmax(0,1fr))";
   let cells = "<i></i>".repeat(offset),
@@ -78,15 +114,15 @@ function heat(days) {
     prev = "";
   days.forEach((r, i) => {
     const j = i + offset,
-      n = days.length - 1 - i,
+      n = end + days.length - 1 - i,
       d = dateAgo(n);
     let m = dateText(n, {
       month: "short",
-      ...(days.length > 366 && d.getUTCMonth() === 0 ? { year: "2-digit" } : {})
+      ...(end && (prev === "" || d.getUTCMonth() === 0) ? { year: "2-digit" } : {})
     });
-    if (!(j % 7) && m !== prev) {
-      prev = m;
-      if (n >= 11) months += '<span style="grid-column:' + (j / 7 + 1) + '">' + m + "</span>";
+    if (!(j % 7) && d.getUTCMonth() !== prev) {
+      prev = d.getUTCMonth();
+      if (n - end >= 11) months += '<span style="grid-column:' + (j / 7 + 1) + '">' + m + "</span>";
     }
     const c = r[0];
     cells += `<i class="cell" style="--pct:${shade(c)}%" title="${tooltipDay(n, r)}"></i>`;
@@ -103,34 +139,13 @@ function heat(days) {
           "</span>"
     )
     .join("");
-  return `<div class="heat" style="--weeks:${cols}"><div class="months" style="${grid}">${months}</div><div class="mapbody"><div class="dow">${dow}</div><div class="cells" style="${grid}">${cells}</div></div><div class="legend"><span>${fmt(
-    sum(days, 0)
-  )} ${t("reviews")}</span><span class="flex">${t("Less")} ${[0, 18, 37, 57, 78, 100]
+  return `<div class="historyFrame"><div class="heat" style="--weeks:${cols}"><div class="months" style="${grid}">${months}</div><div class="mapbody"><div class="dow">${dow}</div><div class="cells" style="${grid}">${cells}</div></div></div></div><div class="legend"><span>${reviewCount(sum(days, 0))}</span>${historyControls()}<span class="flex">${t("Less")} ${[0, 18, 37, 57, 78, 100]
     .map(n => '<i class="cell" style="--pct:' + n + '%"></i>')
-    .join("")} ${t("More")}</span></div></div>`;
-}
-function weekly(a) {
-  const m = Math.max(1, ...a.map(r => r[0]));
-  return `<div class="week"><span class="muted">${t("Last 7 days")}</span><b>${fmt(
-    sum(a, 0)
-  )}</b><div class="bars">${a
-    .map(
-      (r, j) =>
-        '<i style="height:' +
-        (r[0] / m) * 100 +
-        '%" title="' +
-        dateText(6 - j) +
-        " · " +
-        fmt(r[0]) +
-        '"></i>'
-    )
-    .join("")}</div><div class="xlab">${a
-    .map((_, j) => "<span>" + dateText(6 - j, { weekday: "narrow" }) + "</span>")
-    .join("")}</div></div>`;
+    .join("")} ${t("More")}</span></div>`;
 }
 function activity(a, detail = false) {
-  const current = a.at(-1),
-    week = series(detail ? statsHistory : data.history, 7);
+  const week = detail ? null : series(data.history, 7);
+  const current = week?.at(-1);
   const metrics = detail
     ? [
         [fmt(sum(a, 0)), "Reviews"],
@@ -146,7 +161,7 @@ function activity(a, detail = false) {
       ];
   return `<section class="panel activity"><div class="line"><h2>${t("Review activity")}</h2>${
     detail ? "" : `<button class="miniLink" data-view="Stats">${t("Statistics")} ${ic("up")}</button>`
-  }</div><div class="charts">${heat(a) + weekly(week)}</div><div class="mets">${metrics
+  }</div><div class="charts">${heat(a, historyEnd[screen])}</div><div class="mets">${metrics
     .map(([val, k]) => `<div class="metric"><b>${val}</b><span>${t(k)}</span></div>`)
     .join("")}</div></section>`;
 }
@@ -166,13 +181,12 @@ function distribution(a) {
     .join("")}</div><div class="scores">${rows}</div></section>`;
 }
 const periods = [
-  [7, "Last 7 days"],
-  [28, "Last 28 days"],
-  [90, "Last 90 days"],
-  [365, "Last year"],
-  [0, "All"]
+  [7, "Weekly"],
+  [30, "Monthly"],
+  [90, "Trimestral"],
+  [365, "Yearly"]
 ];
-let period = 28,
+let period = 30,
   scope = "",
   statsHistory;
 async function getStats() {
@@ -197,9 +211,10 @@ async function getStats() {
 }
 function details() {
   const title = scope ? pathOf(scope) : t("All decks");
-  const a = statsHistory ? series(statsHistory, period) : null;
+  const end = historyEnd.Stats;
+  const a = statsHistory ? series(statsHistory, period, end) : null;
   const header = `<div class="title"><div><h1>${t("Statistics")}</h1><p class="muted">${esc(title)} ${
-    a ? " · " + dateText(a.length - 1) + " – " + dateText(0, { dateStyle: "medium" }) : ""
+    a ? " · " + dateText(end + a.length - 1) + " – " + dateText(end, { dateStyle: "medium" }) : ""
   }</p></div><div class="flex">${picker("scope", scope)}${dropdown("period", period, periods)}</div></div>`;
   if (!a) return '<div class="page details">' + header + t("Loading…") + "</div>";
   const [run] = streaks(series(statsHistory, 0)),

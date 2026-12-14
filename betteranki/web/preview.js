@@ -78,11 +78,34 @@ function showPreview(el, html, fallback = "") {
         const mj = window.MathJax;
         await mj.startup.promise;
         if (!node.isConnected) return;
-        const math = await mj.tex2chtmlPromise(tex, { display: false });
-        if (!math.querySelector("mjx-merror")) {
-          node.replaceChildren(math);
-          mj.startup.document.updateDocument();
+        const xml = await mj.tex2mmlPromise(tex, { display: false });
+        const parsed = new DOMParser().parseFromString(xml, "application/xml").documentElement;
+        if (parsed.localName !== "math" || parsed.querySelector("merror")) return;
+        // Recreate presentation MathML only. Card content cannot supply links or handlers.
+        function copyMath(n) {
+          if (n.nodeType === Node.TEXT_NODE) return document.createTextNode(n.data);
+          if (n.namespaceURI !== "http://www.w3.org/1998/Math/MathML" || !/^m[a-z]+$/.test(n.localName))
+            return document.createTextNode("");
+          const m = document.createElementNS(n.namespaceURI, n.localName);
+          for (const attr of [
+            "mathvariant",
+            "stretchy",
+            "fence",
+            "separator",
+            "accent",
+            "linethickness",
+            "columnalign",
+            "rowspan",
+            "columnspan",
+            "width",
+            "height",
+            "depth"
+          ])
+            if (n.hasAttribute(attr)) m.setAttribute(attr, n.getAttribute(attr));
+          for (const child of n.childNodes) m.append(copyMath(child));
+          return m;
         }
+        node.replaceChildren(copyMath(parsed));
       })
       .catch(() => {
         /* Invalid TeX stays readable as text. */
@@ -96,16 +119,38 @@ function simpleField(value) {
     e => /^(B|STRONG|EM|I|U|SUP|SUB|BR|DIV|P|UL|OL|LI|S|STRIKE)$/.test(e.tagName) && !e.attributes.length
   );
 }
-function fieldHTML(value, i) {
+function formatTools(hidden) {
+  const tools = [
+    ["bold", "<b>B</b>"],
+    ["italic", "<i>I</i>"],
+    ["underline", "<u>U</u>"],
+    ["superscript", "x²"],
+    ["subscript", "x₂"],
+    ["strikeThrough", "<s>S</s>"],
+    ["insertUnorderedList", ic("list")],
+    ["insertOrderedList", ic("ordered")],
+    ["removeFormat", t("Clear")]
+  ];
+  return `<div class="format" ${hidden ? "hidden" : ""}>${tools
+    .map(
+      ([a, l]) =>
+        `<button data-format="${a}" aria-label="${t(
+          { insertOrderedList: "Numbered list", insertUnorderedList: "List", strikeThrough: "Strikethrough", removeFormat: "Clear" }[a] || a
+        )}">${l}</button>`
+    )
+    .join("")}</div>`;
+}
+function fieldHTML(value, i, label) {
   const simple = simpleField(value);
   const formatted =
     (!!edit.id && !!value) ||
     !simple ||
     /\\[([]|\$[^$]+\$|\$\$|\*\*|__|`|^#{1,6} |^[-*] |\[[^\]]+\]\(/m.test(value);
   const raw = !simple;
-  return `<button class="viewMode" type="button" data-mode="${i}">${t(
+  return `<div class="fieldHeading"><label id="label${i}">${esc(label)}</label><button class="viewMode" type="button" data-mode="${i}">${t(
     formatted ? (raw ? "Edit source" : "Edit") : "Preview"
-  )}</button>
+  )}</button></div>
+    ${raw ? "" : formatTools(formatted)}
     <div class="fieldPreview rich" aria-labelledby="label${i}" ${formatted ? "" : "hidden"}></div>
     ${
       raw
@@ -129,14 +174,17 @@ async function fieldPreview(el) {
   const i = +el.dataset.field,
     value = edit.fields[i];
   const html = edit.previews?.[i] ?? (await rpc("preview", { value }));
-  if (!el.isConnected || !el.hidden || edit.fields[i] !== value) return;
+  if (!el.isConnected || !el.hidden || edit?.fields[i] !== value) return;
   showPreview(el.previousElementSibling, html);
 }
 function switchField(btn) {
-  const box = btn.nextElementSibling,
+  const field = btn.closest(".field"),
+    box = field.querySelector(".fieldPreview"),
     el = box.nextElementSibling;
   box.hidden = !box.hidden;
   el.hidden = !box.hidden;
+  const bar = field.querySelector(".format");
+  if (bar) bar.hidden = el.hidden;
   btn.textContent = t(el.hidden ? (el.tagName === "TEXTAREA" ? "Edit source" : "Edit") : "Preview");
   if (el.hidden) fieldPreview(el);
   else el.focus();
