@@ -1,0 +1,110 @@
+#swiss .brand {
+  justify-self: start;
+  justify-content: start;
+  max-width: 100%;
+  height: 100%;
+  position: relative;
+}
+#swiss .brand {
+  gap: 7px;
+  font-size: 19px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.brandMark {
+  display: grid;
+  place-items: center;
+}
+.brandMark :is(img, svg) {
+  width: 23px;
+  height: 23px;
+}
+.brandMark svg,
+.brandText span + span {
+  display: none;
+}
+.brand:is(:hover, :focus-visible, .is-settings) .brandText span:first-child,
+.brand:is(:hover, :focus-visible, .is-settings) .brandMark img {
+  display: none;
+}
+.brand:is(:hover, :focus-visible, .is-settings) .brandText span + span,
+.brand:is(:hover, :focus-visible, .is-settings) .brandMark svg {
+  display: block;
+}
+.nav .tabs .syncing {
+  color: #ff7352;
+  opacity: 1;
+}
+.nav .tabs .syncing svg {
+  display: block;
+  animation: rotate 1s linear infinite;
+}
+@keyframes rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@container (max-width:930px) {
+  .nav .streak .suffix {
+    display: none;
+  }
+  .nav .tabs {
+    gap: 14px;
+  }
+}
+@container (min-width:541px) and (max-width:790px) {
+  .nav {
+    grid-template-columns: 105px 1fr 55px;
+    gap: 6px;
+    padding-inline: 12px;
+  }
+  .nav .tabs button {
+    font-size: 14px;
+  }
+  .nav .tabs {
+    gap: 12px;
+  }
+}
+@container (min-width:541px) and (max-width:650px) {
+  .nav .tabs svg {
+    display: block;
+  }
+  .nav .tabs button span {
+    display: none;
+  }
+  .nav .tabs {
+    gap: 25px;
+  }
+  .nav .tabs button {
+    padding-inline: 6px;
+  }
+}
+@container (max-width:540px) {
+  .nav .tabs button {
+    font-size: clamp(11px, 3.35cqw, 14px);
+    gap: 3px;
+  }
+  .nav .tabs .syncing svg {
+    width: 13px;
+  }
+  .nav {
+    padding-inline: 12px;
+  }
+}
+@container (max-width:360px) {
+  .nav .tabs button span {
+    display: none;
+  }
+  .nav .tabs svg {
+    display: block;
+    width: 18px;
+  }
+  .nav .tabs button {
+    padding-inline: 10px;
+  }
+}
+@container (max-width:790px) {
+  .nav .tabs .syncing svg {
+    display: block;
+  }
+}

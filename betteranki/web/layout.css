@@ -1,0 +1,756 @@
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+body {
+  direction: ltr;
+}
+button {
+  border-radius: 0;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.tools,
+.sortbar,
+.pagination,
+.choices,
+.lookup {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.tools {
+  margin: 17px 10px 0;
+  gap: 24px;
+  color: var(--sub);
+  font-size: 14px;
+  font-weight: 600;
+}
+.tools button:hover,
+.browser .miniLink:hover {
+  color: var(--red);
+}
+.tools svg {
+  width: 15px;
+}
+.row,
+.branch {
+  cursor: pointer;
+}
+#swiss .name {
+  min-width: 0;
+  flex: 1;
+}
+#swiss .twisty {
+  padding: 0;
+}
+#swiss .name:hover,
+#swiss .twisty:hover {
+  color: var(--red);
+}
+.settings {
+  max-width: 920px !important;
+}
+.settings section {
+  display: grid;
+  grid-template-columns: 1fr 2fr;
+  gap: 20px;
+  align-items: center;
+  border-top: 1px solid var(--rule);
+  padding: 30px 0;
+}
+.settings .choices {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.choices button,
+.github,
+.range {
+  font-size: 15px;
+  font-weight: 600;
+  padding: 11px 16px;
+  min-height: 44px;
+  background: var(--cardbg);
+  border: 1px solid var(--line);
+}
+.choices img {
+  width: 25px;
+  height: 25px;
+}
+#swiss .choices [aria-pressed="true"] {
+  border-color: var(--fg);
+  box-shadow: inset 0 -3px var(--hot);
+}
+.settings .github {
+  color: var(--pressTxt);
+  background: var(--press);
+  border: 0;
+}
+.settings .github svg:last-child {
+  color: var(--red);
+  width: 15px;
+}
+.dropdown {
+  position: relative;
+  min-width: 0;
+}
+.range {
+  width: 100%;
+  justify-content: space-between;
+}
+.range span,
+.dropmenu button,
+.name {
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: left;
+}
+.range svg {
+  transform: rotate(90deg);
+  height: 15px;
+}
+.dropmenu {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  z-index: 10;
+  background: var(--cardbg);
+  border: 1px solid var(--line);
+  box-shadow: 0 12px 40px #0002;
+  min-width: max(100%, 165px);
+  max-width: min(400px, 83cqw);
+  padding: 5px;
+  max-height: min(290px, 40vh);
+  overflow: auto;
+}
+.dropmenu.upward {
+  bottom: calc(100% + 5px);
+  top: auto;
+}
+.dropmenu button {
+  display: flex;
+  width: 100%;
+  justify-content: start;
+  padding: 11px;
+  font-size: 15px;
+  font-weight: 550;
+}
+#swiss .dropmenu .selected,
+.branch.chosen {
+  color: var(--red);
+  box-shadow: inset 3px 0 var(--hot);
+}
+.dropmenu button:hover,
+.branch:hover .name,
+.all:hover,
+.cardLine:not(.headers):hover {
+  color: var(--red);
+  opacity: 1;
+}
+#popup {
+  padding: 22px;
+  border: 1px solid var(--line);
+  background: var(--cardbg);
+  color: var(--fg);
+  width: min(490px, 92cqw);
+  max-height: 88vh;
+  box-shadow: 0 20px 70px #0003;
+}
+#popup::backdrop {
+  background: #12131177;
+}
+#popup .line button {
+  font-size: 27px;
+  color: var(--sub);
+  width: 32px;
+}
+.lookup {
+  margin: 15px 0 8px;
+  padding: 12px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+.lookup:focus-within {
+  border-color: var(--red);
+}
+.lookup input {
+  flex: 1;
+  outline: none;
+  min-width: 0;
+}
+#popup .options {
+  height: min(430px, 54vh);
+  overflow: auto;
+}
+.branch .pathCell {
+  padding-inline: calc(min(var(--depth), 5) * 13px) 5px;
+  margin: 0;
+}
+.branch .name,
+.all {
+  padding: 10px 0;
+  font-size: 15px;
+  font-weight: 550;
+  justify-content: start;
+  min-height: 40px;
+}
+.all {
+  width: 100%;
+  padding-left: 34px;
+}
+#swiss .editor .pick {
+  max-width: none;
+  width: 100%;
+  min-height: 51px;
+  height: auto;
+  padding-block: 8px;
+}
+.editor .range {
+  min-height: 51px;
+}
+.editor .dropmenu,
+.sortbar .dropmenu {
+  left: 0;
+  right: auto;
+}
+.editor textarea {
+  resize: vertical;
+  min-height: 150px;
+  width: 100%;
+  font: 14px/1.5 monospace;
+}
+.editor small {
+  color: var(--sub);
+}
+.editor [data-field] {
+  max-height: 45vh;
+  overflow: auto;
+}
+.editor [data-field] :is(p, div) {
+  margin: 0;
+}
+.browser {
+  grid-template-columns: clamp(210px, 19cqw, 310px) minmax(0, 1.35fr) minmax(320px, 1fr);
+  height: 100%;
+  position: relative;
+  grid-template-rows: minmax(0, 1fr);
+}
+.browser[data-sidebar="collapsed"] {
+  grid-template-columns: minmax(0, 1.35fr) minmax(320px, 1fr);
+}
+.browser[data-sidebar="collapsed"] aside,
+.browser[data-sidebar="expanded"] .toggle {
+  display: none;
+}
+.browser aside {
+  flex-direction: column;
+  align-items: stretch;
+}
+.browser aside .line h3 {
+  margin: 0;
+}
+.browser aside button {
+  white-space: normal;
+}
+.browser aside .twisty {
+  width: 23px;
+  margin-right: 0 !important;
+}
+.browser .branch .name {
+  font-size: 14px;
+  min-height: 39px;
+  padding: 7px 4px;
+}
+.browser .branch .pathCell {
+  padding-left: calc(min(var(--depth), 5) * 10px);
+}
+.browser .line {
+  flex-wrap: nowrap;
+}
+.browser .filterQuery {
+  min-width: 0;
+}
+.browser .results {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+.browser .results > * {
+  flex-shrink: 0;
+}
+.browser .results .cardList {
+  flex: auto;
+  min-height: 110px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.browser .headers {
+  margin: 0;
+  padding-block: 8px;
+}
+.headers button {
+  text-align: left;
+  justify-content: start;
+}
+.cardLine span {
+  min-width: 0;
+}
+.numResults {
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--sub);
+}
+.sortbar .range {
+  min-height: 33px;
+  padding: 6px 9px;
+  font-size: 14px;
+  background: none;
+}
+.sortbar [data-reverse] {
+  font-size: 21px;
+  width: 25px;
+}
+.pagination {
+  justify-content: center;
+  font-size: 14px;
+}
+.pagination button {
+  padding: 5px;
+}
+.browser .miniLink {
+  align-self: start;
+  color: var(--sub);
+}
+.inspector .editor [data-field] {
+  min-height: 110px;
+}
+.inspector .editor .line {
+  flex-wrap: wrap;
+}
+#swiss .details .charts {
+  grid-template-columns: minmax(0, 1fr) minmax(145px, 22%);
+}
+.details .analysis,
+.details .activity,
+.details .charts,
+.details .title > .flex,
+.details .title .pick,
+.details .title {
+  min-width: 0;
+}
+.details .title .pick {
+  max-width: min(330px, 40cqw);
+}
+.details .title > .flex {
+  max-width: 100%;
+}
+.details .range {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.details .title .dropdown {
+  flex: none;
+}
+.details .months {
+  min-height: 16px;
+}
+.details .heat {
+  --h: 120px;
+}
+.details .heat .cells {
+  grid-template-columns: inherit;
+}
+.details .mapbody,
+.details .months,
+.details .legend {
+  min-width: calc(var(--weeks) * 11px + 37px);
+}
+.details .months {
+  min-width: calc(var(--weeks) * 11px);
+}
+.details .months span {
+  white-space: nowrap;
+}
+.details .title .muted {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#message {
+  pointer-events: none;
+}
+@container (max-width:1130px) {
+  .browser .cardLine {
+    grid-template-columns: minmax(0, 1fr) 73px 65px;
+    gap: 5px;
+    padding-inline: 5px;
+  }
+  .browser > section,
+  .browser > aside {
+    padding: 13px;
+  }
+}
+.mobileSummary,
+.editHeading button {
+  display: none;
+}
+@container (max-width:900px) {
+  .browser,
+  .browser[data-sidebar] {
+    display: block;
+    height: 100%;
+    min-height: 0;
+  }
+  .browser[data-panel] > :is(aside, section) {
+    display: none;
+  }
+  .browser[data-panel="filters"] > aside,
+  .browser[data-panel="list"] > .results,
+  .browser[data-panel="edit"] > .inspector {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    max-height: none;
+    overflow: auto;
+    border: 0;
+  }
+  .browser aside :is(h3, b) {
+    display: block;
+  }
+  .browser .mobileSummary {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .browser .editHeading button {
+    display: inline-flex;
+    margin-bottom: 12px;
+  }
+  .results > .line .numResults,
+  .browser .results .toggle {
+    display: none;
+  }
+  .settings section {
+    grid-template-columns: 1fr;
+    padding-block: 20px;
+  }
+  .settings {
+    gap: 15px !important;
+  }
+  .browser .results .cardLine {
+    grid-template-columns: minmax(0, 1fr) 85px 81px;
+  }
+  .details .title .pick {
+    max-width: none;
+  }
+}
+@container (max-width:790px) {
+  #swiss .details .charts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .details .metric {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .settings h1 {
+    font-size: 31px;
+  }
+  .choices button,
+  .github {
+    font-size: 14px;
+    padding: 9px 12px;
+  }
+}
+@container (max-width:540px) {
+  .details .title .range {
+    font-size: 13px;
+    padding: 0 8px;
+    gap: 3px;
+  }
+  .details .title .pick {
+    font-size: 13px;
+  }
+  .browser .results .cardLine {
+    grid-template-columns: minmax(0, 1fr) 78px 67px;
+  }
+  .browser .inspector {
+    padding-bottom: 50px;
+  }
+  .app .page {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .settings h1 {
+    font-size: 26px;
+  }
+  .settings .github {
+    font-size: 13px;
+    padding-inline: 9px;
+  }
+  .settings .github svg:last-child {
+    display: none;
+  }
+  .decktable .head .search input:focus {
+    width: 135px;
+  }
+  .details .score {
+    grid-template-columns: minmax(0, 1fr) 54px 58px;
+  }
+  .tools {
+    margin-inline: 4px;
+  }
+  .nav .tabs .syncing {
+    gap: 2px;
+  }
+  .qnum {
+    font-size: min(7cqw, 29px);
+  }
+}
+.dropmenu button:focus-visible {
+  outline: 1px solid var(--red);
+  outline-offset: -1px;
+}
+.browser .sideTree {
+  flex: none;
+}
+.browser aside > button,
+.browser aside > .line,
+.browser aside > b {
+  flex: none;
+}
+.inspector h3 {
+  overflow-wrap: anywhere;
+}
+.bulk {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: 14px;
+  border-top: 1px solid var(--rule);
+  padding: 24px 0;
+}
+.bulk .primary {
+  background: var(--press);
+  color: var(--pressTxt);
+  font-size: 15px;
+}
+.bulk .primary svg {
+  color: var(--red);
+}
+.browser .included {
+  background: color-mix(in srgb, var(--red) 5%, var(--cardbg));
+  border-left: 2px solid var(--hot);
+}
+
+.short {
+  display: flex;
+  flex-direction: column;
+}
+.short .legend {
+  min-width: 0;
+}
+.calendar {
+  display: grid;
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  gap: 4px;
+  flex: 1;
+  min-height: 130px;
+}
+.calendar .cell {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 9px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.calendar .cell span {
+  opacity: 0.68;
+}
+.calendar .cell[style*="100%"] {
+  color: #181917;
+}
+@container (max-width:1000px) {
+  .calendar .cell {
+    flex-direction: column;
+    justify-content: center;
+    gap: 1px;
+    padding: 4px 1px;
+    font-size: 12px;
+  }
+}
+@container (max-width:540px) {
+  .calendar {
+    gap: 2px;
+  }
+  .calendar .cell {
+    font-size: 11px;
+  }
+}
+@container (max-width:360px) {
+  .settings .line {
+    flex-wrap: wrap;
+  }
+  .settings .github {
+    min-height: 34px;
+  }
+  .settings .choices button {
+    padding-inline: 7px;
+  }
+  .browser .results .cardLine {
+    grid-template-columns: minmax(0, 1fr) 60px 53px;
+  }
+  .headers button {
+    font-size: 11px;
+  }
+  .details .score {
+    font-size: 12px;
+  }
+  .app .settings {
+    padding: 18px 4px 65px;
+  }
+}
+@container (max-width:540px) {
+  :lang(it) .decktable :is(.row, .columns) {
+    grid-template-columns: minmax(0, 1fr) 54px 43px 61px 22px;
+  }
+  :lang(it) .columns {
+    font-size: 11px;
+  }
+  .decktable .pathCell {
+    padding-left: min(calc(var(--depth) * 7px), 8cqw);
+  }
+  .decktable .row .name {
+    padding-inline: 0;
+  }
+}
+@container (max-width:360px) {
+  :lang(it) .decktable :is(.row, .columns) {
+    grid-template-columns: minmax(0, 1fr) 46px 39px 51px 19px;
+  }
+  :lang(it) .columns {
+    font-size: 10px;
+  }
+  .decktable .pathCell {
+    padding-left: min(calc(var(--depth) * 5px), 5cqw);
+  }
+}
+
+#swiss .browser aside {
+  background: var(--bg);
+  border-right: 1px solid var(--rule);
+}
+.browser aside .on,
+.browser .headers .sorted {
+  color: var(--red);
+}
+#swiss .editor [data-save] {
+  background: var(--fg);
+  color: var(--bg);
+}
+#swiss .editor [data-save] svg {
+  color: inherit;
+}
+#swiss .settings {
+  max-width: 800px !important;
+  gap: 16px;
+}
+.settings section {
+  padding-block: 17px;
+}
+.settings .github {
+  width: 100%;
+  justify-content: start;
+}
+.settings .github svg:last-child {
+  margin-left: auto;
+}
+.settings h1 {
+  font-size: 28px;
+}
+.settings h3 {
+  font-size: 17px;
+}
+.settings .choices button {
+  font-size: 13px;
+  min-height: 36px;
+  padding: 6px 10px;
+}
+.field {
+  position: relative;
+}
+.field .viewMode {
+  align-self: end;
+  position: absolute;
+  top: 0;
+  color: var(--sub);
+  font-size: 12px;
+}
+.field label {
+  padding-right: 80px;
+}
+.fieldPreview {
+  border: 1px solid var(--line);
+  background: var(--cardbg);
+  padding: 12px;
+  min-height: 90px;
+  font-size: 16px;
+  font-weight: 400;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.rich img {
+  max-width: 100%;
+  max-height: 210px;
+}
+.cardLine .rich {
+  max-height: 3em;
+  line-height: 1.4;
+}
+.cardLine .rich img {
+  max-height: 2em;
+}
+.rich :is(p, pre) {
+  margin: 0;
+}
+.rich :is(ul, ol) {
+  padding-inline-start: 1.6em;
+}
+.rich table {
+  border-collapse: collapse;
+}
+.rich :is(td, th) {
+  border: 1px solid var(--line);
+  padding: 3px 6px;
+}
+.rich .formula {
+  white-space: nowrap;
+}
+.rich mjx-container {
+  font-weight: normal;
+}
+#swiss [hidden] {
+  display: none !important;
+}
+#message[role="alert"] {
+  border-inline-start: 3px solid var(--hot);
+}
+@media (min-width: 1100px) {
+  .screen > .page {
+    zoom: 0.87;
+  }
+  .browser {
+    font-size: 14px;
+  }
+  .browser > section,
+  .browser > aside {
+    padding: 16px;
+  }
+  .nav {
+    height: 54px;
+  }
+}

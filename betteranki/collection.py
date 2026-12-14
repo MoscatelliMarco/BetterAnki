@@ -1,0 +1,311 @@
+"""Collection operations. No Qt calls here. Run on Anki's collection worker."""
+
+from collections import Counter
+from datetime import datetime, timedelta
+from hashlib import blake2s
+import re
+from html import escape, unescape
+import unicodedata
+
+from anki.collection import SearchNode
+from anki.notes import NoteFieldsCheckResult
+from anki.utils import strip_html
+
+# Two graphic variants per subject. Unknown topics draw from the entire set.
+TOPICS = (
+    "language languages vocabulary grammar english german french portuguese spanish italian lingue lingua inglese tedesco francese italiano verbo verb",
+    "economics economy statistics finance business macro micro macroeconomics growth market economia statistica probability regressione price",
+    "biology anatomy medicine health brain cell dna neurons biologia anatomia medicina cuore",
+    "programming code python java javascript computer algorithms software swe coding programmazione codice informatica stack",
+    "algebra matrix vector matrices eigenvalue calculus geometry math mathematics matematica vettori geometria equazioni",
+    "art architecture history design painting arte storia architettura roman ancient",
+    "literature book writing philosophy poetry books letteratura filosofia poesia storia autore",
+    "music piano notes jazz musica accordo guitar chitarra chord",
+    "geography travel world countries capital geography geografia capitale paese europa europe africa",
+    "physics chemistry science energy quantum relativity force fisica chimica molecola energia",
+    "machine learning ai data neural intelligence deep networks research model training ricerca apprendimento reti",
+    "law politics government policy legal diritto legge costituzione contratto court",
+    "sport sports exercise football running tennis fitness training calcio corsa allenamento",
+    "psychology sociology memory education study psicologia memoria sociologia",
+    "database sql databases tables query server storage index dati tabelle",
+    "space astronomy stars earth planet planets universe moon astronomia luna terra stelle",
+)
+
+
+def words(text):
+    return Counter(
+        re.findall(r"[a-z]+", unicodedata.normalize("NFKD", text.casefold()))
+    )
+
+
+def artwork(path, sample):
+    title = words(path.split("::")[-1])
+    ancestors = words(" ".join(path.split("::")[:-1]))
+    content = words(strip_html(sample))
+    scores = [
+        sum(
+            10 * title[w] + ancestors[w] + min(4, content[w])
+            for w in set(topic.split())
+        )
+        for topic in TOPICS
+    ]
+    seed = int.from_bytes(blake2s(path.encode(), digest_size=4).digest(), "big")
+    if not max(scores):
+        return seed % (2 * len(TOPICS))
+    ties = [i for i, score in enumerate(scores) if score == max(scores)]
+    return ties[seed % len(ties)] + (seed >> 8) % 2 * len(TOPICS)
+
+
+def remember(recent, did):
+    return [str(did), *(x for x in recent if x != str(did))][:5]
+
+
+def history(col, deck=None):
+    """Sparse local study days, including reviews of deleted cards in All."""
+    cutoff = datetime.fromtimestamp(col.sched.day_cutoff)
+    today = (cutoff.date() - timedelta(days=1)).isoformat()
+    where = ""
+    if deck:
+        ids = col.decks.deck_and_child_ids(int(deck))
+        where = " and c.did in (" + ",".join(map(str, ids)) + ")"
+    rows = col.db.all(
+        """
+        select date(r.id / 1000, 'unixepoch','localtime', ?), count(*),
+               sum(r.time), sum(r.type=1), sum(r.type=1 and r.ease>1),
+               sum(r.ease=1), sum(r.ease=2), sum(r.ease=3), sum(r.ease=4),
+               count(distinct r.cid)
+          from revlog r """
+        + ("join cards c on c.id=r.cid" if deck else "")
+        + """
+         where r.ease between 1 and 4 and r.id < ? """
+        + where
+        + " group by 1 order by 1",
+        f"-{cutoff.hour} hours",
+        int(cutoff.timestamp() * 1000),
+    )
+    return dict(today=today, rows=rows)
+
+
+def snapshot(col, recent):
+    tree = []
+
+    def visit(node, path):
+        name = path + node.name
+        item = dict(
+            id=str(node.deck_id),
+            name=name,
+            filtered=node.filtered,
+            size=node.total_including_children,
+            counts=[node.review_count, node.new_count, node.learn_count],
+        )
+        tree.append(item)
+        if item["id"] in recent:
+            ids = col.decks.deck_and_child_ids(node.deck_id)
+            fields = col.db.list(
+                """
+                select substr(n.flds,1,700) from cards c join notes n on n.id=c.nid
+                where c.did in ("""
+                + ",".join(map(str, ids))
+                + ") order by c.id limit 24"
+            )
+            item["art"] = artwork(name, " ".join(fields))
+        for child in node.children:
+            visit(child, name + "::")
+
+    for root in col.sched.deck_due_tree().children:
+        visit(root, "")
+    models = [
+        dict(
+            id=str(m.id),
+            name=m.name,
+            fields=col.models.field_names(col.models.get(m.id)),
+        )
+        for m in col.models.all_names_and_ids()
+    ]
+    return dict(
+        tree=tree,
+        recent=recent,
+        current=str(col.decks.get_current_id()),
+        history=history(col),
+        models=models,
+        model=str(col.models.current()["id"]),
+    )
+
+
+STATES = {
+    "": "",
+    "Due": "is:due",
+    "New": "is:new",
+    "Learning": "is:learn",
+    "Review": "is:review",
+    "Suspended": "is:suspended",
+    "Buried": "is:buried",
+}
+SORTS = {
+    "field": "n.sfld collate nocase",
+    "state": "case when c.queue in (1,3,4) then 1 when c.queue=2 and c.due>{today} then 3 else c.queue end",
+    "deck": "(select name from decks where id=c.did) collate nocase",
+}
+PAGE = 80
+
+
+# Keep TeX out of Markdown's escape and emphasis rules. The WebView only
+# typesets delimited text in previews, never the editable source or code.
+_MARKUP = re.compile(
+    r"(?P<code><(?:code|pre)\b[^>]*>.*?</(?:code|pre)>|```.*?```|`[^`\n]*`)"
+    r"|(?P<math>\\\(.*?\\\)|\\\[.*?\\\]|\$\$.+?\$\$|(?<![\\$])\$(?![\s$])[^$\n]+?(?<!\s)\$(?![\d$]))",
+    re.DOTALL | re.IGNORECASE,
+)
+
+
+def preview(col, value):
+    """Render only for display. The client rebuilds an allowlisted DOM."""
+
+    def protect(expr):
+        trim = 1 if expr.startswith("$") and not expr.startswith("$$") else 2
+        tex = unescape(expr[trim:-trim].strip())
+        return '<span class="ba-tex">' + escape(tex) + "</span>"
+
+    # Markdown escapes backslashes even inside inline spans. Replace whole
+    # expressions with tokens first, then insert the text after rendering.
+    formulas = []
+
+    def token(match):
+        if match["code"]:
+            return match[0]
+        formulas.append(protect(match["math"]))
+        return f"\ue000{len(formulas) - 1}\ue001"
+
+    html = col.render_markdown(_MARKUP.sub(token, value), sanitize=False)
+    return re.sub(
+        r"\ue000(\d{1,6})\ue001",
+        lambda m: formulas[int(m[1])] if int(m[1]) < len(formulas) else m[0],
+        html,
+    )
+
+
+def browse(col, req):
+    terms = []
+    if did := req.get("deck"):
+        name = col.decks.name_if_exists(int(did))
+        if not name:
+            raise ValueError("Missing deck")
+        terms.append(SearchNode(deck=name))
+    if state := STATES[req["state"]]:
+        terms.append(state)
+    if q := req["query"].strip():
+        if ":" in q or q.startswith(('"', "-", "(")):
+            terms.append(q)
+        else:
+            plain = SearchNode(literal_text=q)
+            if re.fullmatch(r"[\w-]+", q):
+                terms.append(col.group_searches(plain, f"tag:*{q}*", joiner="OR"))
+            else:
+                terms.append(plain)
+    query = col.build_search_string(*terms) if terms else ""
+    order = (
+        SORTS[req["sort"]].format(today=int(col.sched.today))
+        + (" desc" if req["desc"] else " asc")
+        + ", c.id asc"
+    )
+    ids = col.find_cards(query, order=order)
+    page = max(0, min(int(req["page"]), (len(ids) - 1) // PAGE))
+    subset = ids[page * PAGE : (page + 1) * PAGE]
+    cards = []
+    if subset:
+        rows = col.db.all(
+            """
+            select c.id, n.sfld, c.did, c.queue, c.due, n.mid, n.flds
+            from cards c join notes n on n.id=c.nid where c.id in ("""
+            + ",".join(map(str, subset))
+            + ")"
+        )
+        lookup = {r[0]: r[1:] for r in rows}
+        today = col.sched.today
+        sort_fields = {}
+        for cid in subset:
+            field, did, queue, due, mid, fields = lookup[cid]
+            if mid not in sort_fields:
+                sort_fields[mid] = col.models.sort_idx(col.models.get(mid))
+            source = fields.split("\x1f")[sort_fields[mid]]
+            status = {
+                -1: "Suspended",
+                0: "New",
+                1: "Learning",
+                3: "Learning",
+                4: "Learning",
+                2: "Due" if due <= today else "Review",
+            }.get(queue, "Buried")
+            cards.append(
+                dict(
+                    id=str(cid),
+                    field=strip_html(str(field))[:500],
+                    deck=str(did),
+                    state=status,
+                    preview=preview(col, source[:4096]),
+                )
+            )
+    return dict(total=len(ids), page=page, size=PAGE, cards=cards, search=query)
+
+
+def revision(card, note):
+    return blake2s(
+        repr((note.id, note.mid, note.fields, note.tags, card.did, card.odid)).encode()
+    ).hexdigest()
+
+
+def editor(col, cid):
+    card = col.get_card(int(cid))
+    note = card.note()
+    return dict(
+        id=str(card.id),
+        deck=str(card.did),
+        model=str(note.mid),
+        fields=note.fields,
+        previews=[preview(col, field) for field in note.fields],
+        tags=" ".join(note.tags),
+        filtered=bool(card.odid),
+        revision=revision(card, note),
+    )
+
+
+def write_note(col, req):
+    did = int(req["deck"])
+    deck = col.decks.get(did, default=False)
+    if req.get("id"):
+        card = col.get_card(int(req["id"]))
+        note = card.note()
+        if revision(card, note) != req["revision"]:
+            raise ValueError("conflict")
+        moving = did != card.did
+    else:
+        model = col.models.get(int(req["model"]))
+        if not model:
+            raise ValueError("conflict")
+        note = col.new_note(model)
+        moving = False
+    if (
+        not deck
+        or (deck["dyn"] and (not req.get("id") or moving))
+        or (moving and card.odid)
+    ):
+        raise ValueError("invalidDeck")
+    if len(req["fields"]) != len(note.fields) or str(note.mid) != req["model"]:
+        raise ValueError("conflict")
+    note.fields[:] = req["fields"]
+    note.tags = col.tags.split(req["tags"])
+    check = note.fields_check()
+    if check == NoteFieldsCheckResult.EMPTY:
+        raise ValueError("empty")
+    if check not in (NoteFieldsCheckResult.NORMAL, NoteFieldsCheckResult.DUPLICATE):
+        raise ValueError("cloze")
+    if not req.get("id"):
+        if check == NoteFieldsCheckResult.DUPLICATE and not req.get("duplicate"):
+            raise ValueError("duplicate")
+        return col.add_note(note, did)
+    if moving:
+        undo = col.add_custom_undo_entry("BetterAnki")
+        col.set_deck([card.id], did)
+        col.update_note(note)
+        return col.merge_undo_entries(undo)
+    return col.update_note(note)

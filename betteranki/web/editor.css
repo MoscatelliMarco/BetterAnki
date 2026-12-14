@@ -1,0 +1,224 @@
+#swiss .addpage {
+  max-width: 1070px;
+  gap: 26px;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  font-weight: 600;
+  min-width: 0;
+  font-size: 15px;
+}
+.field input,
+.field select,
+textarea,
+.filterQuery,
+.editor [contenteditable] {
+  max-width: 100%;
+  padding: 13px 15px;
+  outline: none;
+  background: var(--cardbg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  font: 500 16px/1.5 "DM Sans";
+}
+.editor [contenteditable] {
+  min-height: 145px;
+  font-size: 19px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.field :is(select, input):focus,
+.editor [contenteditable]:focus,
+.filterQuery:focus {
+  border-color: var(--hot);
+}
+.editor {
+  display: flex;
+  flex-direction: column;
+  gap: 21px;
+  min-width: 0;
+}
+.format {
+  display: flex;
+  gap: 4px;
+  padding-block: 9px;
+  border-block: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.format button,
+.flagBtn,
+.saveNote {
+  height: 32px;
+  min-width: 34px;
+  font-weight: 600;
+  padding: 0 9px;
+}
+.format button:hover,
+.flagBtn:hover,
+.saveNote:hover {
+  background: var(--tint);
+}
+.addpage .primary,
+.editor .primary {
+  min-width: 145px;
+  background: var(--press);
+  color: var(--pressTxt);
+}
+.addpage .primary svg,
+.editor .primary svg {
+  color: var(--red);
+}
+.browser {
+  display: grid;
+  grid-template-columns: 215px minmax(0, 1.35fr) minmax(330px, 1fr);
+  height: 100%;
+  min-height: 0;
+}
+.browser > section,
+.browser > aside {
+  padding: 24px;
+  min-width: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.browser > aside {
+  background: var(--group);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+}
+.browser > section + section {
+  border-left: 1px solid var(--line);
+}
+.browser h3 {
+  margin-bottom: 20px;
+}
+.browser aside b {
+  margin: 24px 10px 6px;
+  font-size: 13px;
+  color: var(--sub);
+}
+.browser aside button {
+  justify-content: start;
+  padding: 9px 10px;
+  text-align: left;
+  font-size: 15px;
+}
+.browser button.on {
+  background: var(--cardbg);
+  box-shadow: inset 3px 0 var(--hot) !important;
+}
+.filterQuery {
+  width: 100%;
+  padding: 11px 12px;
+}
+.cardLine {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 100px 100px;
+  gap: 10px;
+  width: 100%;
+  align-items: center;
+  border-bottom: 1px solid var(--rule);
+  padding: 14px 10px;
+  text-align: left;
+  font-size: 14px;
+}
+.cardLine span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cardLine span:not(:first-child) {
+  color: var(--sub);
+}
+.headers {
+  font-size: 13px;
+  color: var(--sub);
+  font-weight: 600;
+  margin-top: 12px;
+}
+select option {
+  background: var(--cardbg);
+  color: var(--fg);
+}
+#message {
+  position: absolute;
+  left: 50%;
+  bottom: 21px;
+  transform: translateX(-50%);
+  background: var(--press);
+  color: var(--pressTxt);
+  box-shadow: 0 4px 18px #0001;
+  padding: 13px 20px;
+  max-width: 90%;
+  width: max-content;
+  z-index: 8;
+}
+@container (max-width:1130px) {
+  .browser {
+    grid-template-columns: 165px minmax(0, 1fr) minmax(300px, 0.85fr);
+  }
+  .browser > section,
+  .browser > aside {
+    padding: 15px;
+  }
+  .cardLine {
+    grid-template-columns: minmax(0, 1fr) 86px 75px;
+    font-size: 13px;
+  }
+}
+@container (max-width:900px) {
+  .browser {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(230px, 42%) auto;
+    height: auto;
+  }
+  .browser > aside {
+    flex-direction: row;
+    overflow-x: auto;
+    align-items: center;
+  }
+  .browser aside h3,
+  .browser aside b {
+    display: none;
+  }
+  .browser aside button {
+    white-space: nowrap;
+  }
+  .browser > section + section {
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+  .browser > section:last-child {
+    overflow: visible;
+  }
+  .editor [contenteditable] {
+    min-height: 110px;
+  }
+  .browser > section,
+  .browser > aside {
+    padding: 14px;
+  }
+  .browser > section:nth-child(2) {
+    max-height: 300px;
+  }
+}
+@container (max-width:650px) {
+  .addpage .double {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  .addpage h1 {
+    font-size: 30px;
+  }
+  .cardLine {
+    padding-inline: 7px;
+    grid-template-columns: minmax(0, 1fr) 68px 74px;
+  }
+  .editor .line {
+    flex-wrap: wrap;
+  }
+}
