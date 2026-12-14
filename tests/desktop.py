@@ -139,6 +139,10 @@ def check():
     assert js("document.querySelector('h1').textContent") == "Impostazioni"
     shot("settings")
     assert not mw.app.windowIcon().pixmap(128, 128).isNull()
+    if sys.platform == "darwin":
+        icon = mw.app.windowIcon().pixmap(128, 128).toImage()
+        assert icon.pixelColor(4, 64).alpha() == 0
+        assert icon.pixelColor(16, 64).alpha() == 255
     click("[data-value=default]")
     assert mw.app.windowIcon().cacheKey() == addon.original[0].cacheKey()
     click("[data-value=match]")

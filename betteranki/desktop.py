@@ -3,6 +3,7 @@ from datetime import date, timedelta
 from functools import cache
 import json
 from pathlib import Path
+import sys
 from urllib.parse import urlparse
 
 import anki.lang
@@ -11,7 +12,7 @@ import aqt
 from aqt import gui_hooks, mw
 from aqt.operations import CollectionOp, QueryOp
 from aqt.operations.deck import set_current_deck
-from aqt.qt import QEvent, QIcon, QObject, QShortcut, QTimer, Qt
+from aqt.qt import QEvent, QIcon, QObject, QPainter, QPixmap, QShortcut, QTimer, Qt
 from aqt.reviewer import ReviewerBottomBar
 from aqt.sync import full_sync, sync_login
 from aqt.toolbar import TopToolbar
@@ -149,7 +150,18 @@ class BetterAnki(QObject):
             source = QIcon(str(WEB / ("icon-dark.svg" if dark else "icon.svg")))
             app = window = QIcon()
             for size in (16, 32, 64, 128, 256, 512, 1024):
-                app.addPixmap(source.pixmap(size, size))
+                if sys.platform == "darwin":
+                    # Match the inset of the neighboring Dock tiles at every resolution.
+                    canvas = QPixmap(size, size)
+                    canvas.fill(Qt.GlobalColor.transparent)
+                    inset = round(size * 0.095)
+                    side = size - 2 * inset
+                    painter = QPainter(canvas)
+                    painter.drawPixmap(inset, inset, side, side, source.pixmap(side, side))
+                    painter.end()
+                    app.addPixmap(canvas)
+                else:
+                    app.addPixmap(source.pixmap(size, size))
         mw.app.setWindowIcon(app)
         mw.setWindowIcon(window)
         self.send("settings", p)
