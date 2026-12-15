@@ -147,12 +147,14 @@
     height: 50px;
   }
   .nav .tabs {
-    gap: clamp(18px, 2cqw, 30px);
+    gap: clamp(23px, 2.4cqw, 36px);
   }
   .nav .tabs button {
-    font-size: 14px;
+    font-size: 13px;
   }
   .nav .tabs svg {
+    display: block;
+    flex: none;
     width: 17px;
     height: 17px;
   }

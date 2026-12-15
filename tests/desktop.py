@@ -58,7 +58,7 @@ for path in [
         note = col.new_note(col.models.current())
         note.fields[:2] = [
             "What does a stack return first? " + str(i),
-            "The last item added.",
+            "The last item added." + "<p>Example stack operation.</p>" * 45,
         ]
         col.add_note(note, did)
 endpoint = None
@@ -128,7 +128,7 @@ def check():
     view = addon.view
     mw.resize(1280, 860)
     pump(600)
-    assert js("document.querySelectorAll('.row.parent').length") == 2
+    assert js("document.querySelectorAll('.row.parent').length") == 2, js("document.body.innerText")
     assert js("!!document.querySelector('.brand')", mw.toolbarWeb)
     shot("home")
     assert js("document.querySelector('.streak').textContent.trim()==='0'")
@@ -170,6 +170,13 @@ def check():
     assert mw.web.isHidden() and mw.bottomWeb.isHidden() and mw.toolbarWeb.isHidden()
     assert js("!!document.querySelector('.decktable')")
     click(".brand")
+    for pref in ("showRemaining", "showRecents"):
+        selector = f'[data-toggle-pref="{pref}"]'
+        assert js(f"document.querySelector('{selector}').checked")
+        click(selector)
+        assert addon.conf[pref] is False
+        click(selector)
+        assert addon.conf[pref] is True
     click("[data-value=dark][data-pref=theme]")
     from aqt.addons import AddonsDialog
     from aqt.preferences import Preferences
@@ -353,7 +360,19 @@ def check():
     click("[data-toggle]")
     assert js("getComputedStyle(sidebar).visibility==='visible'")
     click("[data-view=Decks]")
+    dashboard_box = view.geometry()
     click(".row .name", wait=800)
+    assert view.isHidden() and not addon.pending_review
+    assert addon.native_host.geometry() == dashboard_box
+    assert js("""(() => {
+        const trail = document.querySelector('#ba-trail');
+        const back = trail.querySelector('button');
+        const leaf = trail.querySelector('.ba-path span:last-child');
+        const box = trail.getBoundingClientRect();
+        return Math.abs(back.getBoundingClientRect().left - box.left) < 1 &&
+            Math.abs(leaf.getBoundingClientRect().right - box.right) < 1 &&
+            [back, leaf].every(el => getComputedStyle(el).fontWeight === '400');
+    })()""", mw.web)
     print(
         "review",
         mw.state,
@@ -364,12 +383,33 @@ def check():
         js("document.body.innerText", mw.bottomWeb),
     )
     assert js(
-        """(()=>{const q=document.querySelector('#qa').getBoundingClientRect(), trail=document.querySelector('#ba-trail').getBoundingClientRect();return Math.abs(q.top+q.height/2-(trail.bottom+innerHeight)/2)<45})()""",
+        """(()=>{const q=document.querySelector('#qa').getBoundingClientRect(), trail=document.querySelector('#ba-trail').getBoundingClientRect();return Math.abs(q.top-trail.bottom)<2 && window.scrollY===0})()""",
         mw.web,
     )
+    # A note type can constrain the body while the window is much wider.
+    js("""document.head.insertAdjacentHTML('beforeend',
+        '<style>.card {max-width:1024px;margin:32px auto;padding:0 20px}</style>')""", mw.web)
+    def check_center():
+        assert js("""['#qa','#ba-trail'].every(selector => {
+            const box = document.querySelector(selector).getBoundingClientRect();
+            return box.width <= (selector === "#qa" ? 800 : 864) && Math.abs(box.left + box.right - document.documentElement.clientWidth) <= 1;
+        })""", mw.web)
+    check_center()
     shot("question")
     assert mw.state == "review"
+    def button_box(selector):
+        return js(f"""(() => {{
+            const box = document.querySelector('{selector}').getBoundingClientRect();
+            return [box.height, innerHeight - box.bottom].join(',');
+        }})()""", mw.bottomWeb)
+
+    reveal_box = button_box("#ansbut")
     click("#ansbut", mw.bottomWeb, 500)
+    assert js("document.documentElement.scrollHeight > innerHeight && window.scrollY===0", mw.web), js(
+        "[document.documentElement.scrollHeight, innerHeight, scrollY, document.querySelector('#qa').innerText.slice(-100), document.querySelector('#answer')?.style.scrollMarginTop]", mw.web
+    )
+    assert reveal_box == button_box("[data-ease]"), (reveal_box, button_box("[data-ease]"))
+    check_center()
     shot("answer")
     assert js(
         """document.querySelector('#middle button').getBoundingClientRect().top>=35""",
@@ -380,17 +420,32 @@ def check():
         mw.bottomWeb,
     )
     assert js(
-        """(()=>{const box=s=>document.querySelector(s).getBoundingClientRect();return box('#ba-trail').width===box('#qa').width && box('#ba-trail').left===box('#qa').left})()""",
+        """(()=>{const box=s=>document.querySelector(s).getBoundingClientRect();return box('#ba-trail').left < box('#qa').left && box('#ba-trail').right > box('#qa').right})()""",
         mw.web,
     )
     print("ratings", js("document.body.innerText", mw.bottomWeb))
     click('[data-ease="3"]', mw.bottomWeb, 500)
     assert mw.col.db.scalar("select count(*) from revlog") == 1
-    click("#ba-trail button", mw.web, 600)
-    assert js("document.querySelectorAll('.recent .go').length") == 1
-    from anki.sync import SyncOutput, SyncAuth, SyncStatus
-    from unittest.mock import patch
     from threading import Event
+    from unittest.mock import patch
+
+    # Hold the refresh to expose any stale dashboard rendered before Recent.
+    release = Event()
+    def delayed_snapshot(col, recent):
+        release.wait(2)
+        return snapshot(col, recent)
+
+    with patch("betteranki.collection.snapshot", side_effect=delayed_snapshot):
+        click("#ba-trail button", mw.web, 120)
+        assert addon.return_frame is not None and addon.return_frame.isVisible()
+        assert addon.return_frame.geometry() == dashboard_box
+        release.set()
+        pump(500)
+    assert addon.return_frame is None
+    assert addon.native_host.isHidden() and view.geometry() == dashboard_box
+    assert js("document.querySelectorAll('.recent .go').length") == 1
+    assert js("getComputedStyle(document.querySelector('.recent h3')).fontWeight") == "500"
+    from anki.sync import SyncOutput, SyncAuth, SyncStatus
 
     done = Event()
 
@@ -513,6 +568,31 @@ def check():
     )
     pump(450)
     assert mw.col.decks.by_name("Test::Nested")
+    mw.col.decks.select(mw.col.decks.by_name("Test::Nested")["id"])
+    mw.moveToState("overview")
+    for _ in range(50):
+        pump(100)
+        if js("!!document.querySelector('#ba-decks') && !!document.querySelector('.congrats h1')", mw.web):
+            break
+    assert js("!!document.querySelector('.congrats h1')", mw.web)
+    assert js("document.querySelector('#ba-decks')?.textContent === 'Mazzi'", mw.web)
+    assert js("""(() => {
+        const range = document.createRange();
+        range.selectNodeContents(document.querySelector('.congrats h1'));
+        return range.getClientRects().length === 2;
+    })()""", mw.web)
+    assert js("""Array.from(document.querySelectorAll('#header button')).every(
+        button => getComputedStyle(button).fontWeight === '400')""", mw.bottomWeb)
+    shot("finished")
+    mw.resize(320, 620)
+    pump(350)
+    for web in (mw.web, mw.bottomWeb):
+        assert js("document.documentElement.scrollWidth <= innerWidth", web)
+    shot("finished-small")
+    click("#ba-decks", mw.web, 600)
+    assert mw.state == "deckBrowser" and view.isVisible()
+    mw.resize(1280, 860)
+    pump(300)
     before = view.geometry()
     done.clear()
     closed = Event()

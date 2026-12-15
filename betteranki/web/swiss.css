@@ -70,8 +70,9 @@
   gap: clamp(20px, 2cqw, 35px);
 }
 .nav .tabs .on:after {
+  inset-inline: 0;
   background: #ff603d;
-  height: 2px;
+  height: 1.5px;
 }
 .app .page {
   max-width: 1392px;
@@ -126,9 +127,13 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  font: 700 19px var(--f);
-  letter-spacing: -0.7px;
+  font-size: 19px;
+  letter-spacing: -0.4px;
   min-width: 120px;
+}
+#swiss .recent h3 {
+  font-family: "DM Sans", sans-serif;
+  font-weight: 500;
 }
 .recent .items {
   flex: 1;
@@ -176,7 +181,7 @@
   margin-top: 42px;
 }
 .recent + .decktable {
-  padding-top: 4px;
+  padding-top: 14px;
 }
 .decktable .head {
   margin: 0 10px 10px;
@@ -260,7 +265,7 @@
   outline-offset: -2px;
 }
 .bottomStats {
-  margin-top: 48px;
+  margin-top: 56px;
   padding: 32px 10px 0;
   border-top: 1px solid var(--line);
 }
@@ -813,7 +818,7 @@
     width: 22px;
   }
   .bottomStats {
-    margin-top: 32px;
+    margin-top: 36px;
     padding: 22px 4px 0;
   }
   .bottomStats .activity,

@@ -6,6 +6,8 @@ const esc = v =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 const italian = {
+  "Show recent decks": "Mostra i mazzi recenti",
+  "Show remaining cards": "Mostra le carte rimanenti",
   Reset: "Ripristina",
   Clear: "Pulisci",
   Strikethrough: "Barrato",
@@ -165,7 +167,7 @@ function nav(active) {
        )}</span></button>`
    )
    .join("")}</div>
- <div class="flex streak">${flame}<span></span></div></div>`;
+ <div class="flex streak"><span></span>${flame}</div></div>`;
 }
 let navKey;
 function updateNav(active, streak, busy) {

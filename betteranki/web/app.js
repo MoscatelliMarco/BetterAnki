@@ -87,9 +87,7 @@ function settings() {
     ]
   ];
   return `<div class="page settings">
- <button class="github" data-native="github" ${prefs.github ? "" : "disabled"} title="${t(
-    prefs.github ? "View code on GitHub" : "Link coming soon"
-  )}">${ic("star")} ${t("Star on GitHub")} ${ic("up")}</button><h1>${t("Settings")}</h1>
+ <h1>${t("Settings")}</h1>
  ${options
    .map(
      ([k, label, options]) =>
@@ -104,7 +102,13 @@ function settings() {
          )
          .join("")}</div></section>`
    )
-   .join("")}</div>`;
+   .join("")}
+ ${[["showRecents", "Show recent decks"], ["showRemaining", "Show remaining cards"]].map(([key, label]) =>
+   `<label class="prefToggle"><span>${t(label)}</span><input type="checkbox" data-toggle-pref="${key}" ${prefs[key] ? "checked" : ""}></label>`
+ ).join("")}
+ <button class="github" data-native="github" ${prefs.github ? "" : "disabled"} title="${t(
+    prefs.github ? "View code on GitHub" : "Link coming soon"
+  )}">${ic("star")} ${t("Star on GitHub")} ${ic("up")}</button></div>`;
 }
 function render(preserve = false) {
   hideDay();
@@ -171,6 +175,10 @@ async function study(id) {
     starting = false;
   }
 }
+document.addEventListener("change", e => {
+  const key = e.target.dataset.togglePref;
+  if (key) rpc("pref", { name: key, value: e.target.checked });
+});
 async function click(e) {
   const el = e.target.closest("button"),
     d = el?.dataset;

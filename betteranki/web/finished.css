@@ -1,0 +1,118 @@
+:root[data-ba] {
+  --paper: #f6f5ee;
+  --ink: #191a18;
+  --muted: #61625c;
+  --action: #20211f;
+  --label: #faf9f2;
+  --accent: #c73d1a;
+}
+:root[data-ba="dark"] {
+  --paper: #181917;
+  --ink: #d9dad2;
+  --muted: #a1a39b;
+  --action: #b8bab0;
+  --label: #242520;
+  --accent: #ff8969;
+}
+html[data-ba], html[data-ba] body, html[data-ba] #outer {
+  background: var(--paper) !important;
+  color: var(--ink);
+  margin: 0;
+  padding: 0;
+  border: none;
+  box-shadow: none;
+}
+body:has(#ba-decks) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  min-height: 100vh;
+  box-sizing: border-box;
+}
+body:has(#ba-decks) .container {
+  width: min(560px, 90vw);
+  padding: 0;
+  margin: 0;
+}
+html[data-ba] body .congrats {
+  width: min(520px, 85vw);
+  box-sizing: border-box;
+  max-width: none;
+  margin-inline: auto;
+  text-align: center;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font: 400 16px/1.5 "DM Sans", sans-serif;
+  padding: 32px 0 0;
+}
+body .congrats h1 {
+  margin: 0 auto 18px;
+  color: var(--ink);
+  font: 700 clamp(26px, 4vw, 38px)/1.15 "Space Grotesk", sans-serif;
+  letter-spacing: -.035em;
+  text-wrap: balance;
+}
+body .congrats h1::before {
+  content: "";
+  display: block;
+  width: 30px;
+  height: 15px;
+  margin: 0 auto 32px;
+  border: solid var(--accent);
+  border-width: 0 0 4px 4px;
+  transform: rotate(-45deg);
+}
+body .congrats p {
+  max-width: 408px;
+  margin: 8px auto;
+  text-wrap: pretty;
+}
+html[data-ba] body .congrats a {
+  color: var(--accent) !important;
+}
+#ba-decks, #outer #header button {
+  background: transparent;
+  color: var(--muted);
+  font: 400 14px "DM Sans", sans-serif;
+  padding: 10px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  cursor: pointer;
+}
+#ba-decks {
+  margin: 24px auto 32px;
+  width: min(220px, 74vw);
+  min-height: 48px;
+  background: var(--action);
+  color: var(--label);
+  font-size: 16px;
+  font-weight: 700;
+}
+#ba-decks:hover {
+  box-shadow: inset 0 -3px var(--accent);
+}
+#outer #header {
+  box-sizing: border-box;
+  width: 100%;
+  table-layout: fixed;
+  padding: 8px 0;
+  border-spacing: 0;
+}
+#outer #header td {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: clamp(4px, 2vw, 22px);
+  justify-content: center;
+}
+#outer #header button:hover {
+  color: var(--accent);
+}
+
+@media (max-width: 420px) {
+  #outer #header button {
+    font-size: 13px;
+    padding-inline: 4px;
+  }
+}

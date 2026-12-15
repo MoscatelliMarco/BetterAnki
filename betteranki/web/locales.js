@@ -1,5 +1,7 @@
 const translations = {
   es: {
+    "Show recent decks": "Mostrar mazos recientes",
+    "Show remaining cards": "Mostrar tarjetas restantes",
     Decks: "Mazos",
     Add: "Añadir",
     Browse: "Explorar",
@@ -135,6 +137,8 @@ const translations = {
     "-day streak": " días seguidos"
   },
   fr: {
+    "Show recent decks": "Afficher les paquets récents",
+    "Show remaining cards": "Afficher les cartes restantes",
     Decks: "Paquets",
     Add: "Ajouter",
     Browse: "Parcourir",
@@ -270,6 +274,8 @@ const translations = {
     "-day streak": " jours de suite"
   },
   pt: {
+    "Show recent decks": "Mostrar baralhos recentes",
+    "Show remaining cards": "Mostrar cartões restantes",
     Decks: "Baralhos",
     Add: "Adicionar",
     Browse: "Explorar",
@@ -405,6 +411,8 @@ const translations = {
     "-day streak": " dias seguidos"
   },
   de: {
+    "Show recent decks": "Zuletzt verwendete Stapel anzeigen",
+    "Show remaining cards": "Verbleibende Karten anzeigen",
     Decks: "Stapel",
     Add: "Hinzufügen",
     Browse: "Durchsuchen",
@@ -540,6 +548,8 @@ const translations = {
     "-day streak": " Tage in Folge"
   },
   hu: {
+    "Show recent decks": "Legutóbbi paklik megjelenítése",
+    "Show remaining cards": "Hátralévő kártyák megjelenítése",
     "Decks": "Paklik",
     "Add": "Hozzáadás",
     "Browse": "Böngészés",
@@ -673,6 +683,8 @@ const translations = {
     "-day streak": " napos sorozat"
   },
   pl: {
+    "Show recent decks": "Pokaż ostatnie talie",
+    "Show remaining cards": "Pokaż pozostałe karty",
     "Decks": "Talie",
     "Add": "Dodaj",
     "Browse": "Przeglądaj",

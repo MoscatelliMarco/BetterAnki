@@ -25,26 +25,34 @@ body {
   background-color: var(--ba-bg) !important;
 }
 body.card {
+  margin-inline: auto !important;
+  box-sizing: border-box;
   color: var(--ba-fg) !important;
 }
 #ba-trail,
 #qa {
   box-sizing: border-box;
-  width: min(1010px, calc(100% - clamp(40px, 10vw, 130px)));
+  width: min(800px, calc(100% - clamp(32px, 8vw, 100px)));
   margin-inline: auto;
   overflow-wrap: anywhere;
 }
 #ba-trail {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
-  gap: 22px;
-  min-height: 84px;
-  font: 600 16px "DM Sans", sans-serif;
+  column-gap: 12px;
+  width: min(864px, calc(100% - clamp(24px, 5vw, 64px)));
+  min-height: 68px;
+  padding-top: 20px;
+  font: 400 15px "DM Sans", sans-serif;
   color: var(--ba-sub);
   text-align: right;
 }
 #ba-trail button {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   border: 0;
   box-shadow: none;
   background: none;
@@ -58,7 +66,8 @@ body.card {
   color: var(--ba-accent);
 }
 #qa {
-  padding: 46px 0 35px;
+  padding: 18px 0 24px;
+  text-align: center;
 }
 #qa hr#answer {
   height: 0;
@@ -170,7 +179,6 @@ body.ba-bottom #outer {
   left: 50%;
   transform: translateX(-50%);
   white-space: nowrap;
-  opacity: 0;
   color: var(--ba-sub);
   font: 600 15px "DM Sans";
   pointer-events: none;
@@ -178,25 +186,14 @@ body.ba-bottom #outer {
 #ba-counts b {
   color: var(--ba-accent);
 }
-#outer:hover #ba-counts,
-#outer:focus-within #ba-counts {
-  opacity: 1;
-}
 @media (max-width: 820px) {
   .ba-bottom #innertable .stat {
     display: none;
   }
-  #qa {
-    padding-top: 25px;
-  }
 }
 @media (max-width: 540px) {
   #ba-trail {
-    min-height: 64px;
-    font-size: 14px;
-  }
-  #qa {
-    padding-top: 11px;
+    font-size: 13px;
   }
   .ba-bottom #innertable button {
     height: 56px;
@@ -240,25 +237,32 @@ body.ba-bottom #outer {
   padding-inline: 0 !important;
   margin: 0 !important;
 }
-#ba-trail span {
+#ba-trail button svg {
+  margin: 0;
+  width: 1em;
+  height: 1em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ba-path {
+  display: flex;
+  align-items: baseline;
+  justify-content: end;
+  gap: .45em;
   min-width: 0;
 }
-#ba-trail,
-#qa {
-  width: min(800px, calc(100% - clamp(32px, 8vw, 100px)));
+.ba-path i {
+  font-style: normal;
 }
-#ba-trail {
-  min-height: 60px;
-}
-.ba-study {
-  display: grid;
-  align-items: center;
-  min-height: calc(100vh - 65px);
-}
-#qa {
-  box-sizing: border-box;
-  padding-block: 24px;
-  text-align: center;
+.ba-path span {
+  min-width: 0;
+  max-width: min(27ch, 28vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 #qa :is(ul, ol, pre, table) {
   text-align: start;
@@ -274,7 +278,6 @@ body.ba-bottom #outer {
 }
 .ba-bottom #innertable #middle #ansbut {
   width: min(220px, 74vw);
-  height: 44px;
 }
 #ba-counts,
 #ba-counts b {

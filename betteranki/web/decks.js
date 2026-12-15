@@ -43,7 +43,7 @@ function today() {
 }
 function shortcuts() {
   const recent = data.recent.map(id => decks.get(id)).filter(Boolean);
-  if (!recent.length) return "";
+  if (!prefs.showRecents || !recent.length) return "";
   return `<section class="recent"><h3>${ic("clock")}${t("Recent")}</h3><div class="items">${recent
     .map(
       d =>

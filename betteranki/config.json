@@ -2,5 +2,7 @@
   "language": "auto",
   "theme": "system",
   "icon": "match",
+  "showRecents": true,
+  "showRemaining": true,
   "github": ""
 }

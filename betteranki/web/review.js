@@ -2,6 +2,7 @@ document.body.classList.add("ba-bottom");
 const middle = document.getElementById("middle");
 const counts = document.createElement("div");
 counts.id = "ba-counts";
+counts.hidden = !prefs.showRemaining;
 document.getElementById("outer").append(counts);
 function updateButtons() {
   const ans = middle.querySelector("#ansbut");
