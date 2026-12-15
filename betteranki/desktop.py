@@ -19,10 +19,12 @@ from aqt.qt import (
     QObject,
     QPainter,
     QPixmap,
+    QRect,
     QShortcut,
     QStackedLayout,
     QTimer,
     Qt,
+    QWebEngineScript,
     QWidget,
     QVBoxLayout,
 )
@@ -113,6 +115,7 @@ class BetterAnki(QObject):
         self.pages.addWidget(self.view)
         self.transition = 0
         self.pending_review = set()
+        self.loading_deck_views = set()
         self.pending_page = None
         self.refresh_timer = QTimer(self)
         self.refresh_timer.setSingleShot(True)
@@ -129,7 +132,6 @@ class BetterAnki(QObject):
         gui_hooks.state_will_change.append(self.before_state)
         gui_hooks.state_did_change.append(self.state)
         gui_hooks.webview_will_set_content.append(self.decorate)
-        gui_hooks.webview_did_inject_style_into_page.append(self.finished_page)
         gui_hooks.webview_did_receive_js_message.append(self.nav_command)
         gui_hooks.reviewer_did_show_question.append(self.question)
         gui_hooks.card_will_show.append(self.card_html)
@@ -347,6 +349,11 @@ class BetterAnki(QObject):
         if self.open and mw.state == "deckBrowser":
             browser.web.hide()
             mw.bottomWeb.setVisible(False)
+            # Both views are reused by the reviewer. An old domDone arriving
+            # during review would flush the question into the deck document.
+            loading = self.loading_deck_views = {browser.web, mw.bottomWeb}
+            for web in tuple(loading):
+                web.evalWithCallback("true", lambda _, web=web: loading.discard(web))
 
     def before_state(self, new, old):
         if not self.open:
@@ -356,17 +363,55 @@ class BetterAnki(QObject):
         self.pending_review.clear()
         if new == "deckBrowser":
             self.visible(True)
+        elif new == "overview":
+            self.prepare_finished_page()
         elif new == "review" and self.pages.currentWidget() is self.view:
             self.pending_review.update(("card", "buttons", "toolbar"))
             # Never expose the previous native deck browser while Anki reuses
             # its WebView for the first question.
             self.native_host.stackUnder(self.view)
-            for web in (mw.toolbarWeb, mw.web, mw.bottomWeb):
-                # Anki overrides toolbar.show() to animate height only.
-                web.setVisible(True)
+            mw.toolbarWeb.setVisible(True)
+            mw.web.setVisible(True)
+            mw.bottomWeb.setVisible(True)
             token = self.transition
             # A broken template or a suspended WebEngine must not trap the user.
-            QTimer.singleShot(3000, lambda: self.reveal_review(token))
+            QTimer.singleShot(3000, lambda: self.reveal_review(token) if "paint" not in self.pending_review else None)
+
+    def wait_for_paint(self, surfaces, reveal):
+        # A browser acknowledgement precedes the Qt frame. Check each covered
+        # surface, then wait for the markers to disappear before switching.
+        token = self.transition
+        for web in surfaces:
+            web.eval("""(() => {
+                const mark = document.createElement("div");
+                mark.id = "ba-paint-check";
+                mark.style.cssText = "position:fixed;top:0;left:0;width:5px;height:5px;" +
+                    "background:#19d7af;z-index:2147483647;pointer-events:none";
+                document.documentElement.append(mark);
+                setTimeout(() => mark.remove(), 1000);
+            })()""")
+
+        def has_mark(web):
+            image = web.grab(QRect(0, 0, 3, 3)).toImage()
+            if image.isNull():
+                return False
+            pixel = image.pixelColor(1, 1)
+            return pixel.red() < 65 and pixel.green() > 180 and pixel.blue() > 135
+
+        def check(expect_mark, remaining=40):
+            if not self.open or token != self.transition:
+                return
+            # Bound the wait on platforms that cannot read WebEngine pixels.
+            if remaining and not all(has_mark(web) == expect_mark for web in surfaces):
+                QTimer.singleShot(12, lambda: check(expect_mark, remaining - 1))
+            elif expect_mark:
+                for web in surfaces:
+                    web.eval('document.getElementById("ba-paint-check")?.remove()')
+                QTimer.singleShot(12, lambda: check(False))
+            else:
+                reveal(token)
+
+        QTimer.singleShot(12, lambda: check(True))
 
     def reveal_review(self, token):
         if self.open and mw.state == "review" and token == self.transition and self.pending_review:
@@ -408,18 +453,16 @@ class BetterAnki(QObject):
             self.visible(True)
             mw.moveToState("deckBrowser")
         else:
-            # Render behind Study before switching the stack. A later click or
-            # state change invalidates both the acknowledgement and timeout.
+            # A later click or state change invalidates the pending frame.
             self.transition += 1
             token = self.transition
             self.pending_page = target
             self.send("prepare", dict(target=target, token=token))
-            QTimer.singleShot(2000, lambda: self.show_page(token, prepared=False))
 
-    def show_page(self, token, prepared=True):
+    def show_page(self, token):
         if not self.open or token != self.transition or self.pending_page is None:
             return
-        self.target = None if prepared else self.pending_page
+        self.target = None
         self.visible(True)
         mw.moveToState("deckBrowser")
 
@@ -468,13 +511,23 @@ class BetterAnki(QObject):
             mw.moveToState("review")
             reply()
 
-        set_current_deck(parent=mw, deck_id=int(did)).success(selected).failure(
-            lambda exc: reply(error=str(exc))
-        ).run_in_background()
+        token = self.transition
+
+        def select(remaining=60):
+            if not self.open or token != self.transition:
+                return reply()
+            if self.loading_deck_views and remaining:
+                QTimer.singleShot(10, lambda: select(remaining - 1))
+                return
+            set_current_deck(parent=mw, deck_id=int(did)).success(selected).failure(
+                lambda exc: reply(error=str(exc))
+            ).run_in_background()
+
+        select()
 
     def command(self, cmd):
-        if cmd == f"better-page:{self.transition}":
-            self.show_page(self.transition)
+        if self.pending_page and cmd == f"better-page:{self.transition}":
+            self.wait_for_paint((self.view,), self.show_page)
             return
         if not self.open or not cmd.startswith("ba:"):
             return
@@ -566,25 +619,40 @@ class BetterAnki(QObject):
             "pl": "Talie",
         }.get(self.prefs()["lang"], "Decks")
 
-    def finished_page(self, web):
-        if not self.open or web is not mw.web or mw.state != "overview":
-            return
-        # Keep Anki's localized scheduling details and custom study links live.
+    def prepare_finished_page(self):
+        # Style the native page during creation, before Anki's content can paint.
+        scripts = mw.web.page().scripts()
+        for previous in scripts.find("betteranki-finished"):
+            scripts.remove(previous)
+        finished = QWebEngineScript()
+        finished.setName("betteranki-finished")
+        finished.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
+        finished.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
         css = asset("fonts.css") + asset("finished.css")
-        web.eval(f"""
+        finished.setSourceCode(f"""
             (() => {{
-                if (location.pathname !== "/congrats" || document.getElementById("ba-decks")) return;
-                document.documentElement.dataset.ba = {js(self.tone())};
+                if (location.pathname !== "/congrats") return;
                 const style = document.createElement("style");
                 style.textContent = {js(css)};
-                document.head.append(style);
-                const back = document.createElement("button");
-                back.id = "ba-decks";
-                back.textContent = {js(self.decks_label())};
-                back.onclick = () => pycmd("decks");
-                document.body.append(back);
+                const prepare = () => {{
+                    if (document.head && !style.isConnected) {{
+                        document.documentElement.dataset.ba = {js(self.tone())};
+                        document.head.append(style);
+                    }}
+                    if (!document.querySelector(".congrats h1")) return;
+                    observer.disconnect();
+                    const back = document.createElement("button");
+                    back.id = "ba-decks";
+                    back.textContent = {js(self.decks_label())};
+                    back.onclick = () => pycmd("decks");
+                    document.body.append(back);
+                }};
+                const observer = new MutationObserver(prepare);
+                observer.observe(document, {{childList: true, subtree: true}});
+                prepare();
             }})();
         """)
+        scripts.insert(finished)
 
     def decorate(self, content, context):
         if isinstance(context, TopToolbar):
@@ -648,7 +716,9 @@ class BetterAnki(QObject):
             token, _, part = msg.removeprefix("better-ready:").partition(":")
             if token == str(self.transition) and part in self.pending_review:
                 if len(self.pending_review) == 1:
-                    self.reveal_review(self.transition)
+                    self.pending_review = {"paint"}
+                    surfaces = (mw.web, mw.bottomWeb, mw.toolbarWeb)
+                    self.wait_for_paint(surfaces, self.reveal_review)
                 else:
                     self.pending_review.remove(part)
             return True, None

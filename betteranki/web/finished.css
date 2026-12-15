@@ -97,7 +97,7 @@ html[data-ba] body .congrats a {
   box-sizing: border-box;
   width: 100%;
   table-layout: fixed;
-  padding: 8px 0;
+  padding: 8px 0 14px;
   border-spacing: 0;
 }
 #outer #header td {

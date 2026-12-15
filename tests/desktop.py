@@ -182,7 +182,7 @@ def check():
     from aqt.addons import AddonsDialog
     from aqt.preferences import Preferences
     from aqt.progress import ProgressDialog
-    from aqt.qt import QMessageBox, QTimer
+    from aqt.qt import QMessageBox, QTimer, QWebEngineScript
 
     for cls, parent in [(AddonsDialog, mw.addonManager), (Preferences, mw), (ProgressDialog, mw)]:
         dialog = cls(parent)
@@ -465,7 +465,13 @@ def check():
     try:
         for target, selector in (("Settings", ".settings"), ("Add", ".addpage"),
                                  ("Browse", ".cardList [data-card]"), ("Stats", ".details .analysis")):
-            with patch.object(addon, "reveal_review") as reveal:
+            frames = {}
+
+            def capture_review(token):
+                if token == addon.transition:
+                    frames[token] = addon.native_host.grab().toImage()
+
+            with patch.object(addon, "reveal_review", side_effect=capture_review) as reveal:
                 click(".row .name", wait=650)
                 reveal.assert_any_call(addon.transition)
                 assert addon.pages.currentWidget() is view
@@ -474,11 +480,15 @@ def check():
                     getComputedStyle(document.querySelector('#qa')).opacity === '1'""", mw.web)
             addon.reveal_review(addon.transition)
             pump(200)
-            with patch.object(addon, "show_page") as show:
+            assert frames[addon.transition] == addon.native_host.grab().toImage(), target
+            with patch.object(addon, "show_page", side_effect=lambda token: frames.update(
+                {token: view.grab().toImage()}
+            )) as show:
                 click(f"[data-view={target}]", mw.toolbarWeb, 500)
                 show.assert_any_call(addon.transition)
                 assert addon.pages.currentWidget() is addon.native_host
                 assert js(f"!!document.querySelector('{selector}') && !document.querySelector('.home')")
+                assert frames[addon.transition] == view.grab().toImage(), target
             addon.show_page(addon.transition)
             pump(200)
             assert addon.pages.currentWidget() is view
@@ -611,23 +621,49 @@ def check():
     pump(450)
     assert mw.col.decks.by_name("Test::Nested")
     mw.col.decks.select(mw.col.decks.by_name("Test::Nested")["id"])
+    first_frame = QWebEngineScript()
+    first_frame.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
+    first_frame.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
+    first_frame.setSourceCode("""(() => {
+        if (location.pathname !== "/congrats") return;
+        const check = () => {
+            const heading = document.querySelector(".congrats h1");
+            if (!heading || getComputedStyle(heading).visibility !== "visible") {
+                requestAnimationFrame(check);
+                return;
+            }
+            window.firstFinishedFrame = Boolean(document.documentElement.dataset.ba) &&
+                getComputedStyle(heading, "::before").content !== "none" &&
+                Boolean(document.getElementById("ba-decks"));
+        };
+        requestAnimationFrame(check);
+    })()""")
+    scripts = mw.web.page().scripts()
+    scripts.insert(first_frame)
     mw.moveToState("overview")
     for _ in range(50):
         pump(100)
         if js("!!document.querySelector('#ba-decks') && !!document.querySelector('.congrats h1')", mw.web):
             break
     assert js("!!document.querySelector('.congrats h1')", mw.web)
+    assert js("window.firstFinishedFrame === true", mw.web)
+    scripts.remove(first_frame)
     assert js("document.querySelector('#ba-decks')?.textContent === 'Mazzi'", mw.web)
     assert js("""(() => {
         const range = document.createRange();
         range.selectNodeContents(document.querySelector('.congrats h1'));
         return range.getClientRects().length === 2;
     })()""", mw.web)
-    assert js("""Array.from(document.querySelectorAll('#header button')).every(
-        button => getComputedStyle(button).fontWeight === '400')""", mw.bottomWeb)
+    def check_finished_footer():
+        assert js("""Array.from(document.querySelectorAll('#header button')).every(
+            button => getComputedStyle(button).fontWeight === '400' &&
+                innerHeight - button.getBoundingClientRect().bottom >= 14)""", mw.bottomWeb)
+
+    check_finished_footer()
     shot("finished")
     mw.resize(320, 620)
     pump(350)
+    check_finished_footer()
     for web in (mw.web, mw.bottomWeb):
         assert js("document.documentElement.scrollWidth <= innerWidth", web)
     shot("finished-small")
