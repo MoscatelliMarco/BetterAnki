@@ -53,21 +53,56 @@ function reviewCount(count) {
   }
   return fmt(count) + " " + t("reviews");
 }
-function tooltipDay(n, r) {
-  return (
-    dateText(n, { dateStyle: "medium" }) + " · " + reviewCount(r[0]) + " · " + timeStr(r[1])
-  );
+function dayAttributes(n, row) {
+  const date = dateText(n, { dateStyle: "medium" });
+  const details = reviewCount(row[0]) + (row[1] > 0 ? " · " + timeStr(row[1]) : "");
+  return `data-date="${esc(date)}" data-details="${esc(details)}" aria-label="${esc(date + " · " + details)}"`;
 }
+function hideDay() {
+  $("#dayTooltip")?.remove();
+}
+document.addEventListener("pointerover", event => {
+  const cell = event.target.closest(".cell[data-date]");
+  if (!cell || cell.contains(event.relatedTarget)) return;
+  hideDay();
+  const tip = document.createElement("div");
+  tip.id = "dayTooltip";
+  tip.role = "tooltip";
+  const heading = document.createElement("strong");
+  heading.textContent = cell.dataset.date;
+  tip.append(heading, cell.dataset.details);
+  $("#swiss").append(tip);
+  const box = cell.getBoundingClientRect();
+  const left = box.left + (box.width - tip.offsetWidth) / 2;
+  tip.style.left = Math.max(8, Math.min(left, innerWidth - tip.offsetWidth - 8)) + "px";
+  const above = box.top - tip.offsetHeight - 8;
+  tip.style.top = (above >= 8 ? above : box.bottom + 8) + "px";
+});
+document.addEventListener("pointerout", event => {
+  const cell = event.target.closest(".cell[data-date]");
+  if (cell && !cell.contains(event.relatedTarget)) hideDay();
+});
+document.addEventListener("scroll", hideDay, true);
+window.addEventListener("resize", hideDay);
 const historyEnd = { Decks: 0, Stats: 0 };
 const homePeriod = 322;
+function hasPreviousHistory() {
+  const size = screen === "Stats" ? period : homePeriod;
+  const history = screen === "Stats" ? statsHistory : data.history;
+  const end = historyEnd[screen] + size;
+  const first = dateAgo(end + size - 1).toISOString().slice(0, 10);
+  const last = dateAgo(end).toISOString().slice(0, 10);
+  return history?.rows.some(([day, reviews]) => reviews > 0 && day >= first && day <= last);
+}
 function historyControls() {
   const end = historyEnd[screen];
   return `<span class="historyControls">
-    <button data-history="-1" aria-label="${t("Previous")}">${ic("left")}</button>
+    <button data-history="-1" ${hasPreviousHistory() ? "" : "disabled"} aria-label="${t("Previous")}">${ic("left")}</button>
     <button data-history="1" aria-label="${t("Next")}" ${end ? "" : "disabled"}>${ic("right")}</button>
   </span>`;
 }
 function moveHistory(direction) {
+  if (direction < 0 && !hasPreviousHistory()) return;
   const size = screen === "Stats" ? period : homePeriod;
   const end = historyEnd[screen] - direction * size;
   if (end < 0 || !Number.isSafeInteger(end) || !Number.isFinite(+dateAgo(end + size))) return;
@@ -95,10 +130,7 @@ function calendar(days, end) {
   }${days
     .map((r, j) => {
       const n = end + days.length - j - 1;
-      return `<div class="cell" style="--pct:${shade(r[0])}%" title="${tooltipDay(
-        n,
-        r
-      )}"><span>${dateText(n, { day: "numeric" })}</span><b>${fmt(r[0])}</b></div>`;
+      return `<div class="cell" style="--pct:${shade(r[0])}%" ${dayAttributes(n, r)}><span>${dateText(n, { day: "numeric" })}</span><b>${fmt(r[0])}</b></div>`;
     })
     .join("")}</div></div></div>
  <div class="legend"><span>${reviewCount(sum(days, 0))}</span>${historyControls()}
@@ -116,16 +148,13 @@ function heat(days, end) {
     const j = i + offset,
       n = end + days.length - 1 - i,
       d = dateAgo(n);
-    let m = dateText(n, {
-      month: "short",
-      ...(end && (prev === "" || d.getUTCMonth() === 0) ? { year: "2-digit" } : {})
-    });
+    const m = dateText(n, { month: "short" });
     if (!(j % 7) && d.getUTCMonth() !== prev) {
       prev = d.getUTCMonth();
       if (n - end >= 11) months += '<span style="grid-column:' + (j / 7 + 1) + '">' + m + "</span>";
     }
     const c = r[0];
-    cells += `<i class="cell" style="--pct:${shade(c)}%" title="${tooltipDay(n, r)}"></i>`;
+    cells += `<i class="cell" style="--pct:${shade(c)}%" ${dayAttributes(n, r)}></i>`;
   });
   const dow = [0, 1, 2, 3, 4, 5, 6]
     .map(j =>

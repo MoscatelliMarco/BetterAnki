@@ -132,11 +132,41 @@ def check():
     assert js("!!document.querySelector('.brand')", mw.toolbarWeb)
     shot("home")
     assert js("document.querySelector('.streak').textContent.trim()==='0'")
-    click('[data-history="-1"]', wait=60)
-    assert js("document.querySelectorAll('.legend').length===1 && !document.querySelector('.historyFrame .legend')")
-    pump(290)
-    assert js("!document.querySelector('[data-history=\"1\"]').disabled")
-    click('[data-history="1"]', wait=350)
+    from datetime import date, timedelta
+    from betteranki.collection import snapshot
+
+    def seed_history(days):
+        dashboard = snapshot(mw.col, [])
+        day = date.fromisoformat(dashboard["history"]["today"]) - timedelta(days=days)
+        dashboard["history"]["rows"] = [[day.isoformat(), 12, 900000, 0, 0, 0, 0, 12, 0, 12]]
+        addon.send("update", dashboard)
+        pump(200)
+
+    def check_history():
+        assert js("!!document.querySelector('[data-history=\"-1\"]:enabled')")
+        click('[data-history="-1"]', wait=350)
+        assert js("!!document.querySelector('[data-history=\"-1\"]:disabled')")
+        assert js("""(() => {
+            const cell = document.querySelector('.heat .cell:last-child');
+            cell.scrollIntoView({block: 'center'});
+            return !cell.title && getComputedStyle(cell).outlineStyle === 'none';
+        })()""")
+        pump(80)
+        js("document.querySelector('.heat .cell:last-child').dispatchEvent(new PointerEvent('pointerover', {bubbles:true}))")
+        assert js("""(() => {
+            const tip = document.querySelector('#dayTooltip');
+            const box = tip.getBoundingClientRect();
+            return tip.textContent.includes('12 reviews · 15 min') && box.left >= 0 && box.right <= innerWidth;
+        })()""")
+        shot("history")
+        click('[data-history="1"]', wait=350)
+        assert js("!document.querySelector('#dayTooltip')")
+
+    assert js("!!document.querySelector('[data-history=\"-1\"]:disabled')")
+    seed_history(322)
+    check_history()
+    addon.refresh()
+    pump(350)
     assert mw.web.isHidden() and mw.bottomWeb.isHidden() and mw.toolbarWeb.isHidden()
     assert js("!!document.querySelector('.decktable')")
     click(".brand")
@@ -246,11 +276,13 @@ def check():
         assert js(
             "document.querySelectorAll('.details .heat .cell:not(.legend .cell)').length"
         ) == days
+        assert js("!!document.querySelector('[data-history=\"-1\"]:disabled')")
+        seed_history(days)
         title = js("document.querySelector('.details .title p').textContent")
-        click('[data-history="-1"]', wait=350)
-        assert js("document.querySelector('.details .title p').textContent") != title
-        click('[data-history="1"]', wait=350)
+        check_history()
         assert js("document.querySelector('.details .title p').textContent") == title
+        addon.refresh()
+        pump(300)
     click("[data-picker=scope]")
     click(".options .name")
     assert js(

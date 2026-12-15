@@ -107,6 +107,7 @@ function settings() {
    .join("")}</div>`;
 }
 function render(preserve = false) {
+  hideDay();
   if (!data) return;
   const y = preserve ? $(".screen")?.scrollTop : 0;
   const html = { Decks: home, Stats: details, Browse: browserPage, Add: addPage, Settings: settings }[

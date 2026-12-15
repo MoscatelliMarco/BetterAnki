@@ -291,15 +291,29 @@ h3 {
   flex: 1;
 }
 .cell {
-  background: color-mix(in srgb, var(--hot) var(--pct), var(--tint));
+  background: color-mix(in srgb, var(--hot) var(--pct), var(--heat-empty, var(--tint)));
   border-radius: min(3px, var(--radius2));
 }
-.cell:last-child {
-  outline: 1.5px solid var(--fg);
-  outline-offset: 1px;
+.heat .cell:hover {
+  filter: brightness(1.15);
 }
-.cell:hover {
-  outline: 2px solid var(--fg);
+#dayTooltip {
+  position: fixed;
+  z-index: 100;
+  pointer-events: none;
+  max-width: calc(100vw - 16px);
+  background: var(--cardbg);
+  color: var(--sub);
+  border: 1px solid var(--rule);
+  box-shadow: 0 4px 16px #0002;
+  padding: 10px 14px;
+  font: 400 13px/1.45 "DM Sans", sans-serif;
+}
+#dayTooltip strong {
+  display: block;
+  margin-bottom: 3px;
+  font-weight: 500;
+  color: var(--fg);
 }
 .legend {
   margin-top: 9px;
