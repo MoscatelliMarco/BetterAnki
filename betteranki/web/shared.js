@@ -7,6 +7,10 @@ const esc = v =>
     .replaceAll('"', "&quot;");
 const italian = {
   "Show recent decks": "Mostra i mazzi recenti",
+  "Automatic sync": "Sincronizzazione automatica",
+  "Never": "Mai",
+  "Hide navigation bar while studying": "Nascondi la barra di navigazione durante lo studio",
+  "Manual sync required": "Sincronizzazione manuale necessaria",
   "Show remaining cards": "Mostra le carte rimanenti",
   Reset: "Ripristina",
   Clear: "Pulisci",

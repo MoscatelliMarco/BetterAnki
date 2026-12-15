@@ -1313,7 +1313,7 @@ button:disabled {
   color: #84351e;
 }
 #swiss .settings .github {
-  margin-top: 12px;
+  margin-top: 16px;
   background: var(--cardbg);
   color: var(--sub);
   border: 1px solid var(--line);

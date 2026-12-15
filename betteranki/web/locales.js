@@ -1,6 +1,10 @@
 const translations = {
   es: {
     "Show recent decks": "Mostrar mazos recientes",
+    "Automatic sync": "Sincronización automática",
+    "Never": "Nunca",
+    "Hide navigation bar while studying": "Ocultar la barra de navegación al estudiar",
+    "Manual sync required": "Se requiere sincronización manual",
     "Show remaining cards": "Mostrar tarjetas restantes",
     Decks: "Mazos",
     Add: "Añadir",
@@ -138,6 +142,10 @@ const translations = {
   },
   fr: {
     "Show recent decks": "Afficher les paquets récents",
+    "Automatic sync": "Synchronisation automatique",
+    "Never": "Jamais",
+    "Hide navigation bar while studying": "Masquer la barre de navigation pendant les révisions",
+    "Manual sync required": "Synchronisation manuelle requise",
     "Show remaining cards": "Afficher les cartes restantes",
     Decks: "Paquets",
     Add: "Ajouter",
@@ -275,6 +283,10 @@ const translations = {
   },
   pt: {
     "Show recent decks": "Mostrar baralhos recentes",
+    "Automatic sync": "Sincronização automática",
+    "Never": "Nunca",
+    "Hide navigation bar while studying": "Ocultar a barra de navegação ao estudar",
+    "Manual sync required": "Sincronização manual necessária",
     "Show remaining cards": "Mostrar cartões restantes",
     Decks: "Baralhos",
     Add: "Adicionar",
@@ -412,6 +424,10 @@ const translations = {
   },
   de: {
     "Show recent decks": "Zuletzt verwendete Stapel anzeigen",
+    "Automatic sync": "Automatischer Abgleich",
+    "Never": "Nie",
+    "Hide navigation bar while studying": "Navigationsleiste beim Lernen ausblenden",
+    "Manual sync required": "Manueller Abgleich erforderlich",
     "Show remaining cards": "Verbleibende Karten anzeigen",
     Decks: "Stapel",
     Add: "Hinzufügen",
@@ -549,6 +565,10 @@ const translations = {
   },
   hu: {
     "Show recent decks": "Legutóbbi paklik megjelenítése",
+    "Automatic sync": "Automatikus szinkronizálás",
+    "Never": "Soha",
+    "Hide navigation bar while studying": "Navigációs sáv elrejtése tanulás közben",
+    "Manual sync required": "Kézi szinkronizálás szükséges",
     "Show remaining cards": "Hátralévő kártyák megjelenítése",
     "Decks": "Paklik",
     "Add": "Hozzáadás",
@@ -684,6 +704,10 @@ const translations = {
   },
   pl: {
     "Show recent decks": "Pokaż ostatnie talie",
+    "Automatic sync": "Automatyczna synchronizacja",
+    "Never": "Nigdy",
+    "Hide navigation bar while studying": "Ukryj pasek nawigacji podczas nauki",
+    "Manual sync required": "Wymagana synchronizacja ręczna",
     "Show remaining cards": "Pokaż pozostałe karty",
     "Decks": "Talie",
     "Add": "Dodaj",

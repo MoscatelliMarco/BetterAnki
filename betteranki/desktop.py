@@ -47,6 +47,8 @@ DEFAULTS = {
     "language": ("auto", "en", "it", "es", "fr", "pt", "de", "hu", "pl"),
     "showRecents": (True, False),
     "showRemaining": (True, False),
+    "hideStudyNav": (False, True),
+    "autoSyncMinutes": ("never", "5", "15", "60"),
     "theme": ("system", "dark", "light"),
     "icon": ("match", "light", "dark", "default"),
 }
@@ -117,6 +119,9 @@ class BetterAnki(QObject):
         self.pending_review = set()
         self.loading_deck_views = set()
         self.pending_page = None
+        self.sync_timer = QTimer(self)
+        self.sync_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self.sync_timer.timeout.connect(self.auto_sync)
         self.refresh_timer = QTimer(self)
         self.refresh_timer.setSingleShot(True)
         self.refresh_timer.timeout.connect(self.refresh)
@@ -314,12 +319,14 @@ class BetterAnki(QObject):
         )
         self.appearance()
         self.state(mw.state, "startup")
+        self.configure_sync_timer()
 
     def stop(self):
         self.closing = True
         self.open = False
         self.generation += 1
         self.refresh_timer.stop()
+        self.sync_timer.stop()
         # Leave the current frame in place while Anki runs its close sequence.
 
     def visible(self, on):
@@ -331,8 +338,9 @@ class BetterAnki(QObject):
             self.native_host.hide()
         elif not self.open:
             self.view.hide()
-        for web in (mw.toolbarWeb, mw.web, mw.bottomWeb):
-            web.setVisible(not on)
+        mw.toolbarWeb.setVisible(not on and not self.hide_study_nav())
+        mw.web.setVisible(not on)
+        mw.bottomWeb.setVisible(not on)
         if on:
             for s in self.shortcuts:
                 if s.isEnabled():
@@ -355,6 +363,9 @@ class BetterAnki(QObject):
             for web in tuple(loading):
                 web.evalWithCallback("true", lambda _, web=web: loading.discard(web))
 
+    def hide_study_nav(self):
+        return self.open and mw.state == "review" and self.conf.get("hideStudyNav") is True
+
     def before_state(self, new, old):
         if not self.open:
             return
@@ -366,11 +377,13 @@ class BetterAnki(QObject):
         elif new == "overview":
             self.prepare_finished_page()
         elif new == "review" and self.pages.currentWidget() is self.view:
-            self.pending_review.update(("card", "buttons", "toolbar"))
+            self.pending_review.update(("card", "buttons"))
+            if not self.hide_study_nav():
+                self.pending_review.add("toolbar")
             # Never expose the previous native deck browser while Anki reuses
             # its WebView for the first question.
             self.native_host.stackUnder(self.view)
-            mw.toolbarWeb.setVisible(True)
+            mw.toolbarWeb.setVisible(not self.hide_study_nav())
             mw.web.setVisible(True)
             mw.bottomWeb.setVisible(True)
             token = self.transition
@@ -426,9 +439,10 @@ class BetterAnki(QObject):
             return
         dashboard = mw.state == "deckBrowser"
         if self.pending_review:
-            self.toolbar()
-            mw.toolbarWeb.adjustHeightToFit()
-            self.wait_for_bar(mw.toolbarWeb, "toolbar")
+            if "toolbar" in self.pending_review:
+                self.toolbar()
+                mw.toolbarWeb.adjustHeightToFit()
+                self.wait_for_bar(mw.toolbarWeb, "toolbar")
             return
         if dashboard:
             self.visible(True)
@@ -550,6 +564,8 @@ class BetterAnki(QObject):
                     self.conf[p["name"]] = p["value"]
                     mw.addonManager.writeConfig(__package__, self.conf)
                     self.appearance()
+                    if p["name"] == "autoSyncMinutes":
+                        self.configure_sync_timer()
             elif self.syncing:
                 return reply(error="busy")
             elif action == "native":
@@ -717,7 +733,9 @@ class BetterAnki(QObject):
             if token == str(self.transition) and part in self.pending_review:
                 if len(self.pending_review) == 1:
                     self.pending_review = {"paint"}
-                    surfaces = (mw.web, mw.bottomWeb, mw.toolbarWeb)
+                    surfaces = [mw.web, mw.bottomWeb]
+                    if not self.hide_study_nav():
+                        surfaces.append(mw.toolbarWeb)
                     self.wait_for_paint(surfaces, self.reveal_review)
                 else:
                     self.pending_review.remove(part)
@@ -824,7 +842,20 @@ class BetterAnki(QObject):
         if not active:
             self.request_refresh()
 
-    def sync(self):
+    def configure_sync_timer(self):
+        self.sync_timer.stop()
+        minutes = self.prefs()["autoSyncMinutes"]
+        if self.open and minutes != "never":
+            self.sync_timer.start(int(minutes) * 60_000)
+
+    def auto_sync(self):
+        if (not self.open or not mw.col or self.busy() or self.pending_review
+                or self.pending_page or mw.state not in ("deckBrowser", "review", "overview")
+                or mw.safeMode or mw.restoring_backup or not mw.pm.sync_auth()):
+            return
+        self.sync(automatic=True)
+
+    def sync(self, *, automatic=False):
         if self.syncing:
             if self.manual:
                 from aqt.utils import askUser
@@ -852,7 +883,7 @@ class BetterAnki(QObject):
             return
         # The collection worker serializes normal sync with Anki's other operations.
         # Leave navigation, cached charts, settings and drafts usable throughout.
-        if mw.state != "deckBrowser":
+        if not automatic and mw.state != "deckBrowser":
             mw.moveToState("deckBrowser")
         self.manual = True
         self.menu_enabled = mw.menuBar().isEnabled()
@@ -860,10 +891,11 @@ class BetterAnki(QObject):
         gui_hooks.sync_will_start()
         media = mw.pm.media_syncing_enabled()
         mw.taskman.run_in_background(
-            lambda: mw.col.sync_collection(auth, media), self.synced
+            lambda: mw.col.sync_collection(auth, media),
+            lambda future: self.synced(future, automatic),
         )
 
-    def synced(self, future):
+    def synced(self, future, automatic):
         try:
             mw.col._load_scheduler()
             out = future.result()
@@ -875,21 +907,30 @@ class BetterAnki(QObject):
             if out.required != out.NO_CHANGES:
                 # A collection replacement needs Anki's own confirmation, backup
                 # and exclusive close/reopen sequence.
+                if automatic:
+                    self.message("Manual sync required")
+                    self.finish_sync(automatic)
+                    return
                 full_sync(mw, out, self.finish_sync)
                 return
             mw.media_syncer.start_monitoring()
-            self.message("Sync complete")
+            if not automatic:
+                self.message("Sync complete")
         except Exception as exc:
             if isinstance(exc, SyncError) and exc.kind is SyncErrorKind.AUTH:
                 mw.pm.clear_sync_auth()
             if not isinstance(exc, Interrupted):
                 self.send("syncError", str(exc))
-        self.finish_sync()
+        self.finish_sync(automatic)
 
-    def finish_sync(self):
+    def finish_sync(self, automatic=False):
         self.manual = False
         mw.menuBar().setEnabled(self.menu_enabled)
         mw.col.models._clear_cache()
         gui_hooks.sync_did_finish()
-        mw.reset()
-        mw._refresh_after_sync()
+        # Resetting mid-review would replace the question or hide its answer.
+        if automatic and mw.state == "review":
+            mw.flags.require_refresh()
+        else:
+            mw.reset()
+            mw._refresh_after_sync()

@@ -4,5 +4,7 @@
   "icon": "match",
   "showRecents": true,
   "showRemaining": true,
+  "hideStudyNav": false,
+  "autoSyncMinutes": "never",
   "github": ""
 }

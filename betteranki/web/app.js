@@ -84,6 +84,11 @@ function settings() {
         ["dark", "Dark"],
         ["default", "Default Anki"]
       ]
+    ],
+    [
+      "autoSyncMinutes",
+      "Automatic sync",
+      [["never", "Never"], ["5", "5 min"], ["15", "15 min"], ["60", "60 min"]]
     ]
   ];
   return `<div class="page settings">
@@ -103,7 +108,11 @@ function settings() {
          .join("")}</div></section>`
    )
    .join("")}
- ${[["showRecents", "Show recent decks"], ["showRemaining", "Show remaining cards"]].map(([key, label]) =>
+ ${[
+   ["showRecents", "Show recent decks"],
+   ["showRemaining", "Show remaining cards"],
+   ["hideStudyNav", "Hide navigation bar while studying"]
+ ].map(([key, label]) =>
    `<label class="prefToggle"><span>${t(label)}</span><input type="checkbox" data-toggle-pref="${key}" ${prefs[key] ? "checked" : ""}></label>`
  ).join("")}
  <button class="github" data-native="github" ${prefs.github ? "" : "disabled"} title="${t(

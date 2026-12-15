@@ -211,6 +211,15 @@ def check():
     assert mw.web.isHidden() and mw.bottomWeb.isHidden() and mw.toolbarWeb.isHidden()
     assert js("!!document.querySelector('.decktable')")
     click(".brand")
+    assert not js("document.querySelector('[data-toggle-pref=hideStudyNav]').checked")
+    assert js("document.querySelector('[data-pref=autoSyncMinutes][aria-pressed=true]').dataset.value") == "never"
+    assert not addon.sync_timer.isActive()
+    for minutes in (5, 15, 60):
+        click(f'[data-pref=autoSyncMinutes][data-value="{minutes}"]')
+        assert addon.sync_timer.isActive() and addon.sync_timer.interval() == minutes * 60_000
+        assert mw.addonManager.getConfig("betteranki")["autoSyncMinutes"] == str(minutes)
+    click("[data-value=never]")
+    assert not addon.sync_timer.isActive()
     for pref in ("showRemaining", "showRecents"):
         selector = f'[data-toggle-pref="{pref}"]'
         assert js(f"document.querySelector('{selector}').checked")
@@ -553,6 +562,32 @@ def check():
 
     from anki.sync import SyncOutput, SyncAuth, SyncStatus
 
+    click(".brand")
+    click("[data-toggle-pref=hideStudyNav]")
+    click('[data-pref=autoSyncMinutes][data-value="5"]')
+    assert mw.addonManager.getConfig("betteranki")["hideStudyNav"] is True
+    click(".tabs [data-view=Decks]")
+    click(".row .name", wait=800)
+    assert mw.toolbarWeb.isHidden() and mw.web.isVisible() and mw.bottomWeb.isVisible()
+    assert not addon.pending_review and mw.web.y() == 0
+    click("#ansbut", mw.bottomWeb, wait=350)
+    with (
+        patch.object(mw.pm, "sync_auth", return_value=SyncAuth()),
+        patch.object(mw.col, "sync_collection", return_value=SyncOutput(required=SyncOutput.NO_CHANGES)) as sync,
+        patch.object(mw.media_syncer, "start_monitoring"),
+    ):
+        addon.sync_timer.timeout.emit()
+        addon.sync_timer.timeout.emit()
+        pump(500)
+        sync.assert_called_once()
+        assert not addon.busy() and mw.state == "review" and mw.reviewer.state == "answer"
+    click("#ba-trail button", mw.web, 450)
+    assert js("!!document.querySelector('.nav') && !!document.querySelector('.home')")
+    click(".brand")
+    click("[data-toggle-pref=hideStudyNav]")
+    click("[data-value=never]")
+    click(".tabs [data-view=Decks]")
+
     done = Event()
 
     def delayed(auth, media):
@@ -650,13 +685,16 @@ def check():
     if endpoint:
         mw.pm.profile.update(syncKey=auth.hkey, customSyncUrl=endpoint, syncMedia=False)
         assert mw.pm.sync_auth().endpoint == endpoint
-        click("[data-view=Sync]")
+        click('[data-pref=autoSyncMinutes][data-value="5"]')
+        addon.sync_timer.timeout.emit()
+        assert addon.syncing
         for _ in range(100):
             pump(50)
             if not addon.busy():
                 break
         assert not addon.busy()
         pump(400)
+        click("[data-value=never]")
         replica = Collection(str(root / "replica.anki2"))
         replica.close_for_full_sync()
         replica.full_upload_or_download(auth=auth, server_usn=None, upload=False)
