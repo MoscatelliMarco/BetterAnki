@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#faf9f3" />
+    <script>
+      // Restore an explicit choice before the first paint.
+      const root = document.documentElement;
+      root.dataset.preference = "system";
+      try {
+        const saved = localStorage.getItem("betteranki-theme");
+        if (saved === "dark" || saved === "light") {
+          root.dataset.preference = saved;
+        }
+      } catch {
+        // Storage is unavailable. Follow the system until the user toggles.
+      }
+      const darkSystem = window.matchMedia?.("(prefers-color-scheme: dark)");
+      function applyTheme() {
+        const mode = root.dataset.preference;
+        const dark =
+          mode === "dark" || (mode === "system" && darkSystem?.matches);
+        root.dataset.theme = dark ? "dark" : "light";
+        document.querySelector('meta[name="theme-color"]').content = dark
+          ? "#141413"
+          : "#faf9f3";
+      }
+      applyTheme();
+      darkSystem?.addEventListener?.("change", applyTheme);
+    </script>
+    <meta
+      name="description"
+      content="BetterAnki gives Anki Desktop a cleaner dashboard, card browser, review screen and statistics. Install the free add-on from AnkiWeb."
+    />
+    <link rel="icon" href="/icon.svg" />
+    <title>BetterAnki — Anki, redesigned.</title>
+  </head>
+  <body style="margin:0">
+    <div id="root"></div>
+    <script type="module" src="/main.jsx"></script>
+  </body>
+</html>
