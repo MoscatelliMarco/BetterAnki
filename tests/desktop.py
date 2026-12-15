@@ -114,6 +114,46 @@ def shot(name):
         mw.grab().save(str(Path(folder) / (name + ".png")))
 
 
+def check_leading_paragraph():
+    from unittest.mock import patch
+
+    template_css = """<style>
+        .card { font: 20px/40px Arial; }
+        .question { text-align: center; }
+        .question .spaced { margin-top: 32px; }
+    </style>"""
+
+    def render(content):
+        question = template_css + f'<div class="question">{content}</div>'
+        with patch.object(mw.reviewer.card, "question", return_value=question):
+            mw.reviewer._showQuestion()
+            pump(250)
+        return js("""(() => {
+            const qa = document.querySelector('#qa');
+            const heading = qa.querySelector('strong');
+            const paragraph = qa.querySelector('p');
+            return {
+                top: heading.getBoundingClientRect().top - qa.getBoundingClientRect().top,
+                weight: getComputedStyle(heading).fontWeight,
+                paragraphTop: paragraph && getComputedStyle(paragraph).marginBlockStart,
+                paragraphBottom: paragraph && getComputedStyle(paragraph).marginBlockEnd
+            };
+        })()""", mw.web)
+
+    heading = "<strong>Vocabulary</strong>"
+    plain = render(heading)
+    paragraph = render(f"<div><p>{heading}<br><em>Examples</em></p><ul><li>Example</li></ul></div>")
+    authored = render(f'<p class="spaced">{heading}</p>')
+    internal = render(f"An introductory line<p>{heading}</p>")
+    assert paragraph["top"] == plain["top"], (paragraph, plain)
+    assert paragraph["weight"] == plain["weight"] == "700"
+    assert paragraph["paragraphBottom"] == "20px"
+    assert authored["paragraphTop"] == "32px"
+    assert internal["paragraphTop"] == "20px"
+    mw.reviewer._showQuestion()
+    pump(250)
+
+
 def check():
     global view
     pump(1500)
@@ -413,8 +453,22 @@ def check():
             return [box.height, innerHeight - box.bottom].join(',');
         }})()""", mw.bottomWeb)
 
+    def check_card_typography():
+        assert js("""(() => {
+            const qa = document.querySelector('#qa');
+            const rendered = getComputedStyle(qa);
+            const template = getComputedStyle(document.body);
+            return ['fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'textAlign']
+                .every(property => rendered[property] === template[property])
+                && rendered.paddingTop === '18px'
+                && !qa.querySelector('.ba-front, .ba-back');
+        })()""", mw.web)
+
+    check_card_typography()
+    check_leading_paragraph()
     reveal_box = button_box("#ansbut")
     click("#ansbut", mw.bottomWeb, 500)
+    check_card_typography()
     assert js("document.documentElement.scrollHeight > innerHeight && window.scrollY===0", mw.web), js(
         "[document.documentElement.scrollHeight, innerHeight, scrollY, document.querySelector('#qa').innerText.slice(-100), document.querySelector('#answer')?.style.scrollMarginTop]", mw.web
     )

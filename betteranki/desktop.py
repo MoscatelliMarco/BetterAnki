@@ -730,7 +730,23 @@ class BetterAnki(QObject):
     def card_html(self, text, card, kind):
         if kind not in ("reviewQuestion", "reviewAnswer"):
             return text
-        html = self.style_card(text, card, kind)
+        html = text + r"""<script>onUpdateHook.push(() => {
+            // Anki inserts the template stylesheet before the visible card.
+            const firstContent = container => Array.from(container.childNodes).find(node => {
+                if (node.nodeType === Node.TEXT_NODE) {
+                    return /[^\t\n\f\r ]/.test(node.textContent);
+                }
+                return node.nodeType === Node.ELEMENT_NODE &&
+                    !node.matches("style, script, link, template, [hidden]");
+            });
+            let first = firstContent(document.getElementById("qa"));
+            while (first instanceof HTMLDivElement && getComputedStyle(first).display === "block") {
+                first = firstContent(first);
+            }
+            if (first instanceof HTMLParagraphElement) {
+                first.setAttribute("data-ba-leading-paragraph", "");
+            }
+        });</script>"""
         first = kind == "reviewQuestion" and bool(self.pending_review)
         if first or r"\(" in text or r"\[" in text:
             # Anki runs onShownHook after MathJax creates the glyphs. Force
@@ -765,25 +781,6 @@ class BetterAnki(QObject):
                 });
             });</script>"""
         return html
-
-    @staticmethod
-    def style_card(text, card, kind):
-        # Apply the design typography to plain Basic templates only. Keep
-        # custom layouts, cloze markup, type-in inputs and scripts untouched.
-        template = card.template()
-        if (
-            template["afmt"].count("{{FrontSide}}") != 1
-            or "<hr id=answer>" not in template["afmt"]
-            or not template["qfmt"].strip().startswith("{{")
-            or template["qfmt"].count("{{") != 1
-            or "<script" in text.lower()
-        ):
-            return text
-        front, sep, back = text.partition("<hr id=answer>")
-        if kind == "reviewAnswer" and not sep:
-            return text
-        question = f'<div class="ba-front">{front}</div>'
-        return question + (f'{sep}<div class="ba-back">{back}</div>' if sep else "")
 
     def question(self, card):
         path = mw.col.decks.name(card.odid or card.did).split("::")

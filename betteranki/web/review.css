@@ -25,7 +25,7 @@ body {
   background-color: var(--ba-bg) !important;
 }
 body.card {
-  margin-inline: auto !important;
+  margin: 0 auto !important;
   box-sizing: border-box;
   color: var(--ba-fg) !important;
 }
@@ -67,8 +67,12 @@ body.card {
 }
 #qa {
   padding: 18px 0 24px;
-  font-size: 97.5%;
-  text-align: center;
+}
+/* Let the template's authored margins take precedence over this default. */
+@layer betteranki-card-defaults {
+  #qa [data-ba-leading-paragraph] {
+    margin-block-start: 0;
+  }
 }
 #qa hr#answer {
   height: 0;
@@ -207,14 +211,6 @@ body.ba-bottom #outer {
     height: 110px;
   }
 }
-#qa .ba-front {
-  font: 700 clamp(24.5px, 3.725vw, 39px) / 1.26 "Space Grotesk", sans-serif;
-  letter-spacing: -0.038em;
-}
-#qa .ba-back {
-  font: 400 clamp(18.5px, 2.55vw, 26.5px) / 1.5 "DM Sans", sans-serif;
-  letter-spacing: -0.02em;
-}
 .ba-bottom #innertable #middle button .nobold {
   display: block !important;
   position: static !important;
@@ -229,7 +225,7 @@ body.ba-bottom #outer {
 .ba-bottom #innertable #middle button {
   box-sizing: border-box !important;
   min-height: 0 !important;
-  padding: 0 !important;
+  padding: 2px 6px !important;
 }
 .ba-bottom #innertable #middle {
   padding: 39px 12px 10px !important;
@@ -254,17 +250,15 @@ body.ba-bottom #outer {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-#qa :is(ul, ol, pre, table) {
-  text-align: start;
-}
 #qa img {
   max-height: 72vh;
   object-fit: contain;
 }
 .ba-bottom #innertable #middle button {
   width: min(116px, calc((100vw - 56px) / 4));
-  height: 48px;
+  height: 52px;
   font-size: 16px;
+  font-weight: 500;
 }
 .ba-bottom #innertable #middle #ansbut {
   width: min(220px, 74vw);
