@@ -273,6 +273,7 @@ def check():
     click(".brand")
     click("[data-value=dark][data-pref=theme]")
     click("[data-view=Stats]")
+    assert js("document.querySelector('[data-drop=period]').textContent.trim()") == "Yearly"
     click("[data-drop=period]")
     shot("stats")
     assert not js("!!document.querySelector('[data-choice=\"0\"]')")

@@ -215,7 +215,7 @@ const periods = [
   [90, "Trimestral"],
   [365, "Yearly"]
 ];
-let period = 30,
+let period = 365,
   scope = "",
   statsHistory;
 async function getStats() {
