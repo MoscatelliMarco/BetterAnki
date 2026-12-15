@@ -26,6 +26,7 @@ import {
   Sun
 } from "lucide-react";
 import "./style.css";
+import Statistics, { initialStats } from "./Statistics";
 
 const code = "1458682785";
 const anki = "https://ankiweb.net/shared/info/" + code;
@@ -112,7 +113,7 @@ const decks = [
   ["World Geography", 512, 31, 6, 2]
 ];
 
-function Dashboard({ review }) {
+function Dashboard({ review, children }) {
   const [expanded, toggle] = useState(true);
   const [search, setSearch] = useState("");
   return (
@@ -201,6 +202,7 @@ function Dashboard({ review }) {
       {!decks.some(([name]) =>
         name.toLowerCase().includes(search.toLowerCase())
       ) && <p>No matching decks</p>}
+      {children}
     </div>
   );
 }
@@ -215,7 +217,8 @@ function Preview({ theme, toggleTheme }) {
       replace: true
     });
   const dark = theme === "dark";
-  const dashboard = page === "Decks";
+  const [stats, setStats] = useState(initialStats);
+  const [overview, setOverview] = useState(initialStats);
   return (
     <section className="preview" aria-label="BetterAnki preview">
       <div className={"window " + (dark ? "dark" : "")}>
@@ -240,19 +243,27 @@ function Preview({ theme, toggleTheme }) {
             24 <Flame className="fire" />
           </span>
         </div>
-        {dashboard ? (
-          <Dashboard review={() => show("Review")} />
-        ) : (
-          <div className={"shot " + page.toLowerCase()} key={page}>
+        <div className={"shot " + page.toLowerCase()} key={page}>
+          {page === "Decks" ? (
+            <Dashboard review={() => show("Review")}>
+              <Statistics
+                decks={decks}
+                filters={overview}
+                setFilters={setOverview}
+                openStats={() => show("Stats")}
+              />
+            </Dashboard>
+          ) : page === "Stats" ? (
+            <Statistics decks={decks} filters={stats} setFilters={setStats} />
+          ) : (
             <img
               src={"/" + page.toLowerCase() + ".png"}
               alt={page + " screen in BetterAnki"}
             />
-          </div>
-        )}
+          )}
+        </div>
       </div>
       <button className="preview-theme" onClick={toggleTheme}>
-        {dark ? <Sun /> : <Moon />}
         Check BetterAnki in {dark ? "light" : "dark"} mode
       </button>
     </section>

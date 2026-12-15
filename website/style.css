@@ -516,7 +516,8 @@ td button {
   gap: 0.65em;
 }
 .shot {
-  height: 57cqw;
+  height: max(57cqw, 320px);
+  padding-bottom: max(5cqw, 28px);
   overflow: auto;
   background: var(--bg);
 }
@@ -741,16 +742,16 @@ footer a {
     transition: none !important;
   }
 }
+.shot.review {
+  height: auto;
+}
 .shot.review img {
   margin-top: 0.2%;
   clip-path: inset(9.3% 0 0);
 }
-/* Review and Browse were captured in light mode, Stats in dark mode. */
-.dark .shot:not(.stats) img {
+/* Review and Browse were captured in light mode. */
+.dark .shot > img {
   filter: invert(1) hue-rotate(180deg) contrast(0.88);
-}
-.window:not(.dark) .shot.stats img {
-  filter: invert(1) hue-rotate(180deg) brightness(1.07);
 }
 .preview-theme {
   display: flex;
@@ -760,15 +761,12 @@ footer a {
   min-height: 44px;
   margin: 22px auto 0;
   font-size: 15px;
-  font-weight: 600;
+  font-weight: 500;
   letter-spacing: -0.02em;
 }
 .preview-theme:hover {
   text-decoration: underline;
   text-underline-offset: 4px;
-}
-.preview-theme svg {
-  color: var(--red);
 }
 @media (max-width: 720px) {
   .toolbar {
