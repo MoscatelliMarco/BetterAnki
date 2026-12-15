@@ -163,7 +163,8 @@ def check():
         assert js("!document.querySelector('#dayTooltip')")
 
     assert js("!!document.querySelector('[data-history=\"-1\"]:disabled')")
-    seed_history(322)
+    assert js("document.querySelectorAll('.bottomStats .heat .cell').length") == 365
+    seed_history(365)
     check_history()
     addon.refresh()
     pump(350)
@@ -278,6 +279,9 @@ def check():
     shot("stats")
     assert not js("!!document.querySelector('[data-choice=\"0\"]')")
     click('[data-choice="30"]')
+    click("[data-view=Decks]")
+    click("[data-view=Stats]")
+    assert js("document.querySelectorAll('.details .heat .cell').length") == 30
     for days in [7, 30, 90, 365]:
         click("[data-drop=period]", wait=70)
         click(f'[data-choice="{days}"]', wait=90)
@@ -293,6 +297,8 @@ def check():
         pump(300)
     click("[data-picker=scope]")
     click(".options .name")
+    click("[data-view=Decks]")
+    click("[data-view=Stats]")
     assert js(
         "document.querySelector('.details .title p').textContent.includes('Knowledge Base')"
     )
@@ -363,14 +369,17 @@ def check():
     click("[data-view=Decks]")
     dashboard_box = view.geometry()
     click(".row .name", wait=800)
-    assert view.isHidden() and not addon.pending_review
+    assert addon.pages.currentWidget() is addon.native_host and not addon.pending_review
+    assert js("document.querySelectorAll('.recent .go').length") == 1
     assert addon.native_host.geometry() == dashboard_box
     assert js("""(() => {
         const trail = document.querySelector('#ba-trail');
         const back = trail.querySelector('button');
-        const leaf = trail.querySelector('.ba-path span:last-child');
+        const leaf = trail.querySelector('.ba-path');
+        const name = [...leaf.title.split(" › ").at(-1)];
+        const expected = name.slice(0, 20).join("") + (name.length > 20 ? "..." : "");
         const box = trail.getBoundingClientRect();
-        return Math.abs(back.getBoundingClientRect().left - box.left) < 1 &&
+        return leaf.textContent === expected && Math.abs(back.getBoundingClientRect().left - box.left) < 1 &&
             Math.abs(leaf.getBoundingClientRect().right - box.right) < 1 &&
             [back, leaf].every(el => getComputedStyle(el).fontWeight === '400');
     })()""", mw.web)
@@ -393,7 +402,7 @@ def check():
     def check_center():
         assert js("""['#qa','#ba-trail'].every(selector => {
             const box = document.querySelector(selector).getBoundingClientRect();
-            return box.width <= (selector === "#qa" ? 800 : 864) && Math.abs(box.left + box.right - document.documentElement.clientWidth) <= 1;
+            return box.width <= (selector === "#qa" ? 840 : 936) && Math.abs(box.left + box.right - document.documentElement.clientWidth) <= 1;
         })""", mw.web)
     check_center()
     shot("question")
@@ -430,7 +439,8 @@ def check():
     from threading import Event
     from unittest.mock import patch
 
-    # Hold the refresh to expose any stale dashboard rendered before Recent.
+    # Returning should reveal the prepared dashboard even with a slow query.
+    assert js("!!(window.preparedRecent = document.querySelector('.recent'))")
     release = Event()
     def delayed_snapshot(col, recent):
         release.wait(2)
@@ -438,14 +448,45 @@ def check():
 
     with patch("betteranki.collection.snapshot", side_effect=delayed_snapshot):
         click("#ba-trail button", mw.web, 120)
-        assert addon.return_frame is not None and addon.return_frame.isVisible()
-        assert addon.return_frame.geometry() == dashboard_box
+        assert addon.pages.currentWidget() is view and addon.native_host.isHidden()
+        assert js("window.preparedRecent === document.querySelector('.recent')")
         release.set()
         pump(500)
-    assert addon.return_frame is None
     assert addon.native_host.isHidden() and view.geometry() == dashboard_box
     assert js("document.querySelectorAll('.recent .go').length") == 1
     assert js("getComputedStyle(document.querySelector('.recent h3')).fontWeight") == "500"
+    # Hold the first reveal until we can inspect the exact frame being handed off.
+    from aqt import gui_hooks
+
+    def math_question(text, card, kind):
+        return text + r" \(\frac{x^2}{2}\)" if kind == "reviewQuestion" else text
+
+    gui_hooks.card_will_show.append(math_question)
+    try:
+        for target, selector in (("Settings", ".settings"), ("Add", ".addpage"),
+                                 ("Browse", ".cardList [data-card]"), ("Stats", ".details .analysis")):
+            with patch.object(addon, "reveal_review") as reveal:
+                click(".row .name", wait=650)
+                reveal.assert_any_call(addon.transition)
+                assert addon.pages.currentWidget() is view
+                assert js("""document.fonts.status === 'loaded' &&
+                    !!document.querySelector('#qa mjx-mfrac') &&
+                    getComputedStyle(document.querySelector('#qa')).opacity === '1'""", mw.web)
+            addon.reveal_review(addon.transition)
+            pump(200)
+            with patch.object(addon, "show_page") as show:
+                click(f"[data-view={target}]", mw.toolbarWeb, 500)
+                show.assert_any_call(addon.transition)
+                assert addon.pages.currentWidget() is addon.native_host
+                assert js(f"!!document.querySelector('{selector}') && !document.querySelector('.home')")
+            addon.show_page(addon.transition)
+            pump(200)
+            assert addon.pages.currentWidget() is view
+            assert js(f"!!document.querySelector('{selector}')")
+            click(".tabs [data-view=Decks]")
+    finally:
+        gui_hooks.card_will_show.remove(math_question)
+
     from anki.sync import SyncOutput, SyncAuth, SyncStatus
 
     done = Event()

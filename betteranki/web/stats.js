@@ -85,7 +85,7 @@ document.addEventListener("pointerout", event => {
 document.addEventListener("scroll", hideDay, true);
 window.addEventListener("resize", hideDay);
 const historyEnd = { Decks: 0, Stats: 0 };
-const homePeriod = 322;
+const homePeriod = 365;
 function hasPreviousHistory() {
   const size = screen === "Stats" ? period : homePeriod;
   const history = screen === "Stats" ? statsHistory : data.history;
@@ -215,7 +215,7 @@ const periods = [
   [90, "Trimestral"],
   [365, "Yearly"]
 ];
-let period = 365,
+let period = homePeriod,
   scope = "",
   statsHistory;
 async function getStats() {
@@ -243,7 +243,7 @@ function details() {
   const end = historyEnd.Stats;
   const a = statsHistory ? series(statsHistory, period, end) : null;
   const header = `<div class="title"><div><h1>${t("Statistics")}</h1><p class="muted">${esc(title)} ${
-    a ? " · " + dateText(end + a.length - 1) + " – " + dateText(end, { dateStyle: "medium" }) : ""
+    a ? " · " + dateText(end + a.length - 1, period === 365 ? { dateStyle: "medium" } : undefined) + " – " + dateText(end, { dateStyle: "medium" }) : ""
   }</p></div><div class="flex">${picker("scope", scope)}${dropdown("period", period, periods)}</div></div>`;
   if (!a) return '<div class="page details">' + header + t("Loading…") + "</div>";
   const [run] = streaks(series(statsHistory, 0)),

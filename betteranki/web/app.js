@@ -134,6 +134,7 @@ function render(preserve = false) {
 function navigate(name) {
   if (name === "Sync") return rpc("sync");
   if (!data) return;
+  if (name === "Decks" && screen === name) return;
   if (name === "Browse" && screen === name) {
     if (narrowBrowse.matches && canLeave()) {
       showPanel("list");
@@ -150,14 +151,17 @@ function navigate(name) {
   edit = null;
   result = null;
   if (name === "Add") edit = blank();
+  if (name === "Stats" && scope) {
+    const loading = getStats();
+    render();
+    return loading;
+  }
   if (name === "Stats") {
-    historyEnd.Stats = 0;
-    scope = "";
     statsHistory = data.history;
   }
   if (name === "Browse") mobilePanel = "list";
   render();
-  if (name === "Browse") search(false);
+  if (name === "Browse") return search(false);
 }
 let starting = false;
 async function study(id) {
@@ -380,6 +384,17 @@ window.BA = {
     render(true);
   },
   navigate,
+  async prepare({ target, token }) {
+    try {
+      await navigate(target);
+    } finally {
+      if (screen === target) {
+        void $(".screen").offsetHeight;
+        await document.fonts.ready;
+        requestAnimationFrame(() => requestAnimationFrame(() => pycmd("better-page:" + token)));
+      }
+    }
+  },
   toast,
   message: key => toast(t(key)),
   syncError(reason) {

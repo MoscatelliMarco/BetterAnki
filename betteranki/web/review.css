@@ -32,7 +32,7 @@ body.card {
 #ba-trail,
 #qa {
   box-sizing: border-box;
-  width: min(800px, calc(100% - clamp(32px, 8vw, 100px)));
+  width: min(840px, calc(100% - clamp(32px, 8vw, 100px)));
   margin-inline: auto;
   overflow-wrap: anywhere;
 }
@@ -41,7 +41,7 @@ body.card {
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
   column-gap: 12px;
-  width: min(864px, calc(100% - clamp(24px, 5vw, 64px)));
+  width: min(936px, calc(100% - clamp(24px, 5vw, 64px)));
   min-height: 68px;
   padding-top: 20px;
   font: 400 15px "DM Sans", sans-serif;
@@ -67,6 +67,7 @@ body.card {
 }
 #qa {
   padding: 18px 0 24px;
+  font-size: 97.5%;
   text-align: center;
 }
 #qa hr#answer {
@@ -207,11 +208,11 @@ body.ba-bottom #outer {
   }
 }
 #qa .ba-front {
-  font: 700 clamp(25px, 3.8vw, 40px) / 1.26 "Space Grotesk", sans-serif;
+  font: 700 clamp(24.5px, 3.725vw, 39px) / 1.26 "Space Grotesk", sans-serif;
   letter-spacing: -0.038em;
 }
 #qa .ba-back {
-  font: 400 clamp(19px, 2.6vw, 27px) / 1.5 "DM Sans", sans-serif;
+  font: 400 clamp(18.5px, 2.55vw, 26.5px) / 1.5 "DM Sans", sans-serif;
   letter-spacing: -0.02em;
 }
 .ba-bottom #innertable #middle button .nobold {
@@ -238,7 +239,7 @@ body.ba-bottom #outer {
   margin: 0 !important;
 }
 #ba-trail button svg {
-  margin: 0;
+  margin: 2px 0 0;
   width: 1em;
   height: 1em;
   fill: none;
@@ -248,18 +249,7 @@ body.ba-bottom #outer {
   stroke-linejoin: round;
 }
 .ba-path {
-  display: flex;
-  align-items: baseline;
-  justify-content: end;
-  gap: .45em;
   min-width: 0;
-}
-.ba-path i {
-  font-style: normal;
-}
-.ba-path span {
-  min-width: 0;
-  max-width: min(27ch, 28vw);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

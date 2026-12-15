@@ -101,7 +101,8 @@
 }
 .today .primary {
   justify-self: end;
-  width: min(100%, 216px);
+  width: min(100%, 200px);
+  padding-right: 18px;
   font-size: 16px;
   flex-shrink: 0;
 }
@@ -195,6 +196,7 @@
 }
 .columns {
   min-height: 43px;
+  font-weight: 500;
 }
 .row .name {
   display: flex;

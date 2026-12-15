@@ -85,8 +85,10 @@ function browserPage() {
     "Search between {n} cards, notes or tags"
   ).replace("{n}", fmt(roots.reduce((n, d) => n + d.size, 0)))}" aria-label="${t("Search")}"></div>
  <div class="cardLine headers">${sortHeaders()}</div>
- <div class="cardList"></div><div class="pagination"></div>
+ <div class="cardList"></div>
+ <div class="browseFooter"><div class="pagination"></div>
  <button class="miniLink" data-native="browser">${t("Anki browser")}${ic("up")}</button>
+ </div>
  </section><div class="splitter" tabindex="0" role="separator" aria-orientation="vertical" aria-label="${t(
    "Edit note"
  )}"></div><section class="inspector"></section></div>`;
@@ -148,7 +150,7 @@ async function search(reset = true, refresh = false) {
           edit = card;
           drawEditor();
         }
-      } else if (id && (!selectAll || out.total === 1)) openCard(id);
+      } else if (id && (!selectAll || out.total === 1)) return openCard(id);
       else {
         editToken++;
         edit = null;
