@@ -14,9 +14,11 @@ Requires **Anki Desktop 26.05 or later** (Qt 6).
 
 Choose **Light** or **Dark**, or select **System** to follow your desktop. You can also change the language and app icon here.
 
+**Show fun facts** is off by default. Turn it on in Settings to see a short story below Recent on the Decks page. The refresh button draws from 26 stories across science, mathematics, history, and culture. Matching uses TF-IDF on note fields locally, with reverse cards counted once. Each profile saves up to 50 recent selections so refreshes can avoid repeats across restarts and language changes. Every story is available in all eight interface languages.
+
 ## Review
 
-Reveal the answer and compare the next review intervals before you rate the card.
+Hover over **Show answer** or the space above it to see the remaining counts. The current category is underlined. In Settings, **Show remaining cards** also offers **Never** and **Always**.
 
 ![A Solar System card about Jupiter with the four answer ratings and their intervals](docs/images/review.png)
 
@@ -24,11 +26,25 @@ Reveal the answer and compare the next review intervals before you rate the card
 
 Search by text or tag, filter by deck or card state, and edit a note alongside the results.
 
+Under **Card checks**, select one or more options to see cards matching any selected check. Drag either divider to resize the panes.
+
+**Toughest cards** ranks cards across all decks by the proportion of Again ratings in their last 20 scheduled reviews, using the available history for cards with fewer reviews. The top 5% are shown, rounded up, excluding cards with no lapses. Ties favor more reviews, then lower card IDs.
+
+**Possible duplicates** compares the question and answer of cards from different notes in the same direction. The numbers on each side must match in order. Each side must independently meet a normalized Levenshtein similarity threshold that decreases from 98% to 94% over the first 120 characters. Deck, state and search filters narrow the resulting card list.
+
+**Inconsistencies** checks note fields for missing local files referenced by Anki media markup and mismatched math delimiters, braces or environments. It recognizes MathJax delimiters, double dollars and Anki’s bracketed LaTeX tags. This is a structural check. It does not compile TeX or fetch remote media.
+
 ![The browser with a Music Theory note open for editing beside the card list](docs/images/browse.png)
 
 ## Statistics
 
 Pick a deck and time period to see daily activity, recall, study time, and how often you chose each rating.
+
+**Hourly breakdown** and **Retention** follow the selected dates and deck. Retention uses previous intervals of at least one day and treats 21 days or more as mature. **Card counts** includes suspended and buried cards as separate categories. **Card difficulty** shows the full distribution and median for cards with a recorded FSRS difficulty.
+
+**Forecast** shows the rest of today and the next 20 study days. Switch between Reviews and Time. The four segments show remembered, forgotten, new and relearning answers. New combines first encounters with practice after multiplying each predicted count by its own expected answer duration.
+
+The model uses up to 84 completed days plus today in the selected deck and its subdecks. Recent answers have a 28-day half-life. New-card volume weights the matching weekday three times as heavily and accounts for daily limits and remaining stock. Recall uses both elapsed time and the previous scheduled interval. Learning steps and newly scheduled reviews follow the user's recorded outcomes. Time uses the mean recorded answer duration for each category, falling back to the selected scope’s mean, or ten seconds without any timed answers. These are workload estimates and assume due reviews are attempted on schedule.
 
 ![A month of reviews in Dark mode with a daily heatmap, study streak, and answer ratings](docs/images/stats.png)
 
