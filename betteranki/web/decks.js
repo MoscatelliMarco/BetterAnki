@@ -47,9 +47,9 @@ function shortcuts() {
   return `<section class="recent"><h3>${ic("clock")}${t("Recent")}</h3><div class="items">${recent
     .map(
       d =>
-        `<button class="go" data-start="${d.id}" title="${esc(pathOf(d.id))}">${geometric(d.art)}<span>${esc(
+        `<button class="go" data-start="${d.id}" data-deck-tip="${esc(pathOf(d.id))}">${geometric(d.art)}<span>${esc(
           leaf(d.id)
-        )}</span><b>${fmt(d.counts[0])} ${t("due")}</b>${ic("up")}</button>`
+        )}</span><b>${t(d.counts[0] === 1 ? "1 due" : "{n} due").replace("{n}", fmt(d.counts[0]))}</b>${ic("up")}</button>`
     )
     .join("")}</div></section>`;
 }
@@ -60,6 +60,16 @@ function treeRows(kind, expanded, filter = "", selected = "") {
     for (const d of decks.values()) {
       if (d.name.toLowerCase().includes(term)) for (let j = d; j; j = j.parent) visible.add(j.id);
     }
+  function highlighted(name) {
+    if (!term) return esc(name);
+    const lower = name.toLowerCase();
+    let html = "", start = 0, index;
+    while ((index = lower.indexOf(term, start)) >= 0) {
+      html += esc(name.slice(start, index)) + "<mark>" + esc(name.slice(index, index + term.length)) + "</mark>";
+      start = index + term.length;
+    }
+    return html + esc(name.slice(start));
+  }
   function row(d, depth) {
     const id = d.id,
       open = term ? true : expanded.has(id),
@@ -73,9 +83,9 @@ function treeRows(kind, expanded, filter = "", selected = "") {
     const name = `<div class="pathCell" style="--depth:${Math.min(
       7,
       depth
-    )}">${arrow}<button class="name" title="${esc(pathOf(id))}" data-deck="${id}" ${
+    )}">${arrow}<button class="name" data-deck-tip="${esc(pathOf(id))}" data-deck="${id}" ${
       d.filtered && kind === "edit" ? "disabled" : ""
-    }>${esc(leaf(id))}</button></div>`;
+    }><span>${highlighted(leaf(id))}</span></button></div>`;
     const counts = main
       ? `<span class="total">${fmt(d.size)}</span>${d.counts
           .map((x, k) => `<span class="${!x ? "zero" : k ? "" : "due"}">${fmt(x)}</span>`)
@@ -91,7 +101,7 @@ function treeRows(kind, expanded, filter = "", selected = "") {
   return roots.map(d => row(d, 0)).join("") || '<div class="empty">' + t("No decks found") + "</div>";
 }
 function home() {
-  return `<div class="page home">${today() + shortcuts()}<section class="decktable"><div class="head"><h2>${t(
+  return `<div class="page home">${today() + shortcuts() + factSection()}<section class="decktable"><div class="head"><h2>${t(
     "All decks"
   )}</h2><label class="search">${ic("search")}<input type="search" placeholder="${t(
     "Find a deck"
@@ -106,7 +116,7 @@ function home() {
  <section class="bottomStats">${activity(series(data.history, homePeriod, historyEnd.Decks))}</section></div>`;
 }
 function picker(kind, id) {
-  return `<button class="pick" data-picker="${kind}" title="${esc(pathOf(id))}">${ic("stack")}<span>${esc(
+  return `<button class="pick" data-picker="${kind}" data-deck-tip="${esc(pathOf(id))}">${ic("stack")}<span>${esc(
     id ? (kind === "scope" ? leaf(id) : pathOf(id)) : t("All decks")
   )}</span>${ic("right")}</button>`;
 }
@@ -176,4 +186,73 @@ function newDeckDialog() {
   };
   dlg.showModal();
   form.elements.name.select();
+}
+
+let facts = [], currentFact, factRequest = 0;
+const shownThisRound = new Set();
+const recentFacts = [...prefs.factHistory];
+// Marsaglia–Tsang gamma draws for Dirichlet concentrations >= 1.
+function gammaWeight(alpha) {
+  const d = alpha - 1 / 3;
+  while (true) {
+    const x = Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
+    const v = (1 + x / Math.sqrt(9 * d)) ** 3;
+    if (v > 0 && Math.log(Math.random()) < x * x / 2 + d * (1 - v + Math.log(v))) return d * v;
+  }
+}
+function selectFact() {
+  const activeIds = new Set(facts.map(f => f.id));
+  const recentActive = recentFacts.filter(id => activeIds.has(id));
+  // Leave room for a weighted draw when the catalog is smaller than the saved history.
+  const historyLimit = Math.min(50, Math.floor(facts.length / 2));
+  const cutoff = Math.max(0, recentActive.length - historyLimit);
+  const excluded = new Set(recentActive.slice(cutoff));
+  const available = facts.filter(f => !excluded.has(f.id));
+  let eligible = available.filter(f => !shownThisRound.has(f.id));
+  if (!eligible.length) {
+    shownThisRound.clear();
+    eligible = available;
+  }
+  // Sampling against the sum normalizes the gamma draws into a Dirichlet vector.
+  const weights = eligible.map(f => gammaWeight(f.alpha));
+  let draw = Math.random() * weights.reduce((sum, weight) => sum + weight, 0);
+  let index = 0;
+  while (index < weights.length - 1 && draw >= weights[index]) draw -= weights[index++];
+  currentFact = eligible[index];
+  shownThisRound.add(currentFact.id);
+  recentFacts.push(currentFact.id);
+  if (recentFacts.length > 50) recentFacts.shift();
+  rpc("factShown", { id: currentFact.id });
+}
+function factSection() {
+  if (!prefs.showFacts || !facts.length) return "";
+  if (!currentFact) selectFact();
+  const label = esc(t("Show another fun fact"));
+  return `<section class="funFact"><h3>${t("Fun fact")}</h3>
+    <p aria-live="polite">${esc(currentFact.text)}</p>
+    <button type="button" data-next-fact data-info="${label}" aria-label="${label}">${ic("refresh")}</button>
+  </section>`;
+}
+function nextFact() {
+  selectFact();
+  renderFact();
+}
+function renderFact() {
+  const paragraph = $(".funFact p");
+  if (paragraph && currentFact) showPreview(paragraph, currentFact.preview, currentFact.text);
+}
+async function loadFact() {
+  const request = ++factRequest;
+  if (!prefs.showFacts) { facts = []; currentFact = null; return; }
+  if (busy) return;
+  const ranked = await rpc("fact");
+  if (request !== factRequest) return;
+  if (currentFact && ranked.length === facts.length && ranked.every((f, i) => f.id === facts[i].id &&
+      f.text === facts[i].text && f.alpha === facts[i].alpha)) return;
+  facts = ranked;
+  currentFact = null;
+  if (screen !== "Decks") return;
+  $(".home .funFact")?.remove();
+  $(".home .decktable")?.insertAdjacentHTML("beforebegin", factSection());
+  renderFact();
 }

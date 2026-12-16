@@ -31,6 +31,9 @@
 .brand:not(.is-settings):is(:hover, :focus-visible) .brandMark svg {
   display: block;
 }
+#swiss .tabs .pending:not(.syncing) {
+  color: color-mix(in srgb, var(--navfg) 75%, var(--hot));
+}
 #swiss .tabs .syncing {
   color: #ff7352;
   opacity: 1;

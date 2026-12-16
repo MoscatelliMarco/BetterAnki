@@ -1,4 +1,4 @@
-let filters = { deck: "", state: "", query: "", sort: "field", desc: false, page: 0 };
+let filters = { size: 50, checks: [], deck: "", state: "", query: "", sort: "field", desc: false, page: 0 };
 let browseOpen = new Set(),
   collapsed = false,
   result,
@@ -54,7 +54,14 @@ function sidebar() {
    )
    .join("")}
  <b>${t("Decks")}</b><button class="${!filters.deck ? "on" : ""}" data-deck="">${t("All decks")}</button>
- <div class="sideTree">${treeRows("browse", browseOpen, "", filters.deck)}</div>`;
+ <div class="sideTree">${treeRows("browse", browseOpen, "", filters.deck)}</div>
+ <b>${t("Card checks")}</b>
+ ${[
+   ["duplicates", "Possible duplicates", "Cards from different notes must match in the same direction. Numbers must match in order on each side. Required text similarity drops from 98% to 94% as the text gets longer."],
+   ["inconsistencies", "Inconsistencies", "Checks note fields for missing local media, unmatched math delimiters, braces and LaTeX environments."],
+   ["toughest", "Toughest cards", "Top 5% across all decks by the share of Again ratings in each card’s last 20 scheduled reviews, using available reviews for newer cards. Ties favor more reviews. Cards without lapses are excluded."]
+ ].map(([key, label, tip]) => `<div class="qualityFilter"><button title="${esc(t(label))}" data-check="${key}" aria-pressed="${filters.checks.includes(key)}" class="${filters.checks.includes(key) ? "on" : ""}">${t(label)}</button>${infoButton(tip)}</div>`).join("")}
+`;
 }
 function drawSidebar() {
   const aside = $("aside");
@@ -75,50 +82,68 @@ function sortHeaders() {
    .join("");
 }
 function browserPage() {
+  const cardCount = roots.reduce((n, d) => n + d.size, 0);
+  const searchHint = t(singularCount(cardCount) ? "Search {n} card by text or tag" : "Search {n} cards by text or tag");
   return `<div class="browser" data-panel="${mobilePanel}" data-sidebar="${
     collapsed ? "collapsed" : "expanded"
-  }"><aside>${sidebar()}</aside><section class="results">
+  }"><aside>${sidebar()}</aside><div class="splitter sideSplit" tabindex="0" role="separator" aria-orientation="vertical" aria-label="${t("Filters")}"></div><section class="results">
  <div class="browseSearch"><button class="toggle" data-toggle aria-label="${t("Filters")}" aria-expanded="${
     narrowBrowse.matches ? mobilePanel === "filters" : !collapsed
   }">${ic("filters")}</button>
- <input type="search" class="filterQuery" value="${esc(filters.query)}" placeholder="${t(
-    "Search between {n} cards, notes or tags"
-  ).replace("{n}", fmt(roots.reduce((n, d) => n + d.size, 0)))}" aria-label="${t("Search")}"></div>
+ <input type="search" class="filterQuery" value="${esc(filters.query)}" placeholder="${esc(
+    searchHint.replace("{n}", fmt(cardCount))
+  )}" aria-label="${t("Search")}"></div>
  <div class="cardLine headers">${sortHeaders()}</div>
  <div class="cardList"></div>
- <div class="browseFooter"><div class="pagination"></div>
- <button class="miniLink" data-native="browser">${t("Anki browser")}${ic("up")}</button>
+ <div class="browseFooter">
+ <button class="miniLink" data-native="browser">${t("Anki browser")}${ic("up")}</button><div class="pagination"></div>
+ ${dropdown("size", filters.size, [25, 50, 100, 250].map(n => [n, t("Show") + " " + n]))}
  </div>
  </section><div class="splitter" tabindex="0" role="separator" aria-orientation="vertical" aria-label="${t(
    "Edit note"
  )}"></div><section class="inspector"></section></div>`;
 }
-function drawResults() {
-  if (!result) return;
-  const list = $(".cardList");
+function prepareBrowserPage(page) {
+  const root = document.createElement("div");
+  root.innerHTML = browserPage();
+  const selected = selectAll && page.total > 1 ? null : page.initial;
+  drawResults(root, page, selected);
+  drawEditor(root, page, selected);
+  const browser = root.firstElementChild;
+  browser.dataset.panel = "list";
+  for (const img of browser.querySelectorAll(".rich img")) {
+    img.loading = "eager";
+    img.decode().catch(() => {});
+  }
+  return browser;
+}
+function drawResults(root = document, page = result, selected = edit) {
+  if (!page) return;
+  const list = root.querySelector(".cardList");
   list.innerHTML =
-    result.cards
+    page.cards
       .map(
         c =>
           `<button class="cardLine ${
-            selectAll ? "included" : edit?.id === c.id ? "on" : ""
-          }" aria-pressed="${selectAll || edit?.id === c.id}"  data-card="${
+            selectAll ? "included" : selected?.id === c.id ? "on" : ""
+          }" aria-pressed="${selectAll || selected?.id === c.id}"  data-card="${
             c.id
           }"><span class="rich" title="${esc(c.field)}">${esc(c.field) || "—"}</span><span>${t(
             c.state
-          )}</span><span title="${esc(pathOf(c.deck))}">${esc(leaf(c.deck))}</span></button>`
+          )}</span><span data-deck-tip="${esc(pathOf(c.deck))}">${esc(leaf(c.deck))}</span></button>`
       )
       .join("") || `<p class="empty">${t("No matching cards")}</p>`;
   list.querySelectorAll(".rich").forEach((el, i) => {
-    const card = result.cards[i];
+    const card = page.cards[i];
     showPreview(el, card.preview, card.field || "—");
   });
-  $(".pagination").innerHTML =
-    result.total > result.size
-      ? `<button data-page="-1" ${result.page ? "" : "disabled"} aria-label="${t("Previous")}">${ic(
+  root.querySelector(".browseFooter [data-drop=size] span").textContent = t("Show") + " " + page.size;
+  root.querySelector(".pagination").innerHTML =
+    page.total > page.size
+      ? `<button data-page="-1" ${page.page ? "" : "disabled"} aria-label="${t("Previous")}">${ic(
           "left"
-        )}</button>${result.page + 1} / ${Math.ceil(result.total / result.size)}<button data-page="1" ${
-          (result.page + 1) * result.size >= result.total ? "disabled" : ""
+        )}</button>${page.page + 1} / ${Math.ceil(page.total / page.size)}<button data-page="1" ${
+          (page.page + 1) * page.size >= page.total ? "disabled" : ""
         } aria-label="${t("Next")}">${ic("right")}</button>`
       : "";
 }
@@ -190,27 +215,26 @@ async function openCard(id, inspect = false) {
   drawEditor();
   if (inspect && narrowBrowse.matches) showPanel("edit");
 }
-function drawEditor() {
-  $(".inspector").inert = false;
-  if (selectAll && result?.total > 1) {
-    $(".inspector").innerHTML = `<h3>${esc(pathOf(filters.deck) || t("All decks"))}</h3>
-   <div class="bulk"><b>${fmt(result.total)} ${t("selected")}</b>
-   <span class="muted">${t("Select a card to edit its note.")}</span>
-   <button class="primary" data-native="browser">${t("Open Anki browser")}${ic("up")}</button></div>`;
+function drawEditor(root = document, page = result, selected = edit) {
+  root.querySelector(".inspector").inert = false;
+  if (selectAll && page?.total > 1) {
+    root.querySelector(".inspector").innerHTML = `<h3>${esc(pathOf(filters.deck) || t("All decks"))}</h3>
+   <div class="bulk"><b>${fmt(page.total)} ${t("selected")}</b>
+   <span class="muted">${t("Select a card to edit its note.")}</span></div>`;
     return;
   }
-  $(".inspector").innerHTML =
+  root.querySelector(".inspector").innerHTML =
     `<div class="editHeading"><button data-back>${ic("left")}${t("Browse")}</button><h3>${t(
       "Edit note"
-    )}</h3></div>` + (edit ? editorHTML() : `<p class="muted">${t("Select a card")}</p>`);
-  if (edit) initFields();
+    )}</h3></div>` + (selected ? editorHTML(selected) : `<p class="muted">${t("Select a card")}</p>`);
+  if (selected) initFields(root, selected);
 }
-function editorHTML() {
-  const add = !edit.id;
-  const m = modelOf(edit.model);
+function editorHTML(note = edit) {
+  const add = !note.id;
+  const m = modelOf(note.model);
   if (!m) return t("This note changed. Reload it before saving.");
   const deck = `<div class="field">${t("Deck")}${
-    edit.filtered ? esc(pathOf(edit.deck)) : picker("edit", edit.deck)
+    note.filtered ? esc(pathOf(note.deck)) : picker("edit", note.deck)
   }</div>`;
   return `<div class="editor">${
     add
@@ -222,15 +246,15 @@ function editorHTML() {
       : deck
   }
 
- ${edit.fields
+ ${note.fields
    .map(
-     (v, i) => `<div class="field">${fieldHTML(v, i, m.fields[i])}</div>`
+     (v, i) => `<div class="field">${fieldHTML(v, i, m.fields[i], note)}</div>`
    )
    .join("")}
  <div class="field"><label for="tags">${t(
    "Tags"
- )}</label><div class="tagBox"><span class="tagList">${tagChips()}</span>
- <input id="tags" value="${esc(edit.tagDraft || "")}" placeholder="${t(
+ )}</label><div class="tagBox"><span class="tagList">${tagChips(note)}</span>
+ <input id="tags" value="${esc(note.tagDraft || "")}" placeholder="${t(
     "Separate tags with spaces"
   )}"></div></div>
  <div class="line"><button class="flagBtn" ${add ? 'data-view="Decks"' : "data-reload"}>${t(
@@ -239,8 +263,8 @@ function editorHTML() {
     add ? "plus" : "right"
   )}</button></div></div>`;
 }
-function tagChips() {
-  return edit.tags
+function tagChips(note = edit) {
+  return note.tags
     .split(/\s+/)
     .filter(Boolean)
     .map(
@@ -330,6 +354,7 @@ async function saveNote() {
 }
 function changeFilter(changes) {
   if (!canLeave()) return;
+  browseCache = null;
   if ("deck" in changes) selectAll = true;
   mobilePanel = "list";
   Object.assign(filters, changes);
@@ -373,10 +398,13 @@ document.addEventListener("input", e => {
     searchTimer = setTimeout(() => search(), 190);
   }
 });
-function resizeInspector(el, pixels) {
+function resizePane(el, x) {
   const box = el.parentElement.getBoundingClientRect();
-  const inspectorWidth = Math.max(280, Math.min(box.width * 0.55, pixels));
-  document.documentElement.style.setProperty("--inspector", inspectorWidth + "px");
+  const side = el.matches(".sideSplit");
+  const width = side ? x - box.left : box.right - x;
+  const limit = box.width - 316 - (side ? $(".inspector") : $("aside")).offsetWidth;
+  document.documentElement.style.setProperty(side ? "--sidebar" : "--inspector",
+    Math.max(side ? 236 : 280, Math.min(limit, width)) + "px");
 }
 document.addEventListener("pointerdown", e => {
   if (!e.target.matches(".splitter") || e.button !== 0) return;
@@ -385,11 +413,11 @@ document.addEventListener("pointerdown", e => {
 });
 document.addEventListener("pointermove", e => {
   if (e.target.matches(".splitter") && e.target.hasPointerCapture(e.pointerId))
-    resizeInspector(e.target, e.target.parentElement.getBoundingClientRect().right - e.clientX);
+    resizePane(e.target, e.clientX);
 });
 document.addEventListener("keydown", e => {
   if (e.target.matches(".splitter") && ["ArrowRight", "ArrowLeft"].includes(e.key)) {
     e.preventDefault();
-    resizeInspector(e.target, $(".inspector").offsetWidth + (e.key === "ArrowLeft" ? 16 : -16));
+    resizePane(e.target, e.target.getBoundingClientRect().left + (e.key === "ArrowLeft" ? -16 : 16));
   }
 });

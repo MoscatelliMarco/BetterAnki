@@ -4,7 +4,7 @@ const DAY = 86400000;
 const sum = (a, k) => a.reduce((n, r) => n + r[k], 0);
 const pct = (n, d) =>
   d
-    ? ((n * 100) / d).toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + "%"
+    ? (n / d).toLocaleString(locale(), { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 })
     : "—";
 const recall = a => pct(sum(a, 3), sum(a, 2));
 const timeStr = t =>
@@ -47,39 +47,64 @@ function shade(c) {
   return !c ? 0 : c < 50 ? 18 : c < 125 ? 37 : c < 250 ? 57 : c < 400 ? 78 : 100;
 }
 function reviewCount(count) {
-  if (prefs.lang === "pl") {
-    const form = new Intl.PluralRules("pl").select(count);
-    return fmt(count) + " " + ({ one: "powtórka", few: "powtórki" }[form] ?? "powtórek");
-  }
-  return fmt(count) + " " + t("reviews");
+  const key = singularCount(count) ? "{n} review"
+    : prefs.lang === "pl" && new Intl.PluralRules("pl").select(count) === "few" ? "{n} reviews (few)"
+    : "{n} reviews";
+  return t(key).replace("{n}", fmt(count));
 }
 function dayAttributes(n, row) {
   const date = dateText(n, { dateStyle: "medium" });
   const details = reviewCount(row[0]) + (row[1] > 0 ? " · " + timeStr(row[1]) : "");
   return `data-date="${esc(date)}" data-details="${esc(details)}" aria-label="${esc(date + " · " + details)}"`;
 }
+let tooltipTimer;
 function hideDay() {
+  clearTimeout(tooltipTimer);
   $("#dayTooltip")?.remove();
 }
-document.addEventListener("pointerover", event => {
-  const cell = event.target.closest(".cell[data-date]");
-  if (!cell || cell.contains(event.relatedTarget)) return;
+const tooltipTarget = ".cell[data-date], [data-info], [data-deck-tip]";
+function showDay(event) {
+  const cell = event.target.closest(tooltipTarget);
+  if (!cell || cell.dataset.deckTip === "" || cell.contains(event.relatedTarget)) return;
+  const hoverDelay = cell.dataset.deckTip ? 50 : cell.matches("[data-next-fact]") ? 600 : 0;
+  if (hoverDelay && event.type === "focusin" && !cell.matches(":focus-visible")) return;
   hideDay();
+  if (hoverDelay && event.type === "pointerover") {
+    tooltipTimer = setTimeout(() => {
+      if (cell.isConnected) showDayTooltip(cell);
+    }, hoverDelay);
+    return;
+  }
+  showDayTooltip(cell);
+}
+function showDayTooltip(cell) {
   const tip = document.createElement("div");
   tip.id = "dayTooltip";
   tip.role = "tooltip";
   const heading = document.createElement("strong");
-  heading.textContent = cell.dataset.date;
-  tip.append(heading, cell.dataset.details);
+  if (cell.dataset.deckTip) {
+    tip.classList.add("deckTip");
+    tip.textContent = cell.dataset.deckTip;
+  } else if (cell.dataset.info) {
+    tip.classList.add("infoTip");
+    tip.textContent = cell.dataset.info;
+  } else {
+    heading.textContent = cell.dataset.date;
+    tip.append(heading, cell.dataset.details);
+  }
   $("#swiss").append(tip);
   const box = cell.getBoundingClientRect();
   const left = box.left + (box.width - tip.offsetWidth) / 2;
   tip.style.left = Math.max(8, Math.min(left, innerWidth - tip.offsetWidth - 8)) + "px";
   const above = box.top - tip.offsetHeight - 8;
-  tip.style.top = (above >= 8 ? above : box.bottom + 8) + "px";
-});
+  const top = above >= 8 ? above : box.bottom + 8;
+  tip.style.top = Math.max(8, Math.min(top, innerHeight - tip.offsetHeight - 8)) + "px";
+}
+document.addEventListener("pointerover", showDay);
+document.addEventListener("focusin", showDay);
+document.addEventListener("focusout", hideDay);
 document.addEventListener("pointerout", event => {
-  const cell = event.target.closest(".cell[data-date]");
+  const cell = event.target.closest(tooltipTarget);
   if (cell && !cell.contains(event.relatedTarget)) hideDay();
 });
 document.addEventListener("scroll", hideDay, true);
@@ -108,10 +133,10 @@ function moveHistory(direction) {
   if (end < 0 || !Number.isSafeInteger(end) || !Number.isFinite(+dateAgo(end + size))) return;
   historyEnd[screen] = end;
   const old = $(".heat");
-  const scroll = old.scrollLeft;
+  const scroll = old?.scrollLeft;
   render(true);
   const next = $(".heat");
-  if (!next || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (!old || !next || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   const frame = next.parentElement;
   old.classList.add("outgoing");
   old.inert = true;
@@ -180,7 +205,10 @@ function activity(a, detail = false) {
         [fmt(sum(a, 0)), "Reviews"],
         [timeStr(sum(a, 1)), "Study time"],
         [recall(a), "Review recall"],
-        [sum(a, 0) ? (sum(a, 1) / sum(a, 0) / 1000).toFixed(1) + "s" : "—", "Per answer"]
+        [sum(a, 0) ? (sum(a, 1) / sum(a, 0) / 1000).toLocaleString(locale(), {
+          style: "unit", unit: "second", unitDisplay: "narrow",
+          minimumFractionDigits: 1, maximumFractionDigits: 1
+        }) : "—", "Per answer"]
       ]
     : [
         [fmt(current[0]), "Reviews today"],
@@ -212,31 +240,56 @@ function distribution(a) {
 const periods = [
   [7, "Weekly"],
   [30, "Monthly"],
-  [90, "Trimestral"],
+  [90, "Quarterly"],
   [365, "Yearly"]
 ];
 let period = homePeriod,
   scope = "",
   statsHistory;
-async function getStats() {
-  const id = scope;
-  statsHistory = id ? null : data.history;
-  if (id) {
-    let result;
-    try {
-      result = await rpc("history", { deck: id });
-    } catch (e) {
-      if (scope === id && screen === "Stats") {
-        scope = "";
-        statsHistory = data.history;
-        render(true);
-      }
-      throw e;
-    }
-    if (scope !== id || screen !== "Stats") return;
-    statsHistory = result;
+let charts, prediction, statsCache, statsToken = 0, forecastTime = false;
+function prepareStats() {
+  if (statsCache?.deck !== scope) {
+    const pending = rpc("statistics", { deck: scope });
+    const entry = statsCache = { deck: scope, pending };
+    pending.catch(() => { if (entry === statsCache) statsCache = null; });
   }
+  return statsCache.pending;
+}
+async function getStats() {
+  const token = ++statsToken;
+  if (busy) return;
+  const out = await prepareStats();
+  if (token !== statsToken || screen !== "Stats") return;
+  prediction = out.forecast;
+  charts = out.charts;
+  statsHistory = out.history || data.history;
   render(true);
+}
+function forecastCard() {
+  const format = forecastTime ? timeStr : n => n.toLocaleString(locale(), { maximumFractionDigits: 1 });
+  const labels = ["Remembered", "Forgotten", "New", "Relearning"].map(k => t(k));
+  const days = prediction.map(day => {
+    const [known, forgotten, fresh, practice, relearn] = day[forecastTime ? "time" : "count"];
+    const values = [known, forgotten, fresh + practice, relearn];
+    return { values, total: values.reduce((a,b) => a+b, 0) };
+  });
+  const unit = forecastTime ? 60000 : 1;
+  const max = Math.max(1, Math.ceil(Math.max(...days.map(d => d.total)) / (4 * unit))) * 4 * unit;
+  const tip = forecastTime
+    ? "For each type, predicted answers × average answer time. First encounters and practice are timed separately, then added under New. Recent answers weigh more, with a 28-day half-life. Missing times use the deck average, then 10 seconds."
+    : "Today’s remaining work and the next 20 days. Due dates, daily limits and up to 84 prior days of recall and study patterns predict answer attempts, including repeats. New includes first encounters and practice.";
+  return `<section class="panel forecast"><div class="forecastHead"><h3>${t(forecastTime ? "Time forecast" : "Reviews forecast")} ${infoButton(tip)}</h3>
+    <div class="forecastMode">${["Reviews","Time"].map((key,i) =>
+      `<button data-forecast="${i}" aria-pressed="${forecastTime === !!i}">${t(key)}</button>`).join("")}</div></div>
+    <div class="forecastLegend">${labels.map((label,i) => `<span><i class="s${[2,0,3,1][i]}"></i>${label}</span>`).join("")}</div>
+    <div class="forecastPlot"><div class="forecastScale">${[4,3,2,1,0].map(n => `<span>${format(max*n/4)}</span>`).join("")}</div>
+    <div class="forecastBars">${days.map(({values,total},i) => {
+      const date = i ? dateText(-i) : t("Today");
+      const summary = [date + " · " + format(total), ...values.map((v,j) => labels[j] + " · " + format(v))].join("\n");
+      return `<div class="forecastDay" tabindex="0" role="img" aria-label="${esc(summary)}" data-info="${esc(summary)}">
+        ${values.map((v,j) => `<i class="s${[2,0,3,1][j]}" style="height:${100*v/max}%"></i>`).join("")}
+        ${i % 5 ? "" : `<span>${date}</span>`}</div>`;
+    }).join("")}</div></div></section>`;
 }
 function details() {
   const title = scope ? pathOf(scope) : t("All decks");
@@ -249,7 +302,7 @@ function details() {
   const [run] = streaks(series(statsHistory, 0)),
     [, longRun] = streaks(a);
   const rows = [
-    ["Days studied", a.filter(r => r[0]).length + " " + t("of") + " " + fmt(a.length)],
+    ["Days studied", fmt(a.filter(r => r[0]).length) + " " + t("of") + " " + fmt(a.length)],
     ["Reviews per day", fmt(Math.round(sum(a, 0) / a.length))],
     ["Current streak", dayCount(run)],
     ["Longest streak", dayCount(longRun)],
@@ -261,9 +314,137 @@ function details() {
   return `<div class="page details">${header}<div class="analysis">${activity(
     a,
     true
-  )}<div class="double">${habits + distribution(a)}</div></div><p class="hint">${t(
-    "Recall counts Hard, Good and Easy on review cards."
+  )}<div class="double">${habits + distribution(a)}</div>${forecastCard()}${extraCharts(a.length, end)}</div><p class="hint">${t(
+    "For recall, scheduled reviews rated Hard, Good or Easy count as successful."
   )} ${t(
     scope ? "Includes subdecks, grouped by current deck." : "All decks includes reviews of deleted cards."
   )}</p></div>`;
+}
+
+function chartLabel(text) {
+  return `tabindex="0" role="img" aria-label="${esc(text)}" data-info="${esc(text)}"`;
+}
+
+function histogram(values, describe, rates = null) {
+  const max = Math.max(4, Math.ceil(Math.max(...values) / 4) * 4);
+  const columns = values.map((value, i) => {
+    const color = rates ? "var(--hot)" :
+      `color-mix(in srgb, var(--hot) ${Math.round(100 * i / (values.length - 1))}%, var(--sub))`;
+    const tick = rates ? i : i * 5 + "%";
+    return `<div class="bin" ${chartLabel(describe(i))}>
+      <i style="height:${100 * value / max}%;background:${color}"></i>
+      <span>${tick}</span></div>`;
+  });
+  const points = rates?.map((rate, i) => rate === null ? "" :
+    `<circle cx="${(i + .5) * 10}" cy="${100 - rate * 100}" r="1.7"/>`).join("");
+  const curve = rates?.map((rate, i) => rate === null ? "" :
+    `${rates[i - 1] == null ? "M" : "L"}${(i + .5) * 10},${100 - rate * 100}`).join(" ");
+  return `<div class="histogram">
+    <div class="forecastScale">${[max, max * .75, max / 2, max * .25, 0].map(n => `<span>${fmt(n)}</span>`).join("")}</div>
+    <div class="bins ${rates ? "hours" : "difficulty"}">${columns.join("")}
+      ${rates ? `<svg viewBox="0 0 240 100" preserveAspectRatio="none" aria-hidden="true">
+        <path d="${curve}" fill="none" stroke="currentColor" vector-effect="non-scaling-stroke" stroke-width="1.5"/>${points}</svg>` : "<span class='lastTick'>100%</span>"}
+    </div>
+    ${rates ? '<div class="forecastScale"><span>100%</span><span>50%</span><span>0%</span></div>' : ""}
+  </div>`;
+}
+
+function retentionPlot(groups, length, end, span) {
+  const labels = ["Young", "Mature", "Total"].map(t);
+  const periods = groups.map(([young, yPass, mature, mPass], i) => {
+    const start = i * span, stop = Math.min(length, start + span) - 1;
+    const date = dateText(end + stop);
+    const range = start === stop ? date : date + " – " + dateText(end + start);
+    const counts = [young, mature, young + mature];
+    const passes = [yPass, mPass, yPass + mPass];
+    const rates = counts.map((n, k) => n ? passes[k] / n : null);
+    const details = labels.map((label, k) => label + " · " + pct(passes[k], counts[k]));
+    const summary = [range, ...details, t("Count") + " · " + fmt(counts[2])].join("\n");
+    return { date, rates, summary };
+  }).reverse();
+  const minimum = Math.min(.8, ...periods.flatMap(p => p.rates).filter(r => r !== null));
+  const step = Math.ceil((100 - minimum * 100) / 20) * 5;
+  const ticks = Array.from({length: 5}, (_, i) => 100 - i * step);
+  const series = labels.map((_, k) => {
+    let path = "", points = "";
+    periods.forEach(({rates}, i) => {
+      if (rates[k] === null) return;
+      const x = (i + .5) * 100 / periods.length;
+      const y = (1 - rates[k]) * 2500 / step;
+      const command = periods[i - 1]?.rates[k] == null ? "M" : "L";
+      path += `${command}${x},${y} `;
+      points += `<i style="left:${x}%;top:${y}%"></i>`;
+    });
+    return `<div class="trend trend${k}"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+      <path d="${path}" fill="none" stroke="currentColor" vector-effect="non-scaling-stroke"/></svg>${points}</div>`;
+  });
+  const targets = periods.map(({date, summary}) =>
+    `<div class="bin" ${chartLabel(summary)}><span>${date}</span></div>`).join("");
+  const counts = [sum(groups, 0), sum(groups, 2)];
+  const passes = [sum(groups, 1), sum(groups, 3)];
+  counts.push(counts[0] + counts[1]);
+  passes.push(passes[0] + passes[1]);
+  const key = labels.map((label, k) =>
+    `<span><b class="trend${k}"></b>${label} · ${pct(passes[k], counts[k])}</span>`);
+  return `<div class="chartKey">${key.join("")}</div>
+    <div class="histogram"><div class="forecastScale">${ticks.map(n => `<span>${n}%</span>`).join("")}</div>
+    <div class="bins retention">${targets}${series.join("")}</div></div>
+    <div class="chartMedian">${reviewCount(counts[2])}</div>`;
+}
+
+function reviewCharts(length, end) {
+  const first = dateAgo(end + length - 1).toISOString().slice(0, 10);
+  const last = dateAgo(end).toISOString().slice(0, 10);
+  const hours = Array.from({length: 24}, () => [0, 0]);
+  const groups = Array.from({length: length === 7 ? 7 : 6}, () => [0, 0, 0, 0]);
+  const span = Math.ceil(length / groups.length);
+  for (const [date, hour, count, passed, ...retention] of charts.hourly) {
+    if (date < first || date > last) continue;
+    hours[hour][0] += count;
+    hours[hour][1] += passed;
+    const group = groups[Math.floor((Date.parse(last) - Date.parse(date)) / DAY / span)];
+    retention.forEach((value, i) => group[i] += value);
+  }
+  const rates = hours.map(([n, passed]) => n ? passed / n : null);
+  const bars = histogram(hours.map(row => row[0]), i =>
+    `${String(i).padStart(2, "0")}:00 · ${reviewCount(hours[i][0])}\n${t("Pass rate")} · ${pct(hours[i][1], hours[i][0])}`, rates);
+  return `<div class="double">
+    <section class="panel statChart"><h3>${t("Hourly breakdown")}</h3>
+      <div class="chartKey"><span><i></i>${t("Reviews")}</span><span><b></b>${t("Pass rate")}</span></div>${bars}</section>
+    <section class="panel statChart"><h3>${t("Retention")} ${infoButton("Pass rate for intervals of at least one day. Mature starts at 21 days.")}</h3>
+      ${retentionPlot(groups, length, end, span)}</section></div>`;
+}
+
+function cardCounts() {
+  const labels = ["New", "Learning", "Relearning", "Young", "Mature", "Suspended", "Buried"];
+  const total = charts.counts.reduce((a,b) => a+b, 0);
+  const point = angle => [100 + 93 * Math.sin(angle), 100 - 93 * Math.cos(angle)].join(" ");
+  let angle = 0;
+  const sectors = [], rows = [];
+  charts.counts.forEach((count, i) => {
+    const name = t(labels[i]);
+    const color = `var(--count-${labels[i].toLowerCase()})`;
+    const share = (count / (total || 1)).toLocaleString(locale(), {style:"percent", maximumFractionDigits:2});
+    const label = chartLabel(`${name} · ${fmt(count)} · ${share}`);
+    if (count) {
+      const start = angle;
+      angle += Math.PI * 2 * count / total;
+      const shape = count === total ? 'circle cx="100" cy="100" r="93"' :
+        `path d="M100 100 L${point(start)} A93 93 0 ${count > total / 2 ? 1 : 0} 1 ${point(angle)} Z"`;
+      sectors.push(`<${shape} fill="${color}" ${label}/>`);
+    }
+    rows.push(`<div><i style="background:${color}"></i>${name}<b>${fmt(count)}</b><span>${share}</span></div>`);
+  });
+  return `<section class="panel statChart"><h3>${t("Card counts")}</h3>
+    <div class="cardMix"><svg viewBox="0 0 200 200">${sectors.join("")}</svg>
+    <div class="cardKey">${rows.join("")}<div><i></i>${t("Total")}<b>${fmt(total)}</b></div></div></div></section>`;
+}
+
+function extraCharts(length, end) {
+  const bars = histogram(charts.difficulty, i =>
+    `${5*i}–${5*i+5}% · ${t("Cards")} · ${fmt(charts.difficulty[i])}`);
+  const median = charts.median == null ? "—" : charts.median.toLocaleString(locale(), {style:"percent"});
+  return reviewCharts(length, end) + `<div class="double">${cardCounts()}
+    <section class="panel statChart"><h3>${t("Card difficulty")}</h3>${bars}
+    <div class="chartMedian">${t("Median difficulty")} · ${median}</div></section></div>`;
 }

@@ -27,13 +27,14 @@ const errors = {
   empty: "The first field is empty.",
   conflict: "This note changed. Reload it before saving.",
   invalidDeck: "Choose a regular deck.",
+  "Missing deck": "Deck not found.",
   cloze: "Check the cloze fields.",
   busy: "Wait for sync to finish"
 };
 window.addEventListener("unhandledrejection", e => toast(t(errors[e.reason.message] ?? e.reason.message)));
 function dropdown(key, value, choices) {
   const label = s => (key === "model" ? esc(s) : t(s));
-  return `<div class="dropdown"><button class="range" data-drop="${key}" aria-expanded="false"><span>${label(
+  return `<div class="dropdown"><button class="range${key === "size" ? " miniLink" : ""}" data-drop="${key}" aria-expanded="false"><span>${label(
     choices.find(([id]) => id === value)?.[1]
   )}</span>${ic("right")}</button>
  <div class="dropmenu" hidden>${choices
@@ -48,6 +49,10 @@ function closeMenus() {
     el.hidden = true;
     el.previousElementSibling.setAttribute("aria-expanded", "false");
   });
+}
+function infoButton(text) {
+  const hint = esc(t(text));
+  return `<button type="button" class="infoButton" aria-label="${hint}" data-info="${hint}">ⓘ</button>`;
 }
 function settings() {
   const options = [
@@ -79,11 +84,16 @@ function settings() {
       "icon",
       "App icon",
       [
+        ["default", "Default Anki icon"],
         ["match", "Match theme"],
         ["light", "Light"],
-        ["dark", "Dark"],
-        ["default", "Default Anki"]
+        ["dark", "Dark"]
       ]
+    ],
+    [
+      "showRemaining",
+      "Show remaining cards",
+      [["never", "Never"], ["hover", 'On “Show answer” hover'], ["always", "Always"]]
     ],
     [
       "autoSyncMinutes",
@@ -96,11 +106,11 @@ function settings() {
  ${options
    .map(
      ([k, label, options]) =>
-       `<section><h3>${t(label)}</h3><div class="choices">${options
+       `<section><h3>${t(label)} ${k === "icon" ? infoButton("The app icon changes only while Anki is open.") : ""}</h3><div class="choices">${options
          .map(
            ([v, name]) =>
              `<button data-pref="${k}" data-value="${v}" aria-pressed="${v === prefs[k]}">${
-               k === "icon" && v !== "default"
+               k === "icon" && prefs.icons[v === "match" ? (prefs.dark ? "dark" : "light") : v]
                  ? `<img src="${prefs.icons[v === "match" ? (prefs.dark ? "dark" : "light") : v]}" alt="">`
                  : ""
              }${t(name)}</button>`
@@ -109,8 +119,8 @@ function settings() {
    )
    .join("")}
  ${[
+   ["showFacts", "Show fun facts"],
    ["showRecents", "Show recent decks"],
-   ["showRemaining", "Show remaining cards"],
    ["hideStudyNav", "Hide navigation bar while studying"]
  ].map(([key, label]) =>
    `<label class="prefToggle"><span>${t(label)}</span><input type="checkbox" data-toggle-pref="${key}" ${prefs[key] ? "checked" : ""}></label>`
@@ -119,30 +129,52 @@ function settings() {
     prefs.github ? "View code on GitHub" : "Link coming soon"
   )}">${ic("star")} ${t("Star on GitHub")} ${ic("up")}</button></div>`;
 }
-function render(preserve = false) {
+function render(preserve = false, prepared = null) {
   hideDay();
   if (!data) return;
   const y = preserve ? $(".screen")?.scrollTop : 0;
-  const html = { Decks: home, Stats: details, Browse: browserPage, Add: addPage, Settings: settings }[
+  const html = prepared || { Decks: home, Stats: details, Browse: browserPage, Add: addPage, Settings: settings }[
     screen
   ]();
   $(".startup")?.remove();
   updateNav(screen, streak, busy);
   if (!$(".screen"))
     $("#swiss").insertAdjacentHTML("beforeend", '<div class="screen"></div><dialog id="popup"></dialog>');
-  $(".screen").innerHTML = html;
+  if (prepared) $(".screen").replaceChildren(prepared);
+  else $(".screen").innerHTML = html;
   theme();
   $(".screen").scrollTop = y || 0;
-  if (screen === "Browse") {
+  if (screen === "Browse" && !prepared) {
     drawResults();
     drawEditor();
   }
+  if (screen === "Decks") renderFact();
   if (screen === "Add") initFields();
   if (screen === "Stats") $(".heat")?.scrollTo(1e6, 0);
 }
-function navigate(name) {
+let navigation = 0;
+let browseCache;
+function prepareBrowse() {
+  const key = JSON.stringify(filters);
+  if (!browseCache || browseCache.key !== key) {
+    const entry = browseCache = { key };
+    entry.pending = rpc("browse", { ...filters, initial: true })
+      .then(page => preparePreviews(page, entry))
+      .then(page => {
+        if (entry === browseCache && screen !== "Browse") {
+          entry.node = prepareBrowserPage(page);
+          entry.lang = prefs.lang;
+        }
+        return page;
+      });
+    entry.pending.catch(() => { if (entry === browseCache) browseCache = null; });
+  }
+  return browseCache.pending;
+}
+async function navigate(name) {
   if (name === "Sync") return rpc("sync");
   if (!data) return;
+  const ticket = ++navigation;
   if (name === "Decks" && screen === name) return;
   if (name === "Browse" && screen === name) {
     if (narrowBrowse.matches && canLeave()) {
@@ -156,21 +188,35 @@ function navigate(name) {
   editToken++;
   searchToken++;
   clearTimeout(searchTimer);
+  let initial;
+  if (name === "Browse") {
+    if (filters.checks.includes("inconsistencies")) browseCache = null;
+    initial = await prepareBrowse();
+    if (ticket !== navigation || dirty || saving) return;
+  }
+  if (name === "Stats") {
+    if (busy && !statsCache) return toast(t("Syncing…"));
+    const out = await prepareStats();
+    if (ticket !== navigation || dirty || saving) return;
+    prediction = out.forecast;
+    charts = out.charts;
+    statsHistory = out.history || data.history;
+  }
+  if (name === "Decks" && screen !== name) currentFact = null;
   screen = name;
   edit = null;
   result = null;
   if (name === "Add") edit = blank();
-  if (name === "Stats" && scope) {
-    const loading = getStats();
-    render();
-    return loading;
+
+  if (initial) {
+    mobilePanel = "list";
+    result = initial;
+    filters.page = result.page;
+    edit = selectAll && result.total > 1 ? null : structuredClone(result.initial);
   }
-  if (name === "Stats") {
-    statsHistory = data.history;
-  }
-  if (name === "Browse") mobilePanel = "list";
-  render();
-  if (name === "Browse") return search(false);
+  const prepared = initial && browseCache?.lang === prefs.lang ? browseCache.node : null;
+  if (prepared) browseCache.node = null;
+  render(false, prepared);
 }
 let starting = false;
 async function study(id) {
@@ -205,6 +251,14 @@ async function click(e) {
         .click();
     return;
   }
+  if ("nextFact" in d) return nextFact();
+  if ("forecast" in d) {
+    forecastTime = d.forecast === "1";
+    hideDay();
+    $(".forecast").outerHTML = forecastCard();
+    $(`[data-forecast="${d.forecast}"]`).focus({preventScroll: true});
+    return;
+  }
   if (d.history) return moveHistory(Number(d.history));
   if (d.view) return navigate(d.view);
   if ("createDeck" in d) return newDeckDialog();
@@ -227,14 +281,13 @@ async function click(e) {
       if (modalKind === "scope") {
         historyEnd.Stats = 0;
         scope = d.deck;
-        getStats();
-        render(true);
+        return getStats();
       } else {
         if (edit.id && edit.deck !== d.deck) dirty = true;
         edit.deck = d.deck;
         const btn = $('[data-picker="edit"]');
-        btn.title = pathOf(d.deck);
-        btn.querySelector("span").textContent = btn.title;
+        btn.dataset.deckTip = pathOf(d.deck);
+        btn.querySelector("span").textContent = btn.dataset.deckTip;
       }
     } else if (el.closest("aside")) {
       changeFilter({ deck: d.deck, page: 0 });
@@ -260,6 +313,7 @@ async function click(e) {
   if ("choice" in d) {
     const key = el.closest(".dropdown").firstElementChild.dataset.drop;
     closeMenus();
+    if (key === "size") return changeFilter({ size: Number(d.choice), page: 0 });
     if (key === "period") {
       historyEnd.Stats = 0;
       period = +d.choice;
@@ -291,6 +345,11 @@ async function click(e) {
     return;
   }
   if ("mode" in d) return switchField(el);
+  if ("check" in d) {
+    const checks = new Set(filters.checks);
+    if (!checks.delete(d.check)) checks.add(d.check);
+    return changeFilter({ checks: [...checks], page: 0 });
+  }
   if ("state" in d) changeFilter({ state: d.state, page: 0 });
   if (d.order) changeFilter({ sort: d.order, desc: d.order === filters.sort && !filters.desc, page: 0 });
   if (d.page) changeFilter({ page: filters.page + Number(d.page) });
@@ -362,6 +421,7 @@ document.addEventListener("keydown", e => {
   else if (e.key === "s" && screen === "Decks") study("auto");
 });
 window.BA = {
+  invalidateBrowse() { browseCache = statsCache = null; },
   resolve({ id, value, error }) {
     const p = waiting.get(id);
     waiting.delete(id);
@@ -375,13 +435,17 @@ window.BA = {
     const sameRevision = revision === data?.revision;
     data = snapshot;
     dashboardSignature = signature;
+    if (!sameRevision || !sameDashboard) browseCache = statsCache = null;
+    if (!busy && screen !== "Browse" && !filters.checks.length) prepareBrowse();
+    if (!busy && screen !== "Stats") prepareStats();
+    if (!sameRevision || !sameDashboard) loadFact();
     if (sameDashboard && (sameRevision || !["Browse", "Stats"].includes(screen))) return;
     indexTree();
     streak = streaks(series(data.history, 0))[0];
     if (!decks.has(filters.deck)) filters.deck = "";
     if (!decks.has(scope)) scope = "";
     if (sameDashboard && screen === "Browse") return search(false, true);
-    if (sameDashboard && screen === "Stats" && !scope) return;
+
     if (screen === "Stats") return getStats();
     if (!dirty && !saving && !$("#popup")?.open) {
       render(true);
@@ -389,7 +453,13 @@ window.BA = {
     }
   },
   settings(p) {
+    const reload = prefs.lang !== p.lang || prefs.showFacts !== p.showFacts;
     prefs = p;
+    if (reload) {
+      facts = [];
+      currentFact = null;
+      loadFact();
+    }
     render(true);
   },
   navigate,
@@ -406,12 +476,23 @@ window.BA = {
   },
   toast,
   message: key => toast(t(key)),
+  translate: t,
   syncError(reason) {
     toast(t("Sync failed") + " · " + reason, true);
+  },
+  syncPending(pending) {
+    prefs.syncPending = pending;
+    showSync(busy);
   },
   sync(active) {
     busy = active;
     showSync(active);
+    if (!active && data) {
+      loadFact();
+      if (screen !== "Browse" && !filters.checks.length) prepareBrowse();
+      if (screen === "Stats") getStats();
+      else prepareStats();
+    }
   }
 };
 theme();

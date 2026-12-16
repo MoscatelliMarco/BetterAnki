@@ -181,8 +181,8 @@
 .decktable {
   margin-top: 42px;
 }
-.recent + .decktable {
-  padding-top: 14px;
+:is(.recent, .funFact) + .decktable {
+  padding-top: 18px;
 }
 .decktable .head {
   margin: 0 10px 10px;
@@ -309,7 +309,7 @@
 }
 #swiss .details {
   gap: 28px;
-  padding-bottom: 72px;
+  padding-bottom: 88px;
 }
 .details .s2 {
   --fill: var(--hot);

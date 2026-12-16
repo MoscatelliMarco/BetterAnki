@@ -72,13 +72,23 @@ QMenu {
 }
 QMenu::item {
   padding: 7px 22px 7px 12px;
-  border-left: 2px solid transparent;
 }
 QMenu::item:selected {
   color: @accent;
-  border-left-color: @accent;
-  background: @bg;
+  background: @hover;
 }
 QMenu::item:disabled {
   color: @muted;
+}
+QRadioButton::indicator {
+  width: 14px;
+  height: 14px;
+  border: 1px solid @muted;
+  border-radius: 8px;
+  background: @panel;
+}
+QRadioButton::indicator:checked {
+  border: 4px solid @accent;
+  width: 8px;
+  height: 8px;
 }

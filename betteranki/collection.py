@@ -86,6 +86,43 @@ def history(col, deck=None):
     return dict(today=today, rows=rows)
 
 
+def statistics(col, deck):
+    """Keep local clock hours separate from Anki's rollover-adjusted study date."""
+    from statistics import median
+
+    cutoff = datetime.fromtimestamp(col.sched.day_cutoff)
+    scope = ""
+    if deck:
+        ids = col.decks.deck_and_child_ids(int(deck))
+        scope = " and c.did in (" + ",".join(map(str, ids)) + ")"
+    hourly = col.db.all("""
+        select date(r.id / 1000, 'unixepoch', 'localtime', ?),
+               cast(strftime('%H', r.id / 1000, 'unixepoch', 'localtime') as integer),
+               count(*), sum(r.ease>1),
+               sum(r.lastIvl between 1 and 20), sum(r.lastIvl between 1 and 20 and r.ease>1),
+               sum(r.lastIvl>=21), sum(r.lastIvl>=21 and r.ease>1)
+          from revlog r """ + ("join cards c on c.id=r.cid" if deck else "") + """
+         where r.ease between 1 and 4 and r.type in (0,1,2,3) and r.id < ?
+        """ + scope + " group by 1,2 order by 1,2",
+        f"-{cutoff.hour} hours", int(cutoff.timestamp() * 1000))
+    counts = [0] * 7
+    for category, count in col.db.all("""
+        select case when queue=-1 then 5 when queue<0 then 6
+                    when type=0 then 0 when type=1 then 1 when type=3 then 2
+                    when ivl<21 then 3 else 4 end, count(*)
+        from cards c where 1 """ + scope + " group by 1"):
+        counts[category] = count
+    values = col.db.list("""
+        select (json_extract(data,'$.d') - 1) / 9.0 from cards c
+        where case when json_valid(data) then json_extract(data,'$.d') between 1 and 10 end
+        """ + scope)
+    bins = [0] * 20
+    for value in values:
+        bins[min(19, int(value * 20))] += 1
+    return dict(hourly=hourly, counts=counts, difficulty=bins,
+                median=median(values) if values else None)
+
+
 def snapshot(col, recent):
     tree = []
 
@@ -147,7 +184,7 @@ SORTS = {
     "state": "case when c.queue in (1,3,4) then 1 when c.queue=2 and c.due>{today} then 3 else c.queue end",
     "deck": "(select name from decks where id=c.did) collate nocase",
 }
-PAGE = 80
+PAGE = 50
 
 
 # Keep TeX out of Markdown's escape and emphasis rules. The WebView only
@@ -185,7 +222,25 @@ def preview(col, value):
     )
 
 
-def browse(col, req):
+def toughest_cards(col):
+    # Rank scheduled reviews only. Learning retries are not separate lapses.
+    return col.db.list("""
+        with recent as (
+            select cid, ease, row_number() over (partition by cid order by r.id desc) as n
+            from revlog r join cards c on c.id=r.cid
+            where r.type=1 and r.ease between 1 and 4
+        ), scores as (
+            select cid, avg(ease=1) as rate, count(*) as attempts
+            from recent where n<=20 group by cid
+        ), ranked as (
+            select cid, rate, row_number() over (order by rate desc, attempts desc, cid) as pos,
+                   count(*) over () as total from scores
+        )
+        select cid from ranked where rate>0 and pos <= (total+19)/20
+    """)
+
+
+def browse(col, req, audit_cache=None):
     terms = []
     if did := req.get("deck"):
         name = col.decks.name_if_exists(int(did))
@@ -203,6 +258,21 @@ def browse(col, req):
                 terms.append(col.group_searches(plain, f"tag:*{q}*", joiner="OR"))
             else:
                 terms.append(plain)
+    checks = req.get("checks", [])
+    matches = []
+    for key in ("duplicates", "inconsistencies"):
+        if key in checks:
+            if __package__:
+                from .quality import flagged_notes
+            else:
+                from quality import flagged_notes
+            flagged = flagged_notes(col, key, audit_cache)
+            prefix = "cid:" if key == "duplicates" else "nid:"
+            matches.append(prefix + (",".join(map(str, flagged)) or "0"))
+    if "toughest" in checks:
+        matches.append("cid:" + (",".join(map(str, toughest_cards(col))) or "0"))
+    if matches:
+        terms.append(col.group_searches(*matches, joiner="OR"))
     query = col.build_search_string(*terms) if terms else ""
     order = (
         SORTS[req["sort"]].format(today=int(col.sched.today))
@@ -210,8 +280,11 @@ def browse(col, req):
         + ", c.id asc"
     )
     ids = col.find_cards(query, order=order)
-    page = max(0, min(int(req["page"]), (len(ids) - 1) // PAGE))
-    subset = ids[page * PAGE : (page + 1) * PAGE]
+    size = req.get("size", PAGE)
+    if size not in (25, 50, 100, 250):
+        size = PAGE
+    page = max(0, min(int(req["page"]), (len(ids) - 1) // size))
+    subset = ids[page * size : (page + 1) * size]
     cards = []
     if subset:
         rows = col.db.all(
@@ -246,7 +319,8 @@ def browse(col, req):
                     preview=preview(col, source[:4096]),
                 )
             )
-    return dict(total=len(ids), page=page, size=PAGE, cards=cards, search=query)
+    return dict(total=len(ids), page=page, size=size, cards=cards, search=query,
+                initial=editor(col, subset[0]) if subset and req.get("initial") else None)
 
 
 def revision(card, note):

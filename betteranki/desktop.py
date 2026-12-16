@@ -14,6 +14,11 @@ from aqt.operations import CollectionOp, QueryOp
 from aqt.operations.deck import add_deck, set_current_deck
 from aqt.qt import (
     QEvent,
+    QDesktopServices,
+    QUrl,
+    QLabel,
+    QBuffer,
+    QIODevice,
     QMessageBox,
     QIcon,
     QObject,
@@ -28,6 +33,8 @@ from aqt.qt import (
     QWidget,
     QVBoxLayout,
 )
+from aqt.customstudy import CustomStudy
+from aqt import sync as native_sync
 from aqt.addons import AddonsDialog
 from aqt.overview import OverviewBottomBar
 from aqt.preferences import Preferences
@@ -35,22 +42,24 @@ from aqt.progress import ProgressDialog
 from aqt.reviewer import ReviewerBottomBar
 from aqt.sync import full_sync, sync_login
 from aqt.toolbar import TopToolbar
-from aqt.utils import GetTextDialog, openLink, showText, tooltip, tr
+from aqt.utils import GetTextDialog, no_bundled_libs, showText, tr
 from aqt.webview import AnkiWebView
 
 from . import collection as db
+from .forecast import forecast
 
 WEB = Path(__file__).parent / "web"
 CSS = ("fonts.css", "base.css", "swiss.css", "nav.css")
 COMMON = ("art.js", "locales.js", "shared.js")
 DEFAULTS = {
     "language": ("auto", "en", "it", "es", "fr", "pt", "de", "hu", "pl"),
+    "showFacts": (False, True),
     "showRecents": (True, False),
-    "showRemaining": (True, False),
+    "showRemaining": ("hover", "never", "always"),
     "hideStudyNav": (False, True),
     "autoSyncMinutes": ("never", "5", "15", "60"),
     "theme": ("system", "dark", "light"),
-    "icon": ("match", "light", "dark", "default"),
+    "icon": ("default", "match", "light", "dark"),
 }
 
 
@@ -94,8 +103,38 @@ def streak(history):
 class BetterAnki(QObject):
     def __init__(self):
         super().__init__(mw)
+        self.titlebar = None
         self.original = mw.app.windowIcon(), mw.windowIcon()
+        image = QPixmap()
+        if sys.platform == "darwin":
+            for parent in Path(aqt.__file__).resolve().parents:
+                if parent.name == "Resources":
+                    image = QIcon(str(parent / "anki.icns")).pixmap(96, 96)
+                    break
+        if image.isNull():
+            image = QIcon("icons:anki.png").pixmap(64, 64)
+        buffer = QBuffer()
+        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        self.anki_icon = ""
+        if image.save(buffer, "PNG"):
+            self.anki_icon = "data:image/png;base64," + bytes(buffer.data().toBase64()).decode()
+        self.cover = None
+        self.fact_cache = {}
+        self.audit_cache = {}
         self.conf = mw.addonManager.getConfig(__package__) or {}
+        if isinstance(self.conf.get("showRemaining"), bool):
+            self.conf["showRemaining"] = "always" if self.conf["showRemaining"] else "never"
+        self.sync_pending = False
+        native_status = mw.toolbar.set_sync_status
+
+        def sync_status_changed(status):
+            native_status(status)
+            self.sync_pending = bool(status.required)
+            if self.open:
+                self.send("syncPending", self.sync_pending)
+                self.toolbar()
+
+        mw.toolbar.set_sync_status = sync_status_changed
         self.open = self.closing = False
         self.generation = self.run = 0
         self.target = "Decks"
@@ -115,6 +154,25 @@ class BetterAnki(QObject):
         self.view.setVisible(False)
         self.view.page().javaScriptConfirm = self.confirm
         self.pages.addWidget(self.view)
+        show_finished = mw.overview._show_finished_screen
+
+        def show_styled_finished():
+            previous = mw.web.url()
+            if self.open and mw.state == "overview" and self.pending_page is None:
+                # Collection operations can reload /congrats without changing state.
+                self.transition += 1
+                if self.cover is None:
+                    self.cover_frame()
+                else:
+                    self.arm_cover_timeout()
+                self.prepare_finished_page()
+            show_finished()
+            if self.open and previous.path() == "/congrats" and previous == mw.web.url():
+                # With the same #night fragment Chromium can skip navigation
+                # entirely. Anki has already queued its new-document callbacks.
+                mw.web.reload()
+
+        mw.overview._show_finished_screen = show_styled_finished
         self.transition = 0
         self.pending_review = set()
         self.loading_deck_views = set()
@@ -131,6 +189,13 @@ class BetterAnki(QObject):
             if s.key().toString().lower() in ("d", "s", "a", "b", "t", "y")
         ]
         self.disabled = []
+        original_tooltip = native_sync.tooltip
+        def sync_tooltip(msg, *args, **kwargs):
+            if (self.open or self.closing) and msg == tr.sync_collection_complete():
+                self.message("Sync complete")
+            else:
+                original_tooltip(msg, *args, **kwargs)
+        native_sync.tooltip = sync_tooltip
         mw.app.installEventFilter(self)
         gui_hooks.profile_did_open.append(self.start)
         gui_hooks.profile_will_close.append(self.stop)
@@ -175,6 +240,7 @@ class BetterAnki(QObject):
             "muted": ("#91938b", "#72746d"),
             "rule": ("#343632", "#d3d4ca"),
             "accent": ("#ff603d", "#dc491f"),
+            "hover": ("#343632", "#edeee9"),
             "progress": ("#ff922e", "#ff741a"),
         }
         sheet = asset("dialogs.qss")
@@ -202,7 +268,7 @@ class BetterAnki(QObject):
                 "aqt.import_export.exporting",
                 "aqt.exporting",
             )
-            if is_export or isinstance(obj, (AddonsDialog, Preferences, ProgressDialog)):
+            if is_export or isinstance(obj, (AddonsDialog, Preferences, ProgressDialog, CustomStudy)):
                 self.style_dialog(obj)
             elif isinstance(obj, GetTextDialog) and obj.question == tr.decks_new_deck_name():
                 self.style_dialog(obj)
@@ -235,15 +301,18 @@ class BetterAnki(QObject):
         if lang == "auto":
             lang = anki.lang.current_lang[:2]
         p["lang"] = lang if lang in DEFAULTS["language"] else "en"
+        p["syncPending"] = self.sync_pending
         p["it"] = lang == "it"
         dark = mw.app.styleHints().colorScheme() == Qt.ColorScheme.Dark
         p["dark"] = dark if p["theme"] == "system" else p["theme"] == "dark"
         p["github"] = bool(self.github())
+        p["factHistory"] = (mw.pm.profile or {}).get("betterankiFacts", [])
         p["icons"] = {
             key: "data:image/svg+xml;base64,"
             + base64.b64encode(asset(file).encode()).decode()
             for key, file in (("dark", "icon-dark.svg"), ("light", "icon.svg"))
         }
+        p["icons"]["default"] = self.anki_icon
         return p
 
     def github(self):
@@ -255,8 +324,51 @@ class BetterAnki(QObject):
         ):
             return url
 
+    def style_titlebar(self, dark):
+        # Qt exposes the NSView on Cocoa. Keep the native drag region and
+        # traffic lights, including macOS fullscreen and window management.
+        if sys.platform != "darwin" or mw.app.platformName() != "cocoa":
+            return
+        from ctypes import CDLL, CFUNCTYPE, c_bool, c_char_p, c_double, c_long, c_void_p
+
+        objc = CDLL("/usr/lib/libobjc.A.dylib")
+        selector = CFUNCTYPE(c_void_p, c_char_p)(("sel_registerName", objc))
+        get_class = CFUNCTYPE(c_void_p, c_char_p)(("objc_getClass", objc))
+        get = CFUNCTYPE(c_void_p, c_void_p, c_void_p)(("objc_msgSend", objc))
+        window = get(int(mw.winId()), selector(b"window"))
+        if not window:
+            return
+
+        def setter(name, kind, value):
+            send = CFUNCTYPE(None, c_void_p, c_void_p, kind)(("objc_msgSend", objc))
+            send(window, selector(name), value)
+
+        if dark is None:
+            if self.titlebar:
+                color, visibility, transparent = self.titlebar
+                setter(b"setBackgroundColor:", c_void_p, color)
+                setter(b"setTitleVisibility:", c_long, visibility)
+                setter(b"setTitlebarAppearsTransparent:", c_bool, transparent)
+                CFUNCTYPE(None, c_void_p, c_void_p)(("objc_msgSend", objc))(color, selector(b"release"))
+                self.titlebar = None
+            return
+        if not self.titlebar:
+            visible = CFUNCTYPE(c_long, c_void_p, c_void_p)(("objc_msgSend", objc))
+            transparent = CFUNCTYPE(c_bool, c_void_p, c_void_p)(("objc_msgSend", objc))
+            color = get(window, selector(b"backgroundColor"))
+            self.titlebar = (get(color, selector(b"retain")), visible(window, selector(b"titleVisibility")),
+                             transparent(window, selector(b"titlebarAppearsTransparent")))
+        rgb = (25, 26, 24) if dark else (250, 250, 247)
+        make_color = CFUNCTYPE(c_void_p, c_void_p, c_void_p, *([c_double] * 4))(("objc_msgSend", objc))
+        color = make_color(get_class(b"NSColor"), selector(b"colorWithSRGBRed:green:blue:alpha:"),
+                           *(channel / 255 for channel in rgb), 1.0)
+        setter(b"setBackgroundColor:", c_void_p, color)
+        setter(b"setTitleVisibility:", c_long, 1)
+        setter(b"setTitlebarAppearsTransparent:", c_bool, True)
+
     def appearance(self):
         p = self.prefs()
+        self.style_titlebar(p["dark"])
         if p["icon"] == "default":
             app, window = self.original
         else:
@@ -286,7 +398,7 @@ class BetterAnki(QObject):
             for web in (mw.web, mw.bottomWeb):
                 web.eval(f"document.documentElement.dataset.ba='{self.tone()}'")
             mw.bottomWeb.eval(
-                f"document.getElementById('ba-counts')?.toggleAttribute('hidden', {js(not p['showRemaining'])})"
+                f"document.body.dataset.remaining = {js(p['showRemaining'])}"
             )
 
     def tone(self):
@@ -298,6 +410,8 @@ class BetterAnki(QObject):
 
     def start(self):
         self.closing = False
+        self.audit_cache = {}
+        self.fact_cache = {}
         self.open = True
         self.target = "Decks"
         self.run = 0
@@ -319,9 +433,12 @@ class BetterAnki(QObject):
         )
         self.appearance()
         self.state(mw.state, "startup")
+        mw.toolbar.update_sync_status()
         self.configure_sync_timer()
 
     def stop(self):
+        self.style_titlebar(None)
+        self.drop_cover()
         self.closing = True
         self.open = False
         self.generation += 1
@@ -351,6 +468,8 @@ class BetterAnki(QObject):
             for s in self.disabled:
                 s.setEnabled(True)
             self.disabled.clear()
+        if self.cover is not None:
+            self.cover.raise_()
 
     def deck_rendered(self, browser):
         # AnkiWebView.setHtml() explicitly calls show() after every redraw.
@@ -366,16 +485,42 @@ class BetterAnki(QObject):
     def hide_study_nav(self):
         return self.open and mw.state == "review" and self.conf.get("hideStudyNav") is True
 
+    def drop_cover(self):
+        if self.cover is not None:
+            self.cover.hide()
+            self.cover.deleteLater()
+            self.cover = None
+
+    def cover_frame(self):
+        page = self.pages.currentWidget()
+        self.cover = QLabel(page.parentWidget())
+        self.cover.setPixmap(page.grab())
+        self.cover.setScaledContents(True)
+        self.cover.setGeometry(page.geometry())
+        self.cover.show()
+        self.cover.raise_()
+        self.arm_cover_timeout()
+
+    def arm_cover_timeout(self):
+        token = self.transition
+        QTimer.singleShot(8000, lambda: self.drop_cover() if token == self.transition else None)
+
+    def reveal_covered(self, token):
+        if token == self.transition:
+            self.drop_cover()
+
     def before_state(self, new, old):
         if not self.open:
             return
         self.transition += 1
         self.pending_page = None
         self.pending_review.clear()
+        self.drop_cover()
+        if new == "overview" or (new == "deckBrowser" and old in ("review", "overview")
+                                  and self.pages.currentWidget() is self.native_host):
+            self.cover_frame()
         if new == "deckBrowser":
             self.visible(True)
-        elif new == "overview":
-            self.prepare_finished_page()
         elif new == "review" and self.pages.currentWidget() is self.view:
             self.pending_review.update(("card", "buttons"))
             if not self.hide_study_nav():
@@ -449,7 +594,10 @@ class BetterAnki(QObject):
             if self.target is not None:
                 self.send("navigate", self.target)
             self.target = "Decks"
-            self.request_refresh()
+            if self.cover is not None:
+                self.refresh()
+            else:
+                self.request_refresh()
         else:
             self.visible(False)
             self.toolbar()
@@ -464,7 +612,6 @@ class BetterAnki(QObject):
         if mw.state == "deckBrowser":
             self.send("navigate", target)
         elif target == "Decks" and self.pending_page is None:
-            self.visible(True)
             mw.moveToState("deckBrowser")
         else:
             # A later click or state change invalidates the pending frame.
@@ -485,13 +632,37 @@ class BetterAnki(QObject):
             self.view.eval(f"window.BA?.{method}({js(value)})")
 
     def message(self, key):
-        if mw.state == "deckBrowser":
+        if self.pages.currentWidget() is self.view:
             self.view.eval(f"window.BA?.message({js(key)})")
-        else:
-            tooltip(key, parent=mw)
+        elif mw.isVisible():
+            # During review the dashboard is behind Anki's native web views.
+            self.view.evalWithCallback(
+                f"window.BA?.translate({js(key)})",
+                lambda translated: self.show_notice(translated or key),
+            )
+
+    def show_notice(self, text):
+        if not mw.isVisible():
+            return
+        notice = QLabel(mw)
+        notice.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        notice.setTextFormat(Qt.TextFormat.PlainText)
+        notice.setText(text)
+        background = "#40413e" if self.tone() == "dark" else "#20211f"
+        notice.setStyleSheet(f"background: {background}; color: #f3f2ea; font-size: 14px; padding: 10px 16px;")
+        notice.setMaximumWidth(int(mw.width() * .9))
+        notice.setWordWrap(True)
+        notice.adjustSize()
+        notice.move((mw.width() - notice.width()) // 2, mw.height() - notice.height() - 21)
+        notice.show()
+        QTimer.singleShot(4000, notice.deleteLater)
 
     def changed(self, changes, initiator):
+        if changes.note:
+            self.fact_cache = {}
+            self.audit_cache = {}
         if changes.mtime or changes.study_queues or changes.deck or changes.note:
+            self.send("invalidateBrowse", None)
             self.request_refresh()
 
     def request_refresh(self):
@@ -510,6 +681,8 @@ class BetterAnki(QObject):
                 self.run = streak(snapshot["history"])
                 self.send("update", snapshot)
                 self.toolbar()
+                if self.cover is not None and mw.state == "deckBrowser":
+                    self.send("prepare", dict(target="Decks", token=transition))
 
         QueryOp(
             parent=mw, op=lambda col: db.snapshot(col, recent), success=success
@@ -540,6 +713,9 @@ class BetterAnki(QObject):
         select()
 
     def command(self, cmd):
+        if self.cover is not None and mw.state == "deckBrowser" and cmd == f"better-page:{self.transition}":
+            self.wait_for_paint((self.view,), self.reveal_covered)
+            return
         if self.pending_page and cmd == f"better-page:{self.transition}":
             self.wait_for_paint((self.view,), self.show_page)
             return
@@ -559,6 +735,12 @@ class BetterAnki(QObject):
         try:
             if action == "sync":
                 self.sync()
+            elif action == "factShown":
+                history = mw.pm.profile.get("betterankiFacts", [])
+                key = p["id"]
+                if isinstance(key, str) and len(key) == 24:
+                    mw.pm.profile["betterankiFacts"] = [*history[-49:], key]
+                    mw.pm.save()
             elif action == "pref":
                 if p["value"] in DEFAULTS[p["name"]]:
                     self.conf[p["name"]] = p["value"]
@@ -568,6 +750,12 @@ class BetterAnki(QObject):
                         self.configure_sync_timer()
             elif self.syncing:
                 return reply(error="busy")
+            elif action == "fact" and self.prefs()["showFacts"]:
+                from .facts import ranked_facts
+                language, cache = self.prefs()["lang"], self.fact_cache
+                QueryOp(parent=mw, op=lambda col: ranked_facts(col, language, cache),
+                        success=reply).failure(fail).run_in_background()
+                return
             elif action == "native":
                 self.native(p)
             elif action == "study":
@@ -588,8 +776,11 @@ class BetterAnki(QObject):
             else:
                 op = {
                     "preview": lambda col: db.preview(col, p["value"]),
-                    "browse": lambda col: db.browse(col, p),
+                    "browse": lambda col: db.browse(col, p, self.audit_cache),
                     "editor": lambda col: db.editor(col, p["id"]),
+                    "statistics": lambda col: dict(history=db.history(col, p["deck"]) if p["deck"] else None,
+                                                   forecast=forecast(col, p["deck"]),
+                                                   charts=db.statistics(col, p["deck"])),
                     "history": lambda col: db.history(col, p["deck"]),
                 }[action]
                 QueryOp(parent=mw, op=op, success=reply).failure(
@@ -603,7 +794,9 @@ class BetterAnki(QObject):
     def native(self, p):
         name = p["name"]
         if name == "github" and self.github():
-            openLink(self.github())
+            self.message("Loading…")
+            with no_bundled_libs():
+                QDesktopServices.openUrl(QUrl(self.github()))
         elif name == "browser":
             card = mw.col.get_card(int(p["card"])) if p.get("card") else None
             search = p.get("search")
@@ -662,6 +855,8 @@ class BetterAnki(QObject):
                     back.textContent = {js(self.decks_label())};
                     back.onclick = () => pycmd("decks");
                     document.body.append(back);
+                    document.fonts.ready.then(() => requestAnimationFrame(() =>
+                        requestAnimationFrame(() => pycmd("better-overview:{self.transition}"))));
                 }};
                 const observer = new MutationObserver(prepare);
                 observer.observe(document, {{childList: true, subtree: true}});
@@ -696,6 +891,8 @@ class BetterAnki(QObject):
                 new ResizeObserver(()=>window.pycmd?.('better-nav:height')).observe($('#swiss'))
                 """,
             )
+        elif context is getattr(mw, "overview", None) and context is not None:
+            content.body += f'<script>window.addEventListener("load",()=>requestAnimationFrame(()=>pycmd("better-overview:{self.transition}")))</script>'
         elif isinstance(context, OverviewBottomBar):
             content.head += style("fonts.css", "finished.css")
             content.head += f'<script>document.documentElement.dataset.ba="{self.tone()}"</script>'
@@ -715,6 +912,9 @@ class BetterAnki(QObject):
                 )
 
     def nav_command(self, handled, msg, context):
+        if context is mw.overview and msg == f"better-overview:{self.transition}" and self.cover is not None:
+            self.wait_for_paint((mw.web, mw.bottomWeb), self.reveal_covered)
+            return True, None
         if isinstance(context, TopToolbar) and msg.startswith("better-nav:"):
             target = msg.split(":")[1]
             if target == "height":
@@ -814,6 +1014,9 @@ class BetterAnki(QObject):
                 trail.title = {js(" › ".join(path))};
             }})()"""
         )
+        if not mw.col.conf["dueCounts"] and getattr(mw.reviewer, "_v3", None):
+            index, counts = mw.reviewer._v3.counts()
+            mw.bottomWeb.eval(f"window.baCounts?.({js(counts)}, {index})")
         mw.bottomWeb.adjustHeightToFit()
         if self.pending_review:
             # Anki queues eval until the new reviewer document is loaded.
@@ -838,6 +1041,9 @@ class BetterAnki(QObject):
 
     def sync_status(self, active):
         self.syncing = active
+        self.fact_cache = {}
+        self.audit_cache = {}
+        self.send("invalidateBrowse", None)
         self.indicator()
         if not active:
             self.request_refresh()
@@ -865,7 +1071,7 @@ class BetterAnki(QObject):
                         "it": "Annullare la sincronizzazione?",
                         "es": "¿Cancelar la sincronización?",
                         "fr": "Annuler la synchronisation ?",
-                        "de": "Abgleich abbrechen?",
+                        "de": "Synchronisierung abbrechen?",
                         "pt": "Cancelar a sincronização?",
                         "hu": "Megszakítod a szinkronizálást?",
                         "pl": "Anulować synchronizację?",

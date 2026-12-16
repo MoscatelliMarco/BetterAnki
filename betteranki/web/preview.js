@@ -14,14 +14,23 @@ function previewTree(html) {
         target.append(node.data);
         continue;
       }
+      // Image documents isolate vector artwork from the editor DOM.
+      if (node.nodeType === Node.ELEMENT_NODE && node.localName === "svg" && node.namespaceURI === "http://www.w3.org/2000/svg") {
+        const image = document.createElement("img");
+        image.alt = node.querySelector("title")?.textContent || "";
+        image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(node));
+        target.append(image);
+        continue;
+      }
       if (node.nodeType !== Node.ELEMENT_NODE || node.namespaceURI !== "http://www.w3.org/1999/xhtml")
         continue;
       const tag = node.localName;
       if (["script", "style", "link", "object", "iframe", "embed", "template", "noscript"].includes(tag))
         continue;
       if (tag === "img") {
-        const src = node.getAttribute("src") || "";
-        if (/^[^/\\:?#%]+\.(?:png|jpe?g|gif|webp|avif|bmp)$/i.test(src)) {
+        let src = (node.getAttribute("src") || "").replace(/^\.\//, "").split(/[?#]/, 1)[0];
+        try { src = decodeURIComponent(src); } catch { /* Literal percent sign. */ }
+        if (/^[^/\\:?#]+\.(?:svg|png|jpe?g|gif|webp|avif|bmp)$/i.test(src)) {
           const img = document.createElement("img");
           img.alt = node.getAttribute("alt") || src;
           img.loading = "lazy";
@@ -67,17 +76,38 @@ function previewTree(html) {
 // Convert one expression at a time so switching pages can retire old jobs.
 // MathJax output is never part of a field sent to the collection.
 let typesetting = Promise.resolve();
-function showPreview(el, html, fallback = "") {
+// Keep only the prepared first page. Clone the sanitized display tree so
+// opening Browse never needs to convert its formulas a second time.
+async function preparePreviews(page, entry) {
+  const previews = new Map();
+  const sources = [...page.cards.map(card => card.preview), ...(page.initial?.previews || [])];
+  for (const html of new Set(sources)) {
+    if (!html) continue;
+    const root = document.createElement("div");
+    showPreview(root, html, "", entry);
+    previews.set(html, root);
+  }
+  await typesetting;
+  entry.previews = previews;
+  return page;
+}
+function showPreview(el, html, fallback = "", preparing = null) {
+  const ready = browseCache?.previews?.get(html);
+  if (ready && !preparing) {
+    el.replaceChildren(...ready.cloneNode(true).childNodes);
+    if (!el.textContent.trim() && !el.querySelector("img")) el.textContent = fallback;
+    return;
+  }
   el.replaceChildren(previewTree(html));
   if (!el.textContent.trim() && !el.querySelector("img")) el.textContent = fallback;
   for (const node of el.querySelectorAll(".formula")) {
     const tex = node.textContent;
     typesetting = typesetting
       .then(async () => {
-        if (!node.isConnected) return;
+        if (preparing ? preparing !== browseCache : !node.isConnected) return;
         const mj = window.MathJax;
         await mj.startup.promise;
-        if (!node.isConnected) return;
+        if (preparing ? preparing !== browseCache : !node.isConnected) return;
         const xml = await mj.tex2mmlPromise(tex, { display: false });
         const parsed = new DOMParser().parseFromString(xml, "application/xml").documentElement;
         if (parsed.localName !== "math" || parsed.querySelector("merror")) return;
@@ -121,29 +151,27 @@ function simpleField(value) {
 }
 function formatTools(hidden) {
   const tools = [
-    ["bold", "<b>B</b>"],
-    ["italic", "<i>I</i>"],
-    ["underline", "<u>U</u>"],
-    ["superscript", "x²"],
-    ["subscript", "x₂"],
-    ["strikeThrough", "<s>S</s>"],
-    ["insertUnorderedList", ic("list")],
-    ["insertOrderedList", ic("ordered")],
-    ["removeFormat", t("Clear")]
+    ["bold", "Bold", "<b>B</b>"],
+    ["italic", "Italic", "<i>I</i>"],
+    ["underline", "Underline", "<u>U</u>"],
+    ["superscript", "Superscript", "x²"],
+    ["subscript", "Subscript", "x₂"],
+    ["strikeThrough", "Strikethrough", "<s>S</s>"],
+    ["insertUnorderedList", "Bulleted list", ic("list")],
+    ["insertOrderedList", "Numbered list", ic("ordered")],
+    ["removeFormat", "Clear formatting", t("Clear")]
   ];
   return `<div class="format" ${hidden ? "hidden" : ""}>${tools
     .map(
-      ([a, l]) =>
-        `<button data-format="${a}" aria-label="${t(
-          { insertOrderedList: "Numbered list", insertUnorderedList: "List", strikeThrough: "Strikethrough", removeFormat: "Clear" }[a] || a
-        )}">${l}</button>`
+      ([action, label, icon]) =>
+        `<button data-format="${action}" aria-label="${esc(t(label))}">${icon}</button>`
     )
     .join("")}</div>`;
 }
-function fieldHTML(value, i, label) {
+function fieldHTML(value, i, label, note) {
   const simple = simpleField(value);
   const formatted =
-    (!!edit.id && !!value) ||
+    (!!note.id && !!value) ||
     !simple ||
     /\\[([]|\$[^$]+\$|\$\$|\*\*|__|`|^#{1,6} |^[-*] |\[[^\]]+\]\(/m.test(value);
   const raw = !simple;
@@ -162,12 +190,15 @@ function fieldHTML(value, i, label) {
           }></div>`
     }`;
 }
-function initFields() {
-  document.querySelectorAll(".editor [data-field]").forEach(el => {
+function initFields(root = document, note = edit) {
+  root.querySelectorAll(".editor [data-field]").forEach(el => {
     const i = +el.dataset.field;
     if (el.isContentEditable || el.hasAttribute("contenteditable"))
-      el.replaceChildren(previewTree(edit.fields[i]));
-    if (el.hidden) fieldPreview(el);
+      el.replaceChildren(previewTree(note.fields[i]));
+    if (el.hidden) {
+      if (note.previews?.[i] != null) showPreview(el.previousElementSibling, note.previews[i]);
+      else fieldPreview(el);
+    }
   });
 }
 async function fieldPreview(el) {

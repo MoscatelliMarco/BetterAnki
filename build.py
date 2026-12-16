@@ -15,6 +15,11 @@ def build():
         for filename in (
             "__init__.py",
             "collection.py",
+            "quality.py",
+            "_rapidfuzz.py",
+            "forecast.py",
+            "facts.py",
+            "facts.txt",
             "desktop.py",
             "config.json",
             "manifest.json",

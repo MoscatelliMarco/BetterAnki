@@ -10,6 +10,9 @@ import anki.lang
 anki.lang.set_lang("en_US")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "betteranki"))
 import collection as db  # noqa: E402
+from quality import broken_math, duplicate_cards, flagged_notes
+from forecast import forecast
+from facts import LANGS, catalog, ranked_facts, weights
 
 
 class CollectionTests(unittest.TestCase):
@@ -88,10 +91,147 @@ class CollectionTests(unittest.TestCase):
         self.assertEqual(history["rows"][0][1:5], [3, 1500, 3, 2])
         self.assertEqual(db.history(self.col, self.root)["rows"][0][1], 2)
         self.assertEqual(db.history(self.col, self.it)["rows"][0][1], 1)
+        charts = db.statistics(self.col, None)
+        self.assertEqual(charts["hourly"][0][1:], [now.hour, 3, 2, 3, 2, 0, 0])
+        self.assertEqual(charts["counts"], [3, 0, 0, 0, 0, 0, 0])
+        self.assertIsNone(charts["median"])
+        self.col.db.execute("""update cards set queue=-1, data='{"d":10}' where did=?""", self.it)
+        charts = db.statistics(self.col, self.it)
+        self.assertEqual(charts["counts"], [0, 0, 0, 0, 0, 1, 0])
+        self.assertEqual(charts["median"], 1)
+        self.assertEqual(charts["difficulty"][-1], 1)
+        self.assertEqual(sum(db.statistics(self.col, self.root)["counts"]), 2)
         snapshot = db.snapshot(self.col, [str(self.root)])
         self.assertEqual(
             next(d for d in snapshot["tree"] if d["id"] == str(self.root))["size"], 2
         )
+
+    def test_duplicates_follow_card_direction(self):
+        def add(model, answer):
+            note = self.col.new_note(self.col.models.by_name(model))
+            note.fields[:2] = ["Goodbye", answer]
+            self.col.add_note(note, self.py)
+            return [str(card.id) for card in note.cards()]
+
+        forward, reverse = add("Basic (and reversed card)", "Arrivederci")
+        add("Basic", "Hola")
+        self.assertFalse(self.browse(checks=["duplicates"]))
+        copy, = add("Basic", "Arrivederci")
+        matches = {card["id"] for card in self.browse(checks=["duplicates"])}
+        self.assertEqual(matches, {forward, copy})
+        self.assertNotIn(reverse, matches)
+
+    def test_duplicate_numbers_and_typos(self):
+        rows = []
+        for n, word, percent in [(1, "one", "68.27"), (2, "two", "95.45"), (3, "three", "99.73")]:
+            unit = "deviation" if n == 1 else "deviations"
+            question = f"What proportion of a normal distribution falls within {word} standard {unit} of its mean?"
+            answer = (f"Approximately <b>{percent}%</b> lies between μ − {n}σ and μ + {n}σ. "
+                      "This is a probability, not an exact percentage guaranteed in every finite sample.")
+            rows.append((n, n, question, answer))
+        self.assertFalse(duplicate_cards(rows))
+        rows.append((4, 4, question.replace("normal", "normall"), answer))
+        rows.append((5, 5, question, answer.replace("99.73", "99.72")))
+        rows.append((6, 6, question.replace("three", "3"), answer))
+        self.assertEqual(duplicate_cards(rows), {3, 4})
+
+    def test_quality_checks(self):
+        rows = [(1, 1, "Which year was it?", "1999"), (2, 2, "Which year was it!", "1999"),
+                (3, 3, "Cat", "Gatto"), (4, 4, "Cut", "Gatto"), (5, 5, "<b>CAT</b>", "gatto"),
+                (6, 6, "Cat", "Dog"), (7, 3, "Gatto", "Cat"), (8, 3, "Gatto", "Cat"),
+                (9, 9, "a" * 100, "b" * 100), (10, 10, "a" * 96 + "cccc", "b" * 99 + "c")]
+        self.assertEqual(duplicate_cards(rows), {3, 5, 9, 10})
+        self.assertTrue(broken_math(r"\(\frac{a}{b\)"))
+        self.assertFalse(broken_math(r"\(\frac{a}{b}\)"))
+        self.assertFalse(broken_math(r"\[\begin{cases}1 & \text{\(a\) and \(b\)}\end{cases}\]"))
+        self.assertFalse(broken_math(r"\[\det A=0\iff\text{columns of \(A\) are dependent}\]"))
+        self.assertTrue(broken_math(r"\[\text{row \(i}\]"))
+        self.assertFalse(broken_math(r"\(\{a,b\}\)"))
+        self.assertTrue(broken_math(r"\[x+\(i\)\]"))
+        self.assertTrue(broken_math(r"\[\begin{matrix} x \end{array}\]"))
+        db.write_note(self.col, dict(self.req, fields=["Sound", "[sound:missing.mp3]"]))
+        self.assertEqual(len(flagged_notes(self.col, "inconsistencies")), 1)
+        self.col.media.write_data("missing.mp3", b"sample")
+        self.assertFalse(flagged_notes(self.col, "inconsistencies"))
+        self.col.media.write_data("diagram.svg", b"<svg/>")
+        db.write_note(self.col, dict(self.req, fields=["Diagram", '<img src="Diagram.svg">']))
+        exists = (Path(self.col.media.dir()) / "Diagram.svg").is_file()
+        self.assertEqual(bool(flagged_notes(self.col, "inconsistencies")), not exists)
+
+    def test_facts(self):
+        rows = catalog()
+        self.assertTrue(rows)
+        for keys, phrases in rows:
+            self.assertTrue(keys)
+            self.assertEqual(len(phrases), len(LANGS))
+            for phrase in phrases:
+                self.assertGreaterEqual(len(phrase.split()), 10)
+        vocab = set().union(*(keys for keys, _ in rows))
+        self.assertFalse({"the", "word", "i"} & vocab)
+        scores = weights(["piano"] * 9 + ["piano <b>Euler</b>"], vocab)
+        self.assertGreater(scores["euler"], scores["piano"])
+        db.write_note(self.col, dict(self.req, fields=["pianoforte", "klavier"]))
+        expected = next(text for keys, text in rows if "piano" in keys)
+        cache = {}
+        for i, lang in enumerate(LANGS):
+            facts = ranked_facts(self.col, lang, cache)
+            self.assertEqual(facts[0]["text"], expected[i])
+            self.assertTrue(facts[0]["matched"])
+            self.assertAlmostEqual(facts[0]["alpha"], len(rows) // 3)
+            self.assertEqual(facts[-1]["alpha"], 1)
+            self.assertFalse(facts[-1]["matched"])
+            self.assertEqual(len({f["text"] for f in facts}), len(rows))
+            ids = [f["id"] for f in facts]
+            self.assertEqual(len(set(ids)), len(rows))
+            if i == 0:
+                first_ids = ids
+            self.assertEqual(ids, first_ids)
+
+    def test_toughest(self):
+        a, b, c = [int(card["id"]) for card in self.browse()]
+        for cid, grades in [(a, [1] * 10 + [3] * 20), (b, [1, 3]), (c, [3, 3])]:
+            for i, grade in enumerate(grades):
+                self.col.db.execute("insert into revlog values (?,?,?,?,?,?,?,?,?)",
+                                    cid * 100 + i, cid, 0, grade, 5, 5, 0, 1000, 1)
+        self.assertEqual(db.toughest_cards(self.col), [b])
+        self.assertEqual([int(row["id"]) for row in self.browse(checks=["toughest", "duplicates"])], [b])
+        self.assertFalse(self.browse(checks=["toughest"], query="Zulu"))
+
+    def test_forecast(self):
+        rows = forecast(self.col, self.root)
+        self.assertEqual(len(rows), 21)
+        self.assertEqual(rows[0]["count"], [0, 0, 2, 2, 0])
+        self.assertEqual(rows[0]["time"], [0, 0, 20000, 20000, 0])
+        self.assertEqual(sum(sum(row["count"]) for row in rows[1:]), 0)
+        cid = int(self.browse(deck=str(self.it))[0]["id"])
+        self.col.db.execute("update cards set type=2,queue=2,ivl=5,due=? where id=?",
+                            self.col.sched.today + 2, cid)
+        day = self.col.sched.day_cutoff - 86400
+        for elapsed, ease, ms in [(10, 3, 4000), (5, 1, 9000)]:
+            self.col.db.execute("insert into revlog values (?,?,?,?,?,?,?,?,?)",
+                                (day - elapsed * 86400) * 1000, cid, 0, ease, 5, 5, 0, ms, 1)
+        rows = forecast(self.col, self.it)
+        known, forgotten, *_ = rows[2]["count"]
+        self.assertAlmostEqual(known + forgotten, 1)
+        self.assertGreater(forgotten, .1)
+        self.assertAlmostEqual(rows[2]["time"][0], known * 4000)
+        self.assertAlmostEqual(rows[2]["time"][1], forgotten * 9000)
+        self.assertEqual(forecast(self.col, self.root)[2]["count"][0], 0)
+
+    def test_forecast_distinguishes_elapsed_days(self):
+        day = self.col.sched.day_cutoff - 43200
+        for offset, card in enumerate(self.browse(deck=str(self.root))):
+            cid = int(card["id"])
+            self.col.db.execute("update cards set type=2,queue=2,ivl=5,due=? where id=?",
+                                self.col.sched.today + offset, cid)
+            for age, ease in [(10 + offset, 3), (5, 1 if offset else 3)]:
+                self.col.db.execute("insert into revlog values (?,?,?,?,?,?,?,?,?)",
+                                    (day - age * 86400) * 1000 + offset, cid,
+                                    0, ease, 20, 5, 0, 1000, 1)
+        rows = forecast(self.col, self.root)
+        self.assertAlmostEqual(sum(rows[0]["count"][:2]), 1)
+        self.assertAlmostEqual(sum(rows[1]["count"][:2]), 1)
+        self.assertGreater(rows[1]["count"][1], rows[0]["count"][1])
 
     def test_art(self):
         self.assertEqual(db.artwork("General", "matrix algebra") % 16, 4)

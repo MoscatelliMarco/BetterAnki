@@ -170,7 +170,26 @@ def check():
     pump(600)
     assert js("document.querySelectorAll('.row.parent').length") == 2, js("document.body.innerText")
     assert js("!!document.querySelector('.brand')", mw.toolbarWeb)
+    from aqt.toolbar import SyncStatus
+    for state in [SyncStatus.NORMAL_SYNC, SyncStatus.NO_CHANGES]:
+        mw.toolbar.set_sync_status(SyncStatus(required=state))
+        pump(50)
+        for surface in [view, mw.toolbarWeb]:
+            assert js("!!document.querySelector('.tabs .pending')", surface) == bool(state)
     shot("home")
+    assert js("!document.querySelector('.funFact')")
+    # The first click must not need a bridge round trip or construct the list.
+    js("""window.beforeBrowse = document.createElement;
+          window.newBrowseNodes = 0;
+          document.createElement = function(...args) {
+            window.newBrowseNodes++;
+            return beforeBrowse.apply(this, args);
+          }""")
+    click("[data-view=Browse]", wait=30)
+    assert js("!!document.querySelector('.cardList [data-card]') && !!document.querySelector('.inspector [data-field]')")
+    assert js("newBrowseNodes === 0"), js("newBrowseNodes")
+    js("document.createElement = beforeBrowse")
+    click("[data-view=Decks]")
     assert js("document.querySelector('.streak').textContent.trim()==='0'")
     from datetime import date, timedelta
     from betteranki.collection import snapshot
@@ -211,6 +230,11 @@ def check():
     assert mw.web.isHidden() and mw.bottomWeb.isHidden() and mw.toolbarWeb.isHidden()
     assert js("!!document.querySelector('.decktable')")
     click(".brand")
+    from unittest.mock import patch
+    with patch("betteranki.desktop.QDesktopServices") as services:
+        click(".github")
+        services.openUrl.assert_called_once()
+        assert js("document.querySelector('#message')?.textContent.length > 0")
     assert not js("document.querySelector('[data-toggle-pref=hideStudyNav]').checked")
     assert js("document.querySelector('[data-pref=autoSyncMinutes][aria-pressed=true]').dataset.value") == "never"
     assert not addon.sync_timer.isActive()
@@ -218,9 +242,75 @@ def check():
         click(f'[data-pref=autoSyncMinutes][data-value="{minutes}"]')
         assert addon.sync_timer.isActive() and addon.sync_timer.interval() == minutes * 60_000
         assert mw.addonManager.getConfig("betteranki")["autoSyncMinutes"] == str(minutes)
-    click("[data-value=never]")
+    click("[data-pref=autoSyncMinutes][data-value=never]")
     assert not addon.sync_timer.isActive()
-    for pref in ("showRemaining", "showRecents"):
+    assert js("!document.querySelector('[data-toggle-pref=showFacts]').checked")
+    click("[data-toggle-pref=showFacts]")
+    assert mw.addonManager.getConfig("betteranki")["showFacts"]
+    click("[data-view=Decks]")
+    from betteranki.facts import LANGS, catalog
+
+    stories = catalog()
+    story_count = len(stories)
+    history_limit = min(50, story_count // 2)
+    first = js("document.querySelector('.funFact p').textContent")
+    assert first in {phrases[LANGS.index("en")] for _, phrases in stories}
+    assert js("getComputedStyle(document.querySelector('.funFact h3')).fontWeight === '500'")
+    # Start with the initial display so the first selections span one round.
+    assert js("""((count, historyLimit) => {
+        const button = document.querySelector('[data-next-fact]');
+        const text = document.querySelector('.funFact p');
+        const sequence = [text.textContent];
+        for (let i = 0; i < count * 2; i++) {
+            button.click();
+            if (sequence.slice(-historyLimit).includes(text.textContent)) return false;
+            sequence.push(text.textContent);
+        }
+        return new Set(sequence.slice(0, count)).size === count;
+    })""" + f"({story_count}, {history_limit})")
+    pump(500)
+    recent = mw.pm.profile["betterankiFacts"]
+    assert len(recent) == min(50, 1 + story_count * 2)
+    assert len(set(recent[-history_limit:])) == history_limit
+    # Read through a separate connection without forcing a save in the test.
+    reopened = ProfileManager(root)
+    reopened.setupMeta()
+    try:
+        reopened.load("Test")
+        restored = reopened.profile["betterankiFacts"]
+        assert restored == recent
+    finally:
+        reopened.db.close()
+    mw.pm.profile["betterankiFacts"] = restored
+    addon.stop()
+    addon.start()
+    pump(1200)
+    assert js("!!document.querySelector('.funFact p')")
+    after_reload = mw.pm.profile["betterankiFacts"]
+    assert after_reload[:-1] == recent[1:]
+    assert after_reload[-1] not in recent[-history_limit:]
+    recent = mw.pm.profile["betterankiFacts"]
+    click(".brand")
+    click("[data-value=it]")
+    click("[data-view=Decks]")
+    assert mw.pm.profile["betterankiFacts"][-1] not in recent[-history_limit:]
+    italian = js("document.querySelector('.funFact p').textContent")
+    assert italian in {phrases[LANGS.index("it")] for _, phrases in stories}
+    click(".brand")
+    click("[data-value=en]")
+    click("[data-view=Decks]")
+    mw.resize(320, 620)
+    pump(200)
+    assert js("document.querySelector('.funFact').scrollWidth <= document.querySelector('.funFact').clientWidth")
+    mw.resize(1280, 860)
+    pump(200)
+    click(".brand")
+    click("[data-toggle-pref=showFacts]")
+    assert js("document.querySelector('[data-pref=showRemaining][aria-pressed=true]').dataset.value") == "hover"
+    for mode in ("always", "never", "hover"):
+        click(f"[data-pref=showRemaining][data-value={mode}]")
+        assert addon.conf["showRemaining"] == mode
+    for pref in ("showRecents",):
         selector = f'[data-toggle-pref="{pref}"]'
         assert js(f"document.querySelector('{selector}').checked")
         click(selector)
@@ -290,6 +380,15 @@ def check():
     click("[data-value=it]")
     assert js("document.querySelector('h1').textContent") == "Impostazioni"
     shot("settings")
+    assert js("document.querySelector('[data-value=default]').getAttribute('aria-pressed') === 'true'")
+    assert js("document.querySelector('[data-value=default] img').naturalWidth > 0")
+    from aqt import sync as native_sync
+    native_sync.tooltip(parent=mw, msg=tr.sync_collection_complete())
+    pump(80)
+    assert js("document.querySelector('#message')?.textContent.length > 0")
+    js("document.querySelector('[data-info]').dispatchEvent(new PointerEvent('pointerover',{bubbles:true}))")
+    assert js("!!document.querySelector('#dayTooltip.infoTip')")
+    click("[data-value=match]")
     assert not mw.app.windowIcon().pixmap(128, 128).isNull()
     if sys.platform == "darwin":
         icon = mw.app.windowIcon().pixmap(128, 128).toImage()
@@ -302,7 +401,7 @@ def check():
         ("de", "Einstellungen"),
         ("es", "Ajustes"),
         ("fr", "Réglages"),
-        ("pt", "Definições"),
+        ("pt", "Configurações"),
         ("hu", "Beállítások"),
         ("pl", "Ustawienia"),
     ]:
@@ -344,6 +443,20 @@ def check():
         assert js("document.querySelector('.details .title p').textContent") == title
         addon.refresh()
         pump(300)
+    assert js("getComputedStyle(document.querySelector('.details .hint')).fontWeight === '500'")
+    assert js("getComputedStyle(document.querySelector('.details')).paddingBottom === '88px'")
+    assert js("document.querySelector('.forecastHead').textContent.includes('Reviews forecast')")
+    assert js("document.querySelectorAll('.hours .bin').length === 24")
+    assert js("document.querySelectorAll('.difficulty .bin').length === 20")
+    assert js("document.querySelectorAll('.cardKey div').length === 8")
+    assert js("document.querySelector('.cardMix svg').getBoundingClientRect().height > 100")
+    assert js("document.querySelectorAll('.retention .trend').length === 3")
+    assert js("document.querySelectorAll('.forecastDay').length === 21")
+    assert js("document.querySelectorAll('.forecastDay i').length === 84")
+    assert js("document.querySelector('.forecastBars').offsetHeight > 100")
+    click('[data-forecast="1"]')
+    assert js("document.querySelector('.forecastHead').textContent.includes('Time forecast')")
+    assert js("document.querySelector('.forecastDay').dataset.info.includes('min') || document.querySelector('.forecastDay').dataset.info.includes('s')")
     click("[data-picker=scope]")
     click(".options .name")
     click("[data-view=Decks]")
@@ -351,6 +464,22 @@ def check():
     assert js(
         "document.querySelector('.details .title p').textContent.includes('Knowledge Base')"
     )
+    click("[data-view=Browse]")
+    assert js("document.querySelector('[data-drop=size]').textContent.trim() === 'Show 50'")
+    click("[data-drop=size]")
+    click('[data-choice="25"]')
+    click("[data-check=duplicates]")
+    assert js("document.querySelectorAll('[data-card]').length === 18")
+    click("[data-check=inconsistencies]")
+    assert js("document.querySelectorAll('.qualityFilter .on').length === 2")
+    assert js("document.querySelectorAll('[data-card]').length === 18")
+    click("[data-check=duplicates]")
+    assert js("!!document.querySelector('.cardList .empty')")
+    click("[data-check=inconsistencies]")
+    click("[data-view=Decks]")
+    click("[data-view=Browse]")
+    assert js("document.querySelector('[data-drop=size]').textContent.trim() === 'Show 25'")
+    assert js("!!document.querySelector('.inspector [data-field]')")
     click("[data-view=Add]")
     js("document.querySelector('[data-field]').focus()")
     click("[data-format=insertOrderedList]")
@@ -363,11 +492,18 @@ def check():
         "!!document.querySelector('.fieldPreview strong') && !!document.querySelector('.fieldPreview math msup')"
     )
     click("[data-mode]")
+    mw.col.media.write_data("diagram.svg", b'<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><circle r="8"/></svg>')
+    js("""sample.innerHTML='<img src="diagram.svg">';
+        sample.dispatchEvent(new Event('input',{bubbles:true}))""")
+    click("[data-mode]", wait=500)
+    assert js("document.querySelector('.fieldPreview img')?.naturalWidth === 32")
+    click("[data-mode]")
     click("[data-picker=edit]")
     shot("picker")
     js(
         """let input=document.querySelector('#lookup');input.value='Python';input.dispatchEvent(new Event('input',{bubbles:true}))"""
     )
+    assert js("document.querySelector('.options mark').textContent === 'Python'")
     click(".options .branch:last-child .name")
     js(
         """document.querySelectorAll('[data-field]').forEach((el,i)=>{el.innerText='New field '+i;el.dispatchEvent(new Event('input',{bubbles:true}))})"""
@@ -388,8 +524,13 @@ def check():
     click("[data-view=Browse]", wait=500)
     assert js("document.querySelector('.filterQuery').placeholder.includes('19')")
     assert js(
-        """(()=>{let s=document.querySelector('.splitter'),panel=document.querySelector('.inspector'),w=panel.offsetWidth;s.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}));return panel.offsetWidth>w})()"""
+        """(()=>{let s=document.querySelector('.splitter:not(.sideSplit)'),panel=document.querySelector('.inspector'),w=panel.offsetWidth;s.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}));return panel.offsetWidth>w})()"""
     )
+    assert js("""(()=>{
+        const s=document.querySelector('.sideSplit'), panel=document.querySelector('aside'), w=panel.offsetWidth;
+        s.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));
+        return panel.offsetWidth>w;
+    })()""")
     shot("browse")
     assert js("""(()=>{
         const aside=document.querySelector("aside").getBoundingClientRect();
@@ -420,6 +561,18 @@ def check():
     click(".row .name", wait=800)
     assert addon.pages.currentWidget() is addon.native_host and not addon.pending_review
     assert js("document.querySelectorAll('.recent .go').length") == 1
+    assert js("""(() => {
+        const deck = document.querySelector('.recent .go');
+        deck.querySelector('span').dispatchEvent(new PointerEvent('pointerover', {bubbles:true}));
+        return !document.querySelector('#dayTooltip.deckTip');
+    })()""")
+    pump(100)
+    assert js("""(() => {
+        const deck = document.querySelector('.recent .go');
+        const tip = document.querySelector('#dayTooltip.deckTip');
+        deck.dispatchEvent(new PointerEvent('pointerout', {bubbles:true}));
+        return !deck.title && !!tip && tip.textContent === deck.dataset.deckTip && !tip.isConnected;
+    })()""")
     assert addon.native_host.geometry() == dashboard_box
     assert js("""(() => {
         const trail = document.querySelector('#ba-trail');
@@ -454,6 +607,8 @@ def check():
             return box.width <= (selector === "#qa" ? 840 : 936) && Math.abs(box.left + box.right - document.documentElement.clientWidth) <= 1;
         })""", mw.web)
     check_center()
+    assert js("document.querySelectorAll('#ba-counts .current').length === 1", mw.bottomWeb)
+    assert js("getComputedStyle(document.querySelector('#ba-counts')).opacity === '0'", mw.bottomWeb)
     shot("question")
     assert mw.state == "review"
     def button_box(selector):
@@ -512,9 +667,14 @@ def check():
     with patch("betteranki.collection.snapshot", side_effect=delayed_snapshot):
         click("#ba-trail button", mw.web, 120)
         assert addon.pages.currentWidget() is view and addon.native_host.isHidden()
-        assert js("window.preparedRecent === document.querySelector('.recent')")
+        assert addon.cover is not None
         release.set()
         pump(500)
+    assert addon.cover is None
+    due_tree = mw.col.sched.deck_due_tree()
+    expected = [sum(getattr(node, field) for node in due_tree.children)
+                for field in ("review_count", "new_count", "learn_count")]
+    assert js("Array.from(document.querySelectorAll('.qnum'), el => parseInt(el.textContent))") == expected
     assert addon.native_host.isHidden() and view.geometry() == dashboard_box
     assert js("document.querySelectorAll('.recent .go').length") == 1
     assert js("getComputedStyle(document.querySelector('.recent h3')).fontWeight") == "500"
@@ -585,7 +745,7 @@ def check():
     assert js("!!document.querySelector('.nav') && !!document.querySelector('.home')")
     click(".brand")
     click("[data-toggle-pref=hideStudyNav]")
-    click("[data-value=never]")
+    click("[data-pref=autoSyncMinutes][data-value=never]")
     click(".tabs [data-view=Decks]")
 
     done = Event()
@@ -694,7 +854,7 @@ def check():
                 break
         assert not addon.busy()
         pump(400)
-        click("[data-value=never]")
+        click("[data-pref=autoSyncMinutes][data-value=never]")
         replica = Collection(str(root / "replica.anki2"))
         replica.close_for_full_sync()
         replica.full_upload_or_download(auth=auth, server_usn=None, upload=False)
@@ -739,6 +899,25 @@ def check():
             break
     assert js("!!document.querySelector('.congrats h1')", mw.web)
     assert js("window.firstFinishedFrame === true", mw.web)
+    for _ in range(25):
+        if addon.cover is None:
+            break
+        pump(50)
+    assert addon.cover is None, "Finished screen missed the paint acknowledgement"
+    # Native queue changes can reload the same URL while already on this screen.
+    mw.overview._show_finished_screen()
+    assert addon.cover is not None
+    for _ in range(40):
+        pump(50)
+        if addon.cover is None:
+            break
+    assert addon.cover is None
+    from aqt.customstudy import CustomStudy
+    CustomStudy.fetch_data_and_show(mw)
+    pump(250)
+    dialog = next(w for w in app.topLevelWidgets() if isinstance(w, CustomStudy) and w.isVisible())
+    assert "QRadioButton::indicator:checked" in dialog.styleSheet()
+    dialog.reject()
     scripts.remove(first_frame)
     assert js("document.querySelector('#ba-decks')?.textContent === 'Mazzi'", mw.web)
     assert js("""(() => {
@@ -778,6 +957,9 @@ def check():
             mw.unloadProfile(closed.set)
             pump(350)
         assert addon.syncing and not addon.open
+        native_sync.tooltip(parent=mw, msg=tr.sync_collection_complete())
+        pump(80)
+        assert js("!!document.querySelector('#message')")
         assert view.isVisible() and view.geometry() == before and addon.native_host.isHidden()
         assert mw.progress._win.isVisible() and "#ff922e" in mw.progress._win.styleSheet()
         done.set()

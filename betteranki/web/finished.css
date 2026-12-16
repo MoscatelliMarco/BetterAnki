@@ -2,17 +2,17 @@
   --paper: #f6f5ee;
   --ink: #191a18;
   --muted: #61625c;
-  --action: #20211f;
-  --label: #faf9f2;
+  --action: #cdd0c5;
+  --label: #242520;
   --accent: #c73d1a;
 }
 :root[data-ba="dark"] {
   --paper: #181917;
   --ink: #d9dad2;
   --muted: #a1a39b;
-  --action: #b8bab0;
+  --action: #cdd0c5;
   --label: #242520;
-  --accent: #ff8969;
+  --accent: #ff603d;
 }
 html[data-ba], html[data-ba] body, html[data-ba] #outer {
   background: var(--paper) !important;
@@ -44,7 +44,7 @@ html[data-ba] body .congrats {
   overflow-wrap: anywhere;
   color: var(--muted);
   font: 400 16px/1.5 "DM Sans", sans-serif;
-  padding: 32px 0 0;
+  padding: 16px 0 0;
 }
 body .congrats h1 {
   margin: 0 auto 18px;
@@ -69,7 +69,12 @@ body .congrats p {
   text-wrap: pretty;
 }
 html[data-ba] body .congrats a {
-  color: var(--accent) !important;
+  color: var(--muted) !important;
+}
+html[data-ba] body .congrats a:hover {
+  color: #ff603d !important;
+  text-decoration: underline !important;
+  text-underline-offset: 3px;
 }
 #ba-decks, #outer #header button {
   background: transparent;
@@ -88,10 +93,10 @@ html[data-ba] body .congrats a {
   background: var(--action);
   color: var(--label);
   font-size: 16px;
-  font-weight: 700;
+  font-weight: 500;
 }
 #ba-decks:hover {
-  box-shadow: inset 0 -3px var(--accent);
+  filter: brightness(1.12);
 }
 #outer #header {
   box-sizing: border-box;

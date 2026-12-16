@@ -6,6 +6,56 @@ const esc = v =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 const italian = {
+  "Always": "Sempre",
+  "On “Show answer” hover": "Al passaggio del mouse su «Mostra risposta»",
+  "Hourly breakdown": "Ripassi per ora del giorno",
+  "Pass rate": "Percentuale di risposte corrette",
+  "Retention": "Tasso di ricordo",
+  "Young": "Giovani",
+  "Mature": "Mature",
+  "Count": "Numero",
+  "Total": "Totale",
+  "Card counts": "Numero di carte",
+  "Card difficulty": "Difficoltà delle carte",
+  "Median difficulty": "Difficoltà mediana",
+  "Pass rate for intervals of at least one day. Mature starts at 21 days.": "Percentuale di risposte corrette per intervalli di almeno un giorno. Le carte sono mature a partire da 21 giorni.",
+  "Cards from different notes must match in the same direction. Numbers must match in order on each side. Required text similarity drops from 98% to 94% as the text gets longer.": "Le carte di note diverse devono corrispondere nello stesso verso. Su ciascun lato i numeri devono coincidere nello stesso ordine. La somiglianza richiesta scende dal 98% al 94% con l’aumentare della lunghezza del testo.",
+  "1 due": "1 da ripassare",
+  "{n} due": "{n} da ripassare",
+  "{n} review": "{n} ripasso",
+  "{n} reviews": "{n} ripassi",
+  "For each type, predicted answers × average answer time. First encounters and practice are timed separately, then added under New. Recent answers weigh more, with a 28-day half-life. Missing times use the deck average, then 10 seconds.": "Per ogni categoria, si moltiplica il numero di risposte previste per il tempo medio di risposta. I tempi del primo incontro e della pratica sono stimati separatamente e poi sommati in «Nuove». Le risposte più recenti pesano di più: il loro peso si dimezza ogni 28 giorni. Se mancano dati sui tempi, si usa la media del mazzo oppure, in assenza di questa, 10 secondi.",
+  "Today’s remaining work and the next 20 days. Due dates, daily limits and up to 84 prior days of recall and study patterns predict answer attempts, including repeats. New includes first encounters and practice.": "Studio rimanente per oggi e per i prossimi 20 giorni. La stima del numero di risposte, comprese quelle ripetute, si basa sulle scadenze, sui limiti giornalieri e su un massimo di 84 giorni di dati su memoria e abitudini di studio. «Nuove» include il primo incontro con le carte e la pratica successiva.",
+  "Top 5% across all decks by the share of Again ratings in each card’s last 20 scheduled reviews, using available reviews for newer cards. Ties favor more reviews. Cards without lapses are excluded.": "Il 5% delle carte con la percentuale più alta di risposte «Di nuovo» negli ultimi 20 ripassi programmati, considerando tutti i mazzi. Per le carte più recenti si usano i ripassi disponibili. A parità di percentuale prevalgono le carte con più ripassi. Le carte senza errori durante il ripasso sono escluse.",
+  "Quarterly": "Trimestrale",
+  "Subscript": "Pedice",
+  "Superscript": "Apice",
+  "Underline": "Sottolineato",
+  "Italic": "Corsivo",
+  "Bold": "Grassetto",
+  "Syncing…": "Sincronizzazione in corso…",
+  "Fun fact": "Curiosità",
+  "Show another fun fact": "Mostra un’altra curiosità",
+  "Show fun facts": "Mostra curiosità",
+  "Reviews forecast": "Previsione dei ripassi",
+  "Time forecast": "Tempo di studio previsto",
+  "Card checks": "Controlli delle carte",
+  "Toughest cards": "Carte più difficili",
+  "Forecast": "Previsione",
+  "Reviews": "Ripassi",
+  "Time": "Tempo",
+  "Show": "Mostra",
+  "Possible duplicates": "Possibili duplicati",
+  "Inconsistencies": "Incongruenze",
+  "Expected reviews": "Ripassi previsti",
+  "Expected review time": "Tempo di ripasso previsto",
+  "Day": "Giorno",
+  "Remembered": "Ricordate",
+  "Forgotten": "Dimenticate",
+  "New-card practice": "Pratica con le nuove carte",
+  "Relearning": "Riapprendimento",
+  "The app icon changes only while Anki is open.": "L’icona cambia solo mentre Anki è aperto.",
+  "Checks note fields for missing local media, unmatched math delimiters, braces and LaTeX environments.": "Controlla se nei campi delle note ci sono riferimenti a file multimediali locali mancanti o delimitatori matematici, parentesi graffe e ambienti LaTeX non bilanciati.",
   "Show recent decks": "Mostra i mazzi recenti",
   "Automatic sync": "Sincronizzazione automatica",
   "Never": "Mai",
@@ -16,7 +66,8 @@ const italian = {
   Clear: "Pulisci",
   Strikethrough: "Barrato",
   "New deck name": "Nome del nuovo mazzo",
-  "Search between {n} cards, notes or tags": "Cerca tra {n} carte, note o etichette",
+  "Search {n} cards by text or tag": "Cerca in {n} carte per testo o etichetta",
+  "Search {n} card by text or tag": "Cerca in {n} carta per testo o etichetta",
   Decks: "Mazzi",
   Add: "Aggiungi",
   Browse: "Sfoglia",
@@ -26,9 +77,9 @@ const italian = {
   Today: "Oggi",
   "Study now": "Studia ora",
   Recent: "Recenti",
-  Due: "Scadute",
+  "Due": "Da ripassare",
   New: "Nuove",
-  Learning: "In studio",
+  "Learning": "In apprendimento",
   due: "scadute",
   Deck: "Mazzo",
   Cards: "Carte",
@@ -40,33 +91,32 @@ const italian = {
   Options: "Opzioni",
   Study: "Studia",
   Expand: "Espandi",
-  Collapse: "Comprimi",
+  "Collapse": "Comprimi",
   Statistics: "Statistiche",
   "Review activity": "Attività di ripasso",
-  Reviews: "Ripassi",
   reviews: "ripassi",
   "Reviews today": "Ripassi oggi",
   "Cards studied": "Carte studiate",
   "Study time today": "Tempo di studio oggi",
-  "7-day recall": "Ricordo a 7 giorni",
+  "7-day recall": "Tasso di ricordo a 7 giorni",
   Less: "Meno",
-  More: "Altro",
+  "More": "Più",
   "Weekly": "Settimanale",
   "Monthly": "Mensile",
-  "Trimestral": "Trimestrale",
+
   "Yearly": "Annuale",
-  "Anki browser": "Browser Anki",
+  "Anki browser": "Browser di Anki",
   "Numbered list": "Elenco numerato",
   All: "Tutto",
   "Study time": "Tempo di studio",
-  "Review recall": "Ricordo",
+  "Review recall": "Tasso di ricordo",
   "Per answer": "Per risposta",
   "Study habits": "Abitudini di studio",
   "Days studied": "Giorni di studio",
   "Reviews per day": "Ripassi al giorno",
   "Current streak": "Serie attuale",
   "Longest streak": "Serie più lunga",
-  "Most reviews in one day": "Record giornaliero",
+  "Most reviews in one day": "Più ripassi in un giorno",
   "Answer ratings": "Valutazioni",
   of: "su",
   days: "giorni",
@@ -77,10 +127,10 @@ const italian = {
   Easy: "Facile",
   "Show answer": "Mostra risposta",
   Edit: "Modifica",
-  "Recall counts Hard, Good and Easy on review cards.":
-    "Il ricordo include Difficile, Bene e Facile sulle carte di ripasso.",
-  "Includes subdecks, grouped by current deck.": "Include i sottomazzi in base al mazzo attuale.",
-  "All decks includes reviews of deleted cards.": "Il totale include i ripassi delle carte eliminate.",
+  "Deck not found.": "Mazzo non trovato.",
+  "For recall, scheduled reviews rated Hard, Good or Easy count as successful.": "Il tasso di ricordo considera riusciti i ripassi programmati valutati «Difficile», «Bene» o «Facile».",
+  "Includes subdecks, grouped by current deck.": "Include i sottomazzi. I ripassi sono raggruppati in base al mazzo attuale di ciascuna carta.",
+  "All decks includes reviews of deleted cards.": "La vista «Tutti i mazzi» include i ripassi delle carte eliminate.",
   "Note type": "Tipo di nota",
   "Remove tag": "Rimuovi etichetta",
   Tags: "Etichette",
@@ -89,19 +139,18 @@ const italian = {
   "Save changes": "Salva modifiche",
   "Add note": "Aggiungi nota",
   "Edit note": "Modifica nota",
-  "Clear formatting": "Rimuovi formato",
-  List: "Elenco",
+  "Clear formatting": "Rimuovi formattazione",
+  "Bulleted list": "Elenco puntato",
   "Choose deck": "Scegli mazzo",
   "Search deck or subdeck": "Cerca mazzo o sottomazzo",
   selected: "selezionate",
   "Select a card to edit its note.": "Seleziona una carta per modificarne la nota.",
   "All cards": "Tutte le carte",
-  "Card state": "Stato carta",
+  "Card state": "Stato della carta",
   State: "Stato",
   Review: "Ripasso",
   Suspended: "Sospese",
   Buried: "Seppellite",
-  "Search cards, notes or tags": "Cerca carte, note o etichette",
   Name: "Nome",
   Preview: "Anteprima",
   "Edit source": "Modifica sorgente",
@@ -110,26 +159,24 @@ const italian = {
   Filters: "Filtri",
   "No matching cards": "Nessuna carta trovata",
   "Select a card": "Seleziona una carta",
-  Previous: "Precedente",
-  Next: "Successiva",
-  Ascending: "Crescente",
-  Descending: "Decrescente",
+  "Previous": "Precedente",
+  "Next": "Successivo",
   "Loading…": "Caricamento…",
   Language: "Lingua",
   Theme: "Tema",
-  "App icon": "Icona app",
-  Auto: "Automatica",
+  "App icon": "Icona dell’app",
+  "Auto": "Automatica",
   System: "Sistema",
   Dark: "Scuro",
   Light: "Chiaro",
   "Match theme": "Segui il tema",
-  "Default Anki": "Anki originale",
+  "Default Anki icon": "Icona predefinita di Anki",
   "View code on GitHub": "Codice su GitHub",
   "Link coming soon": "Link in arrivo",
   "Discard unsaved changes?": "Scartare le modifiche non salvate?",
   "Note added": "Nota aggiunta",
   "Changes saved": "Modifiche salvate",
-  "Native editor": "Editor Anki",
+  "Native editor": "Editor di Anki",
   "Open Anki browser": "Apri il browser di Anki",
   "Cancel sync": "Annulla sincronizzazione",
   "Wait for sync to finish": "Attendi il completamento della sincronizzazione",
@@ -142,24 +189,25 @@ const italian = {
   "No cards due": "Nessuna carta da ripassare",
   Search: "Cerca",
   Back: "Indietro",
-  "Deck options": "Opzioni mazzo",
-  Reload: "Ricarica",
+  "Deck options": "Opzioni del mazzo",
+  "Reload": "Ricarica",
   "Open in Anki": "Apri in Anki",
   Cancel: "Annulla",
   Continue: "Continua",
   "More actions": "Altre azioni"
 };
 const t = s => (prefs.it ? italian : translations[prefs.lang])?.[s] ?? s;
-const locale = () => (prefs.lang === "en" ? "en-GB" : prefs.lang);
+const locale = () => ({ en: "en-GB", pt: "pt-BR" }[prefs.lang] ?? prefs.lang);
 const fmt = n => n.toLocaleString(locale());
 const ratings = () => ["Again", "Hard", "Good", "Easy"].map(t);
-const dayCount = n => fmt(n) + " " + t(n === 1 ? "day" : "days");
+const singularCount = n => n === 1 || (n === 0 && prefs.lang === "fr");
+const dayCount = n => fmt(n) + " " + t(singularCount(n) ? "day" : "days");
 function nav(active) {
   const actions = ["Decks", "Add", "Browse", "Stats", "Sync"];
   return `<div class="nav"><button data-view="${active === "Settings" ? "Decks" : "Settings"}" class="brand ${
     active === "Settings" ? "is-settings" : ""
   }" aria-label="${
-    active === "Settings" ? "Anki" : t("Settings")
+    t(active === "Settings" ? "Decks" : "Settings")
   }"><span class="brandMark"><img alt="" src="${prefs.icons[prefs.dark ? "dark" : "light"]}">${ic(
     "settings"
   )}</span><span class="brandText"><span>Anki</span><span>${t("Settings")}</span></span></button>
@@ -184,7 +232,7 @@ function updateNav(active, streak, busy) {
   const brand = $(".brand");
   brand.classList.toggle("is-settings", active === "Settings");
   brand.dataset.view = active === "Settings" ? "Decks" : "Settings";
-  brand.setAttribute("aria-label", active === "Settings" ? "Anki" : t("Settings"));
+  brand.setAttribute("aria-label", t(active === "Settings" ? "Decks" : "Settings"));
   document.querySelectorAll(".tabs button").forEach(button =>
     button.classList.toggle("on", button.dataset.view === active)
   );
@@ -196,6 +244,7 @@ let syncColorUntil = 0, syncColorTimer, syncActive = false;
 function showSync(active) {
   const button = $('.tabs [data-view="Sync"]');
   if (!button) return;
+  button.classList.toggle("pending", !!prefs.syncPending);
   // Only extend the visual state. Never delay collection access or the next sync.
   if (active && !syncActive) syncColorUntil = performance.now() + 250;
   syncActive = active;
