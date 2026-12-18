@@ -25,7 +25,8 @@ button {
   justify-content: center;
   gap: 8px;
 }
-button:hover {
+button:hover,
+.branch:hover {
   opacity: 0.79;
 }
 button:focus-visible,
@@ -77,8 +78,8 @@ h3 {
   --f: "Space Grotesk", sans-serif;
   --radius2: 5px;
   --dialog-radius: 10px;
-  --nav: #191a18;
-  --navfg: #fffefa;
+  --nav: #fff;
+  --navfg: #191a18;
   background: var(--bg);
   color: var(--fg);
   font: 16px "DM Sans", sans-serif;
@@ -426,7 +427,7 @@ h3 {
 .app {
   container-type: inline-size;
   --ink: #1d1e1b;
-  --group: #eaeae3;
+  --group: #efefe8;
   --line: #c9cac1;
   --press: #20211f;
   --pressTxt: #faf9f2;

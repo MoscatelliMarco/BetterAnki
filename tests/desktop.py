@@ -373,8 +373,9 @@ def check_preferences(addon):
     assert js("document.querySelector('.keyError').getBoundingClientRect().top") == slot_top
     assert js("""(() => {
         const slot = document.querySelector('.keyError');
-        return getComputedStyle(slot).transform === 'none' &&
-            getComputedStyle(slot, '::after').animationName.includes('keyBorder') &&
+        const style = getComputedStyle(slot);
+        return style.outlineStyle === 'none' && style.borderWidth === '0px' &&
+            (matchMedia('(prefers-reduced-motion: reduce)').matches || style.animationName === 'keyShake') &&
             slot.querySelector('kbd').textContent === '2';
     })()""")
     shot("duplicate")
@@ -1199,7 +1200,18 @@ def check():
         mw.web,
     )
     print("ratings", js("document.body.innerText", mw.bottomWeb))
-    assert js("Array.from(document.querySelectorAll('[data-ease]'), b => b.dataset.hint).join('')", mw.bottomWeb) == "1234"
+    assert js("""Array.from(document.querySelectorAll('[data-ease]'), (button, index) => {
+        const labelRange = document.createRange();
+        labelRange.selectNode(button.firstChild);
+        const label = labelRange.getBoundingClientRect();
+        const interval = button.querySelector('.nobold').getBoundingClientRect();
+        const box = button.getBoundingClientRect();
+        const centered = rect => Math.abs(rect.left + rect.right - box.left - box.right) <= 2;
+        return button.title.split(' / ')[0] === String(index + 1)
+            && getComputedStyle(button, '::after').content === 'none'
+            && centered(label) && centered(interval)
+            && Math.abs(label.top + interval.bottom - box.top - box.bottom) <= 2;
+    })""", mw.bottomWeb) == [True] * 4
     review_space()
     assert mw.col.db.scalar("select count(*) from revlog") == 1
     from threading import Event

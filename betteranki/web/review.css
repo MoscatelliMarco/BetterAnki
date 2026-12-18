@@ -125,6 +125,7 @@ body.ba-bottom #outer {
   align-items: center;
   justify-content: center;
   gap: 3px;
+  text-align: center;
   margin: 0;
   padding: 0 4px;
   box-shadow: none;
@@ -307,18 +308,4 @@ body.ba-bottom #outer {
 }
 :root[data-ba="dark"] {
   --ba-accent: #ff8969;
-}
-
-.ba-bottom #middle [data-hint] { position: relative; }
-.ba-bottom #middle [data-hint]::after {
-  content: attr(data-hint);
-  position: absolute;
-  right: 7px;
-  bottom: 5px;
-  max-width: 30%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font: 500 11px "DM Sans", sans-serif;
-  color: var(--ba-sub);
 }

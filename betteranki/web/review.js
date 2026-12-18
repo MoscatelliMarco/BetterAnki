@@ -29,7 +29,6 @@ function updateButtons() {
     if (labels[i]) button.firstChild.nodeValue = labels[i];
     const action = ["again", "hard", "good", "easy"][Number(button.dataset.ease)-1];
     const keys = prefs.keys[action] || [];
-    button.dataset.hint = keyLabel(keys[0]);
     button.title = keys.map(keyLabel).join(" / ");
   });
 }

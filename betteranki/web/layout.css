@@ -101,7 +101,7 @@ button:disabled {
   border: 0;
 }
 .settings .github svg:last-child {
-  color: #b6b7b0;
+  color: var(--sub);
   width: 15px;
 }
 .dropdown {
@@ -136,6 +136,9 @@ button:disabled {
   max-height: min(290px, 40vh);
   overflow: auto;
 }
+[data-drop="period"] + .dropmenu {
+  padding: 12px;
+}
 .dropmenu button {
   display: flex;
   width: 100%;
@@ -150,7 +153,6 @@ button:disabled {
   box-shadow: inset 3px 0 var(--hot);
 }
 .dropmenu button:hover,
-.branch:hover .name,
 .cardLine:not(.headers):hover {
   color: var(--red);
   opacity: 1;
@@ -244,6 +246,7 @@ button:disabled {
   white-space: normal;
 }
 .browser aside .twisty {
+  justify-content: center;
   width: 23px;
   margin-right: 0 !important;
 }
@@ -907,9 +910,6 @@ button:disabled {
   grid-template-columns: minmax(0, 1fr) minmax(46px, 15%) minmax(58px, 27%);
   padding-inline: 12px;
 }
-.browser .branch {
-  padding-inline: 8px;
-}
 .browser .branch .pathCell {
   margin: 0;
 }
@@ -1209,11 +1209,11 @@ button:disabled {
   padding-inline: 8px;
 }
 .browser aside .branch .name {
-  padding-block: 0;
+  padding: 0 4px;
 }
-#swiss.dark .browser .branch.chosen,
-#swiss.dark .browser .branch:hover .name {
-  color: #ff895c;
+#swiss .branch .pathCell button {
+  color: inherit;
+  opacity: 1;
 }
 .browser .browseSearch input {
   font-size: 14px;
@@ -1304,8 +1304,8 @@ button:disabled {
   --red: #df491f;
 }
 #swiss .primary[data-start] {
-  background: #cdd0c5;
-  color: #242520;
+  background: #0a0a0a;
+  color: #fff;
   font-weight: 500;
   gap: 2px;
 }
@@ -1315,7 +1315,7 @@ button:disabled {
 }
 #swiss .settings .github {
   margin: 28px 0 0;
-  background: var(--tint);
+  background: color-mix(in srgb, var(--fg) 7%, var(--cardbg));
   color: var(--fg);
   border: 0;
 }
@@ -1334,11 +1334,13 @@ button:disabled {
 #popup .options {
   padding-right: 5px;
 }
-#popup .branch:is(.chosen, :hover) {
-  background: var(--tint);
+#popup .options > .branch[data-row=""] {
+  margin-block-start: 3px;
 }
-#popup .branch.chosen .name {
-  color: var(--red);
+#swiss.dark { --picker-selected: #262724; }
+#popup .branch.chosen,
+[data-drop="period"] + .dropmenu .selected {
+  background: var(--picker-selected, var(--bg));
 }
 @container (max-width: 790px) {
   .home .today {
@@ -1415,7 +1417,7 @@ button:disabled {
   background: var(--cardbg);
   box-shadow: inset 3px 0 var(--hot);
 }
-#swiss .browser aside :is(.branch.chosen, .qualityFilter:has(.on)) button:hover {
+#swiss .browser aside .qualityFilter:has(.on) button:hover {
   opacity: 1;
 }
 .browser .qualityFilter [data-check] {
@@ -1470,6 +1472,7 @@ button:disabled {
 .bulk .muted { font-weight: 300; }
 .name mark { background: transparent; color: var(--red); }
 #swiss .home .today { margin-block: 6px 12px; }
+#swiss .home .today:has(+ .recent) { margin-block-end: 0; }
 .forecastPlot { display: flex; height: clamp(150px, 24cqw, 240px); gap: 10px; margin: 0 0 30px; }
 .forecastScale { display: flex; flex-direction: column; justify-content: space-between; text-align: right; line-height: 0; }
 .forecastBars {
@@ -1753,10 +1756,10 @@ button:disabled {
   grid-template-columns: minmax(0, 240px);
   place-content: end center;
   padding-bottom: 28px;
-  gap: 10px;
+  gap: 8px;
 }
 .deckStudy .primary { height: 52px; }
-#swiss.dark .deckStudy .primary[data-start] { background: #b7bab0; }
+#swiss.dark .primary[data-start] { background: #c8cac2; color: #242520; }
 .deckStudy span {
   justify-self: center;
   display: flex;
@@ -1915,7 +1918,7 @@ button:disabled {
 .pinRow:first-child { border-top: 0; padding-top: 0; }
 #preferences :is(.binding,.pinRow) span { overflow-wrap: anywhere; }
 #preferences [data-record] {
-  position: relative;
+  outline: none;
   min-height: 36px;
   padding: 5px;
   gap: 4px;
@@ -1925,7 +1928,13 @@ button:disabled {
   overflow-wrap: anywhere;
 }
 #preferences [data-record]:hover { background: var(--tint); opacity: 1; }
-#preferences [data-record].listening { font-size: 13px; color: var(--red); }
+#preferences [data-record]:focus-visible:not(.keyError) { background: var(--tint); }
+#preferences [data-record].listening {
+  border: 2px solid var(--hot);
+  padding: 3px;
+  font-size: 13px;
+  color: var(--red);
+}
 #preferences [data-record] kbd {
   display: inline-grid;
   place-items: center;
@@ -1940,28 +1949,8 @@ button:disabled {
   color: var(--fg);
   pointer-events: none;
 }
-#preferences [data-record].keyError {
-  outline: none;
-  animation: keyFlash 440ms ease-out;
-}
-#preferences .keyError:focus-visible::after { border-color: var(--sub); }
-#preferences .keyError::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  border: 2px solid transparent;
-  animation: keyBorder 480ms ease-out;
-}
-@keyframes keyFlash {
-  0%, 28% { background-color: color-mix(in srgb, var(--bg) 88%, #aaa); }
-}
-@keyframes keyBorder {
-  0%, 45% { border-color: #ed5047; }
-}
 @media (prefers-reduced-motion: no-preference) {
-  #preferences .keyError::after { animation: keyBorder 480ms ease-out, keyShake 240ms ease-out; }
+  #preferences [data-record].keyError { animation: keyShake 240ms ease-out; }
   @keyframes keyShake {
     20%, 60% { transform: translateX(-3px); }
     40%, 80% { transform: translateX(3px); }
