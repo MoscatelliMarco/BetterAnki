@@ -1,0 +1,56 @@
+[data-native="browser"], [data-native="add"], [data-native="import"], [data-copy-mcp] { display: none; }
+.webPin { margin-top: 20px; padding: 12px; background: var(--tint); }
+.webReview {
+  width: min(936px, 94%);
+  margin: auto;
+  height: 100%;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.webTrail {
+  padding: 22px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  color: var(--sub);
+  font-size: 15px;
+}
+.webTrail span { overflow-wrap: anywhere; text-align: right; }
+.webReview article {
+  text-align: center;
+  font-size: clamp(19px, 2.2vw, 25px);
+  padding: 5vh 4% 24px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.webReview hr { border: 0; border-top: 1px solid var(--rule); margin: 36px 0; }
+.webAnswers {
+  position: relative;
+  padding: 39px 0 28px;
+  display: flex;
+  justify-content: center;
+  gap: clamp(4px, 1.4vw, 12px);
+}
+.webAnswers button {
+  flex: 0 1 116px;
+  min-width: 0;
+  height: 52px;
+  background: var(--btn);
+  font: 500 16px "DM Sans", sans-serif;
+  flex-direction: column;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+.webAnswers button:only-of-type { flex-basis: 220px; }
+.webAnswers small, .webRemaining { color: var(--sub); font-size: 13px; }
+.webRemaining { position: absolute; top: 10px; }
+.webAnswers[data-remaining=never] .webRemaining,
+.webAnswers[data-remaining=hover]:not(:has([data-reveal]:hover)) .webRemaining { visibility: hidden; }
+@media (max-width: 540px) {
+  .webAnswers button { font-size: 13px; height: 66px; }
+  .webTrail { padding: 14px 0; }
+  .webReview article { padding-top: 18px; }
+}
+
+#popup .xpBreakdown .line [data-dismiss] { margin-right: 0; }

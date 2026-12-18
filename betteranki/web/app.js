@@ -91,8 +91,8 @@ function mcpSettings() {
   const count = read => tools.filter(tool => tool.enabled && tool.read === read).length;
   return `<div class="mcpSettings">
     <label class="prefToggle"><span>${t("MCP server")}</span>
-      <input type="checkbox" role="switch" data-mcp="server" ${enabled ? "checked" : ""}></label>
-    <div class="mcpSetup"><span>${t("Connect a local AI client to this profile while Anki is open.")}<code>${esc(prefs.mcp.url)}</code></span>
+      <input type="checkbox" role="switch" data-mcp="server" ${prefs.browser ? "disabled" : ""} ${enabled ? "checked" : ""}></label>
+    <div class="mcpSetup"><span>${prefs.browser ? "Tool preferences are saved in this browser. Start the server in Anki Desktop." : t("Connect a local AI client to this profile while Anki is open.")}<code>${esc(prefs.mcp.url)}</code></span>
       <button data-copy-mcp aria-live="polite">${promptLabel(false)}</button></div>
     <button class="mcpSummary" data-mcp-expand aria-expanded="${toolsExpanded}" aria-controls="mcpTools">
       ${ic("right")} ${t("Tool permissions")}
@@ -174,7 +174,7 @@ function settings() {
   const hidden = tab => category === tab ? "" : "hidden";
   const sections = options.map(
      ([k, label, options]) =>
-       `<section><h3>${t(label)} ${k === "icon" ? infoButton("The app icon changes only while Anki is open.") : ""}</h3><div class="choices">${options
+       `<section><h3>${t(label)} ${k === "icon" ? infoButton(prefs.browser ? "Changes the study tab icon." : "The app icon changes only while Anki is open.") : ""}</h3><div class="choices">${options
          .map(
            ([v, name]) =>
              `<button data-pref="${k}" data-value="${v}" aria-pressed="${v === prefs[k]}">${
@@ -183,7 +183,8 @@ function settings() {
                  : ""
              }${t(name)}</button>`
          )
-         .join("")}</div></section>`
+         .join("")}</div>
+         ${prefs.browser && k === "autoSyncMinutes" ? '<p class="muted">AnkiWeb sync requires Anki Desktop. This choice is saved locally.</p>' : ""}</section>`
    );
   return `<div ${hidden("General")}>${sections.slice(0, 3).join("")}</div>
  <div ${hidden("Study")}>${sections.slice(3).join("")}
@@ -201,9 +202,7 @@ function settings() {
  </div><div ${hidden("MCP server")}>${mcpSettings()}</div>
  <div ${hidden("Shortcuts")}>${category === "Shortcuts" ? keySettings() : ""}</div>
  <div ${hidden("General")}>
- <button class="github" data-native="github" ${prefs.github ? "" : "disabled"} title="${t(
-    prefs.github ? "View code on GitHub" : "Link coming soon"
-  )}">${ic("star")} ${t("Star on GitHub")} ${ic("up")}</button></div>`;
+ <button class="github" data-native="github" ${prefs.github ? "" : "disabled"}>${ic("star")} ${t("Star on GitHub")} ${ic("up")}</button></div>`;
 }
 function render(preserve = false, prepared = null) {
   hideDay();

@@ -9,24 +9,15 @@ import {
 } from "react-router";
 import {
   ArrowDown,
-  ArrowRight,
   ArrowUpRight,
   Check,
-  ChevronDown,
-  ChevronRight,
   Copy,
   Download,
-  Layers,
-  ChartColumn,
-  Search,
-  Clock3,
-  Flame,
-  BookOpen,
   Moon,
   Sun
 } from "lucide-react";
 import "./style.css";
-import Statistics, { initialStats } from "./Statistics";
+
 
 const code = "1458682785";
 const anki = "https://ankiweb.net/shared/info/" + code;
@@ -98,173 +89,23 @@ function Cards({ side }) {
   );
 }
 
-const screens = [
-  ["Decks", Layers],
-  ["Review", BookOpen],
-  ["Browse", Search],
-  ["Stats", ChartColumn]
-];
-const decks = [
-  ["Astronomy", 486, 38, 12, 4],
-  ["Solar System", 218, 14, 5, 3],
-  ["Stars", 268, 24, 7, 1],
-  ["Design History", 342, 19, 7, 0],
-  ["Music Theory", 176, 8, 2, 1],
-  ["World Geography", 512, 31, 6, 2]
-];
-
-function Dashboard({ review, children }) {
-  const [expanded, toggle] = useState(true);
-  const [search, setSearch] = useState("");
-  return (
-    <div className="dashboard">
-      <div className="today">
-        <div>
-          <h2>Today</h2>Wednesday, 16 September
-        </div>
-        {[
-          [96, "Due"],
-          [24, "New"],
-          [7, "Learning"]
-        ].map(([n, label]) => (
-          <div key={label}>
-            <strong>{n}</strong>
-            {label}
-          </div>
-        ))}
-        <button onClick={review}>
-          Study now <ArrowRight />
-        </button>
-      </div>
-      <div className="recent">
-        <span>
-          <Clock3 /> Recent
-        </span>
-        {[2, 3, 4, 5].map(i => (
-          <span key={i}>
-            <i />
-            {decks[i][0]}
-            <small>{decks[i][2]} due</small>
-          </span>
-        ))}
-      </div>
-      <div className="all">
-        <h3>All decks</h3>
-        <label>
-          <Search />
-          <input
-            aria-label="Find a deck"
-            placeholder="Find a deck"
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-          />
-        </label>
-      </div>
-      <table>
-        <thead>
-          <tr>
-            {["Deck", "Cards", "Due", "New", "Learning"].map(h => (
-              <th key={h}>{h}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {decks.map(([title, ...numbers], i) => {
-            if (
-              search
-                ? !title.toLowerCase().includes(search.toLowerCase())
-                : !expanded && (i === 1 || i === 2)
-            )
-              return null;
-            return (
-              <tr key={title} className={i === 1 || i === 2 ? "childRow" : ""}>
-                <td className={i === 1 || i === 2 ? "child" : ""}>
-                  {i === 0 ? (
-                    <button
-                      aria-expanded={expanded}
-                      onClick={() => toggle(!expanded)}
-                    >
-                      {expanded ? <ChevronDown /> : <ChevronRight />}
-                      {title}
-                    </button>
-                  ) : (
-                    title
-                  )}
-                </td>
-                {numbers.map((n, j) => (
-                  <td key={j}>{n}</td>
-                ))}
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-      {!decks.some(([name]) =>
-        name.toLowerCase().includes(search.toLowerCase())
-      ) && <p>No matching decks</p>}
-      {children}
-    </div>
-  );
-}
-
 function Preview({ theme, toggleTheme }) {
-  const [params, setParams] = useSearchParams();
-  const page =
-    screens.find(([name]) => name.toLowerCase() === params.get("view"))?.[0] ||
-    "Decks";
-  const show = name =>
-    setParams(name === "Decks" ? {} : { view: name.toLowerCase() }, {
-      replace: true
-    });
-  const dark = theme === "dark";
-  const [stats, setStats] = useState(initialStats);
-  const [overview, setOverview] = useState(initialStats);
+  const [params] = useSearchParams();
+  const view = params.get("view") || "decks";
+  const src = "/study.html?view=" + encodeURIComponent(view);
+  const frame = React.useRef(null);
+  React.useEffect(() => {
+    frame.current.contentWindow.postMessage({ theme }, location.origin);
+  }, [theme]);
   return (
-    <section className="preview" aria-label="BetterAnki preview">
-      <div className={"window " + (dark ? "dark" : "")}>
-        <div className="toolbar">
-          <b>
-            <img src="/icon.svg" alt="" />
-            Anki
-          </b>
-          <div>
-            {screens.map(([name, Icon]) => (
-              <button
-                key={name}
-                onClick={() => show(name)}
-                aria-pressed={name === page}
-              >
-                <Icon />
-                {name}
-              </button>
-            ))}
-          </div>
-          <span>
-            24 <Flame className="fire" />
-          </span>
-        </div>
-        <div className={"shot " + page.toLowerCase()} key={page}>
-          {page === "Decks" ? (
-            <Dashboard review={() => show("Review")}>
-              <Statistics
-                decks={decks}
-                filters={overview}
-                setFilters={setOverview}
-                openStats={() => show("Stats")}
-              />
-            </Dashboard>
-          ) : page === "Stats" ? (
-            <Statistics decks={decks} filters={stats} setFilters={setStats} />
-          ) : (
-            <img
-              src={"/" + page.toLowerCase() + ".png"}
-              alt={page + " screen in BetterAnki"}
-            />
-          )}
-        </div>
+    <section className="preview" aria-label="BetterAnki">
+      <div className="study-tools">
+        <span>Sample decks · Progress saved in this browser</span>
+        <a href={src}>Open full screen <ArrowUpRight /></a>
       </div>
+      <iframe ref={frame} className="window" title="Study with BetterAnki" src={src} />
       <button className="preview-theme" onClick={toggleTheme}>
-        Check BetterAnki in {dark ? "light" : "dark"} mode
+        Check BetterAnki in {theme === "dark" ? "light" : "dark"} mode
       </button>
     </section>
   );
@@ -277,8 +118,18 @@ function App() {
     const system = window.matchMedia?.("(prefers-color-scheme: dark)");
     const sync = () => setTheme(root.dataset.theme);
     system?.addEventListener?.("change", sync);
+    function receive(event) {
+      if (event.origin !== location.origin || !["light", "dark", "system"].includes(event.data?.preference)) return;
+      root.dataset.preference = event.data.preference;
+      window.applyTheme();
+      sync();
+    }
+    window.addEventListener("message", receive);
     sync();
-    return () => system?.removeEventListener?.("change", sync);
+    return () => {
+      system?.removeEventListener?.("change", sync);
+      window.removeEventListener("message", receive);
+    };
   }, [root]);
   const nextTheme = theme === "dark" ? "light" : "dark";
   const label = `Switch to ${nextTheme} mode`;

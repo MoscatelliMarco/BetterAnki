@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#faf9f3" />
+    <meta name="theme-color" content="#f6f5ee" />
     <script>
       // Restore an explicit choice before the first paint.
       const root = document.documentElement;
@@ -23,8 +23,8 @@
           mode === "dark" || (mode === "system" && darkSystem?.matches);
         root.dataset.theme = dark ? "dark" : "light";
         document.querySelector('meta[name="theme-color"]').content = dark
-          ? "#141413"
-          : "#faf9f3";
+          ? "#181917"
+          : "#f6f5ee";
       }
       applyTheme();
       darkSystem?.addEventListener?.("change", applyTheme);

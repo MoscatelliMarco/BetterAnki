@@ -20,4 +20,4 @@ For a manual deployment, run the build and select **Upload your static files** i
 
 For Cloudflare Pages, set the root directory to `website`, the build command to `npm run build`, and the output directory to `dist`.
 
-The interactive dashboard and statistics use fictional data. Review and Browse use screenshots copied from `docs/images`. Keep those copies and the icon from `betteranki/web/icon.svg` in `public` so this folder builds independently.
+The interactive study page at `/study.html` shares views and styles with the desktop add-on. Build from the repository checkout so Vite can read `../betteranki`. The website seeds a sample collection and stores reviews, basic cards and settings in browser local storage. Its interval scheduler is independent of Anki Desktop. AnkiWeb sync and running an MCP server require the desktop app.
