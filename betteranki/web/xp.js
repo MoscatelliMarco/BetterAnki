@@ -89,7 +89,7 @@ function xpMeter(value, max, label) {
 const levelsPerRank = 5;
 
 function currentRank() {
-  return Math.min(Math.floor((data.xp.level - 1) / levelsPerRank), xpRanks.length - 1);
+  return Math.min(Math.floor(data.xp.level / levelsPerRank), xpRanks.length - 1);
 }
 
 function rankSlider() {
@@ -102,7 +102,7 @@ function rankSlider() {
         <div class="rankTile ${index > current ? "locked" : ""}" aria-current="${index === current}">
           ${leaderArt(index)}
           <strong>${t(name)}</strong>
-          <span>${t("Level")} ${index * levelsPerRank + 1}</span>
+          <span>${t("Level")} ${index * levelsPerRank}</span>
         </div>`).join("")}
     </div>
     ${arrow(1, "right")}
@@ -116,11 +116,23 @@ function setupRankSlider(dialog) {
     previous.disabled = track.scrollLeft < 1;
     next.disabled = track.scrollLeft + track.clientWidth >= track.scrollWidth - 1;
   }
+  let frame;
   for (const button of [previous, next]) {
-    button.onclick = () => track.scrollBy({
-      left: Number(button.dataset.rankStep) * track.firstElementChild.offsetWidth,
-      behavior: "smooth"
-    });
+    button.onclick = () => {
+      cancelAnimationFrame(frame);
+      const from = track.scrollLeft;
+      const distance = Number(button.dataset.rankStep) * track.firstElementChild.getBoundingClientRect().width;
+      if (matchMedia("(prefers-reduced-motion: reduce)").matches) return track.scrollBy(distance, 0);
+      track.style.scrollSnapType = "none";
+      const start = performance.now();
+      function slide(now) {
+        const part = Math.min(1, (now - start) / 170);
+        track.scrollLeft = from + distance * (1 - (1 - part) ** 3);
+        if (part < 1) frame = requestAnimationFrame(slide);
+        else track.style.scrollSnapType = "";
+      }
+      frame = requestAnimationFrame(slide);
+    };
   }
   track.onscroll = updateArrows;
   const observer = new ResizeObserver(updateArrows);

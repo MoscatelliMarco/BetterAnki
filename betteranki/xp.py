@@ -12,8 +12,9 @@ TARGETS = {
     "practice": (10, 15, 20, 25),
     "minutes": (20, 30, 45, 60),
 }
-BONUSES = (15, 30, 45, 60)
-POINTS = {"new": 5, "reviews": 3, "learning": 1, "relearning": 2}
+BONUSES = (20, 35, 50, 65)
+TIME_BONUSES = (25, 40, 60, 75)
+POINTS = {"new": 3, "reviews": 2, "learning": 1, "relearning": 1}
 
 
 def challenge(day):
@@ -25,7 +26,8 @@ def challenge(day):
 
     kind = sorted(TARGETS, key=order)[slot]
     difficulty = (round_index + cycle + tuple(TARGETS).index(kind)) % 4
-    return kind, TARGETS[kind][difficulty], BONUSES[difficulty]
+    bonuses = TIME_BONUSES if kind == "minutes" else BONUSES
+    return kind, TARGETS[kind][difficulty], bonuses[difficulty]
 
 
 def _activity(col, cutoff, start=0):
@@ -96,7 +98,7 @@ def summary(col):
             daily = task
 
     total = sum(points.values())
-    level = isqrt(total // 100) + 1
+    level = isqrt(total // 100)
     return dict(total=total, points=points, rates=POINTS, level=level,
-                floor=100 * (level - 1)**2, next=100 * level**2,
+                floor=100 * level**2, next=100 * (level + 1)**2,
                 daily=daily, completed=completed)

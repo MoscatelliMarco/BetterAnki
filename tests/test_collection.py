@@ -76,6 +76,10 @@ class CollectionTests(unittest.TestCase):
 
         cycle = [xp.challenge(date.fromordinal(800000 + i)) for i in range(16)]
         self.assertEqual(len(set(cycle)), 16)
+        for kind, target, bonus in cycle:
+            rates = (25, 40, 60, 75) if kind == "minutes" else (20, 35, 50, 65)
+            self.assertEqual(bonus, rates[xp.TARGETS[kind].index(target)])
+        self.assertEqual(xp.summary(self.col)["level"], 0)
         for start in range(0, 16, 4):
             self.assertEqual({row[0] for row in cycle[start:start+4]}, set(xp.TARGETS))
         self.assertIsNone(db.snapshot(self.col, [])["xp"])
@@ -86,9 +90,9 @@ class CollectionTests(unittest.TestCase):
             self.col.db.execute("insert into revlog values (?,?,?,?,?,?,?,?,?)",
                                 stamp + i, 123, 0, 1, 1, 1, 0, 1000, kind)
         result = db.snapshot(self.col, [], show_xp=True)["xp"]
-        self.assertEqual(result["points"], dict(new=5, reviews=3, learning=1,
-                                                relearning=2, challenges=0))
-        self.assertEqual(result["total"], 11)
+        self.assertEqual(result["points"], dict(new=3, reviews=2, learning=1,
+                                                relearning=1, challenges=0))
+        self.assertEqual(result["total"], 7)
         today = datetime.fromtimestamp(self.col.sched.day_cutoff).date() - timedelta(days=1)
         ago = next(i for i in range(1, 9)
                    if xp.challenge(today - timedelta(days=i))[0] == "reviews")
@@ -99,7 +103,7 @@ class CollectionTests(unittest.TestCase):
             self.col.db.execute("insert into revlog values (?,?,?,?,?,?,?,?,?)",
                                 previous+i, 500+i, 0, 4, 1, 1, 0, 1000, 1)
         result = xp.summary(self.col)
-        self.assertEqual(result["total"], 11 + 3*target + bonus)
+        self.assertEqual(result["total"], 7 + 2*target + bonus)
         self.assertLessEqual(result["floor"], result["total"])
         self.assertLess(result["total"], result["next"])
         self.col.db.execute("insert into revlog values (?,?,?,?,?,?,?,?,?)",

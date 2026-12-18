@@ -45,6 +45,10 @@
   color: var(--fg);
   overflow-wrap: anywhere;
 }
+.xpPanel .xpInfo strong {
+  position: relative;
+  top: -2px;
+}
 .xpLine, .xpLine b {
   display: flex;
   align-items: center;
@@ -112,10 +116,10 @@
 }
 .xpBreakdown .xpLine {
   border-top: 1px solid var(--rule);
-  padding: 14px 0;
+  padding: 14px 4px;
 }
 .xpBreakdown .xpLine:last-child {
-  font: 700 22px var(--f);
+  font: 500 22px "DM Sans", sans-serif;
   padding-block: 18px 4px;
 }
 @container (max-width: 800px) {
@@ -154,3 +158,7 @@
   .xpBreakdown .xpLine { padding-block: 10px; }
   .xpBreakdown .xpLine:last-child { padding-top: 14px; }
 }
+
+.xpPanel button:hover { opacity: .94; }
+.xpBreakdown .xpLine b { font-weight: 600; }
+.xpBreakdown .xpLine:last-child strong { font-weight: 500; }
