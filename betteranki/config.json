@@ -2,6 +2,7 @@
   "language": "auto",
   "theme": "system",
   "icon": "default",
+  "showXP": false,
   "showFacts": false,
   "showDeckOverview": true,
   "showRecents": true,

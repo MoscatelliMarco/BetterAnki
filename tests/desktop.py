@@ -253,6 +253,74 @@ def check():
         click(".github")
         services.openUrl.assert_called_once()
         assert js("document.querySelector('#message')?.textContent.length > 0")
+    assert js("!document.querySelector('[data-toggle-pref=showXP]').checked")
+    click("[data-toggle-pref=showXP]")
+    click("[data-view=Decks]")
+    assert js("document.querySelectorAll('.xpPanel progress').length") == 2
+    dashboard = snapshot(mw.col, [], show_xp=True)
+    dashboard["xp"].update(level=38, total=143199, floor=136900, next=144400)
+    dashboard["xp"]["points"]["reviews"] = 143199
+    daily = dashboard["xp"]["daily"]
+    daily["progress"] = daily["target"]
+    addon.send("update", dashboard)
+    pump(150)
+    assert js("!!document.querySelector('.xpDaily svg')")
+    shot("xp-decks")
+    mw.resize(420, 800)
+    pump(200)
+    assert js("document.querySelector('.xpPanel').scrollWidth <= document.querySelector('.xpPanel').clientWidth")
+    shot("xp-narrow")
+    mw.resize(1280, 860)
+    pump(200)
+    click("[data-challenges]")
+    assert js("document.querySelector('.challengeList').textContent.trim()") == "No past challenges"
+    click("#popup [data-dismiss]")
+    old = (mw.col.sched.day_cutoff - 30 * 86400 - 3600) * 1000
+    mw.col.db.execute("insert into revlog values (?,?,?,?,?,?,?,?,?)",
+                      old, 501, 0, 4, 1, 1, 0, 1000, 1)
+    click("[data-challenges]")
+    assert js("document.querySelectorAll('.challengeList progress').length") == 14
+    shot("challenges")
+    mw.setMinimumSize(320, 400)
+    mw.resize(320, 620)
+    pump(200)
+    assert js("['#popup', '.challengeList'].every(s => {const e=document.querySelector(s); return e.scrollWidth <= e.clientWidth})")
+    assert js("window.innerWidth") == 320
+    shot("challenges-small-screen")
+    js("document.querySelector('.challengeList').scrollTop = 100000")
+    pump(400)
+    assert js("document.querySelectorAll('.challengeList progress').length") == 28
+    click("#popup [data-dismiss]")
+    mw.resize(1280, 860)
+    pump(200)
+    mw.col.db.execute("delete from revlog where id=?", old)
+    click("[data-xp]")
+    assert js("document.querySelectorAll('#popup[open] .xpBreakdown .xpLine').length") == 6
+    assert js("document.querySelectorAll('.rankTile').length") == 25
+    assert js("document.querySelectorAll('.rankTile.locked').length") == 17
+    assert js("!document.querySelector('[data-xp]').hasAttribute('title')")
+    assert js("document.querySelector('.rankTrack').scrollLeft > 0")
+    shot("xp-breakdown")
+    position = js("document.querySelector('.rankTrack').scrollLeft")
+    click(".rankSlider button:last-child", wait=500)
+    assert js("document.querySelector('.rankTrack').scrollLeft") > position
+    click(".rankSlider button:first-child", wait=500)
+    assert abs(js("document.querySelector('.rankTrack').scrollLeft") - position) < 2
+    mw.resize(320, 620)
+    pump(200)
+    assert js("document.querySelector('#popup').scrollWidth <= document.querySelector('#popup').clientWidth")
+    shot("xp-breakdown-narrow")
+    mw.resize(1280, 860)
+    pump(200)
+    click("#popup [data-dismiss]")
+    click("[data-view=Stats]")
+    assert js("!!document.querySelector('.details .xpPanel')")
+    shot("xp-stats")
+    click(".brand")
+    click("[data-toggle-pref=showXP]")
+    click("[data-view=Decks]")
+    assert js("!document.querySelector('.xpPanel')")
+    click(".brand")
     assert not js("document.querySelector('[data-toggle-pref=hideStudyNav]').checked")
     assert js("document.querySelector('[data-pref=autoSyncMinutes][aria-pressed=true]').dataset.value") == "never"
     assert not addon.sync_timer.isActive()
@@ -783,9 +851,9 @@ def check():
     # Returning should reveal the prepared dashboard even with a slow query.
     assert js("!!(window.preparedRecent = document.querySelector('.recent'))")
     release = Event()
-    def delayed_snapshot(col, recent):
+    def delayed_snapshot(col, recent, **kwargs):
         release.wait(2)
-        return snapshot(col, recent)
+        return snapshot(col, recent, **kwargs)
 
     with patch("betteranki.collection.snapshot", side_effect=delayed_snapshot):
         click("#ba-trail button", mw.web, 120)

@@ -12,8 +12,10 @@ from anki.notes import NoteFieldsCheckResult
 from anki.utils import strip_html
 
 if __package__:
+    from . import xp
     from .forecast import scheduled_reviews
 else:
+    import xp
     from forecast import scheduled_reviews
 
 # Two graphic variants per subject. Unknown topics draw from the entire set.
@@ -128,7 +130,7 @@ def statistics(col, deck):
                 median=median(values) if values else None)
 
 
-def snapshot(col, recent):
+def snapshot(col, recent, *, show_xp=False):
     tree = []
 
     def visit(node, path):
@@ -170,6 +172,7 @@ def snapshot(col, recent):
         recent=recent,
         current=str(col.decks.get_current_id()),
         history=history(col),
+        xp=xp.summary(col) if show_xp else None,
         models=models,
         model=str(col.models.current()["id"]),
     )

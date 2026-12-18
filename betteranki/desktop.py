@@ -50,12 +50,14 @@ from aqt.webview import AnkiWebView
 
 from . import collection as db
 from .forecast import forecast
+from .xp import history as challenge_history
 
 WEB = Path(__file__).parent / "web"
 CSS = ("fonts.css", "base.css", "swiss.css", "nav.css")
 COMMON = ("art.js", "locales.js", "shared.js")
 DEFAULTS = {
     "language": ("auto", "en", "it", "es", "fr", "pt", "de", "hu", "pl"),
+    "showXP": (False, True),
     "showFacts": (False, True),
     "showDeckOverview": (True, False),
     "showRecents": (True, False),
@@ -494,11 +496,11 @@ class BetterAnki(QObject):
         self.view.set_bridge_command(self.command, self)
         content = '<main id="swiss" class="app b"></main>' + script(
             self.dashboard_prefs(self.prefs()),
-            (*COMMON, "decks.js", "stats.js", "preview.js", "editor.js", "app.js"),
+            (*COMMON, "xp.js", "decks.js", "stats.js", "preview.js", "editor.js", "app.js"),
         )
         self.view.stdHtml(
             content,
-            head=style(*CSS, "editor.css", "layout.css")
+            head=style(*CSS, "editor.css", "layout.css", "xp.css")
             + """<script>window.MathJax={startup:{typeset:false},
             tex:{packages:['base','ams','newcommand','noundefined','boldsymbol','mathtools']}}
             </script>""",
@@ -749,6 +751,7 @@ class BetterAnki(QObject):
         if not self.open or self.syncing or mw.state != ("review" if review else "deckBrowser"):
             return
         recent = mw.pm.profile.get("betterankiRecent", [])
+        show_xp = self.conf.get("showXP") is True
         generation = self.generation
         transition = self.transition
 
@@ -761,7 +764,7 @@ class BetterAnki(QObject):
                     self.send("prepare", dict(target="Decks", token=transition))
 
         QueryOp(
-            parent=mw, op=lambda col: db.snapshot(col, recent), success=success
+            parent=mw, op=lambda col: db.snapshot(col, recent, show_xp=show_xp), success=success
         ).run_in_background()
 
     def study(self, did, reply):
@@ -822,6 +825,8 @@ class BetterAnki(QObject):
                     self.conf[p["name"]] = p["value"]
                     mw.addonManager.writeConfig(__package__, self.conf)
                     self.appearance()
+                    if p["name"] == "showXP":
+                        self.refresh()
                     if p["name"] == "autoSyncMinutes":
                         self.configure_sync_timer()
             elif self.syncing:
@@ -856,6 +861,7 @@ class BetterAnki(QObject):
                 return
             else:
                 op = {
+                    "challenges": lambda col: challenge_history(col, p.get("before")),
                     "preview": lambda col: db.preview(col, p["value"]),
                     "browse": lambda col: db.browse(col, p, self.audit_cache),
                     "editor": lambda col: db.editor(col, p["id"]),

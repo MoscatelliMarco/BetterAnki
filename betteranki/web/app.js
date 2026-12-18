@@ -147,6 +147,7 @@ function settings() {
    )
    .join("")}
  ${[
+   ["showXP", "Show XP and daily challenges"],
    ["showFacts", "Show fun facts"],
    ["showDeckOverview", "Show deck overview before studying"],
    ["showRecents", "Show recent decks"],
@@ -285,6 +286,8 @@ async function click(e) {
         .click();
     return;
   }
+  if ("challenges" in d) return showChallenges();
+  if ("xp" in d) return showXP();
   if ("nextFact" in d) return nextFact();
   if ("forecast" in d) {
     forecastTime = d.forecast === "1";
@@ -415,7 +418,7 @@ document.addEventListener("keydown", e => {
       } else $("#popup").close();
     }
     if (e.key === "Enter" && e.target.id === "lookup") $(".options .name:not(:disabled)")?.click();
-    if (["ArrowDown", "ArrowUp"].includes(e.key)) {
+    if (["ArrowDown", "ArrowUp"].includes(e.key) && !e.target.closest(".challengeList")) {
       e.preventDefault();
       const items = [
         ...document.querySelectorAll(

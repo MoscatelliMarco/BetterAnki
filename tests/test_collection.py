@@ -70,6 +70,76 @@ class CollectionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate"):
             db.write_note(self.col, self.req)
 
+    def test_xp(self):
+        from datetime import date
+        import xp
+
+        cycle = [xp.challenge(date.fromordinal(800000 + i)) for i in range(16)]
+        self.assertEqual(len(set(cycle)), 16)
+        for start in range(0, 16, 4):
+            self.assertEqual({row[0] for row in cycle[start:start+4]}, set(xp.TARGETS))
+        self.assertIsNone(db.snapshot(self.col, [])["xp"])
+        self.assertEqual(xp.summary(self.col)["total"], 0)
+        self.assertEqual(xp.history(self.col), dict(days=[], before=None))
+        stamp = (self.col.sched.day_cutoff - 3600) * 1000
+        for i, kind in enumerate([0, 0, 1, 2, 3, 4]):
+            self.col.db.execute("insert into revlog values (?,?,?,?,?,?,?,?,?)",
+                                stamp + i, 123, 0, 1, 1, 1, 0, 1000, kind)
+        result = db.snapshot(self.col, [], show_xp=True)["xp"]
+        self.assertEqual(result["points"], dict(new=5, reviews=3, learning=1,
+                                                relearning=2, challenges=0))
+        self.assertEqual(result["total"], 11)
+        today = datetime.fromtimestamp(self.col.sched.day_cutoff).date() - timedelta(days=1)
+        ago = next(i for i in range(1, 9)
+                   if xp.challenge(today - timedelta(days=i))[0] == "reviews")
+        day = today - timedelta(days=ago)
+        _, target, bonus = xp.challenge(day)
+        previous = int(datetime.combine(day, datetime.min.time()).replace(hour=12).timestamp()*1000)
+        for i in range(target):
+            self.col.db.execute("insert into revlog values (?,?,?,?,?,?,?,?,?)",
+                                previous+i, 500+i, 0, 4, 1, 1, 0, 1000, 1)
+        result = xp.summary(self.col)
+        self.assertEqual(result["total"], 11 + 3*target + bonus)
+        self.assertLessEqual(result["floor"], result["total"])
+        self.assertLess(result["total"], result["next"])
+        self.col.db.execute("insert into revlog values (?,?,?,?,?,?,?,?,?)",
+                            previous - 20*86400000, 501, 0, 4, 1, 1, 0, 1000, 1)
+        page = xp.history(self.col)
+        self.assertEqual(len(page["days"]), 14)
+        self.assertEqual(page["days"][ago-1], dict(date=day.isoformat(), kind="reviews",
+                                                  target=target, progress=target, bonus=bonus))
+        older = xp.history(self.col, page["before"])
+        self.assertIsNone(older["before"])
+        self.assertEqual([d["date"] for d in page["days"] + older["days"]],
+                         [(today-timedelta(days=i)).isoformat() for i in range(1, ago+21)])
+        self.col.db.execute("delete from revlog where id=?", previous)
+        self.assertEqual(xp.summary(self.col)["points"]["challenges"], 0)
+        self.assertEqual(xp.summary(self.col)["completed"], 0)
+
+    def test_challenge_pages_match_lifetime_bonus(self):
+        import xp
+
+        today = datetime.fromtimestamp(self.col.sched.day_cutoff).date() - timedelta(days=1)
+        start = today - timedelta(days=today.toordinal() % 16 + 16)
+        for offset in range(16):
+            day = start + timedelta(days=offset)
+            kind, target, _ = xp.challenge(day)
+            stamp = int(datetime.combine(day, datetime.min.time()).replace(hour=12).timestamp()*1000)
+            answer_type = {"new": 0, "reviews": 1, "practice": 2, "minutes": 1}[kind]
+            for i in range(target):
+                self.col.db.execute("insert into revlog values (?,?,?,?,?,?,?,?,?)",
+                                    stamp+i, stamp+i, 0, 3, 1, 1, 0, 60000, answer_type)
+        page = xp.history(self.col)
+        completed = []
+        while True:
+            completed.extend(d for d in page["days"] if d["progress"] >= d["target"])
+            if not page["before"]:
+                break
+            page = xp.history(self.col, page["before"])
+        self.assertEqual(len(completed), 16)
+        self.assertEqual(xp.summary(self.col)["completed"], len(completed))
+        self.assertEqual(sum(d["bonus"] for d in completed), xp.summary(self.col)["points"]["challenges"])
+
     def test_stats(self):
         now = datetime.fromtimestamp(self.col.sched.day_cutoff) - timedelta(
             days=400, hours=1

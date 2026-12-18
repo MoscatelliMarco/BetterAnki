@@ -16,6 +16,7 @@ def build():
             "__init__.py",
             "collection.py",
             "quality.py",
+            "xp.py",
             "_rapidfuzz.py",
             "forecast.py",
             "facts.py",

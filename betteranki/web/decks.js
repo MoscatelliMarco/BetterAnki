@@ -101,7 +101,7 @@ function treeRows(kind, expanded, filter = "", selected = "") {
   return roots.map(d => row(d, 0)).join("") || '<div class="empty">' + t("No decks found") + "</div>";
 }
 function home() {
-  return `<div class="page home">${today() + shortcuts() + factSection()}<section class="decktable"><div class="head"><h2>${t(
+  return `<div class="page home">${today() + shortcuts() + xpPanel() + factSection()}<section class="decktable"><div class="head"><h2>${t(
     "All decks"
   )}</h2><label class="search">${ic("search")}<input type="search" placeholder="${t(
     "Find a deck"

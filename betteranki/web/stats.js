@@ -331,7 +331,7 @@ function details() {
     a ? " · " + dateText(end + a.length - 1, period === 365 ? { dateStyle: "medium" } : undefined) + " – " + dateText(end, { dateStyle: "medium" }) : ""
   }</p></div><div class="flex">${picker("scope", scope)}${dropdown("period", period, periods)}</div></div>`;
   if (!a) return '<div class="page details">' + header + t("Loading…") + "</div>";
-  const overview = header;
+  const overview = header + xpPanel();
   if (end < 0) return `<div class="page details">${overview}<div class="analysis">
     ${activity(a, true)}${forecastCard()}${extraCharts(a.length, end)}</div></div>`;
   const [run] = streaks(series(statsHistory, 0)),
