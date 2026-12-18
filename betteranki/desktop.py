@@ -51,6 +51,7 @@ from aqt.webview import AnkiWebView
 from . import collection as db
 from .forecast import forecast
 from .xp import history as challenge_history
+from .mcp_server import MCPServer
 
 WEB = Path(__file__).parent / "web"
 CSS = ("fonts.css", "base.css", "swiss.css", "nav.css")
@@ -109,6 +110,7 @@ def streak(history):
 class BetterAnki(QObject):
     def __init__(self):
         super().__init__(mw)
+        self.mcp = MCPServer(self.busy, lambda counts: self.send("mcpUsage", counts))
         self.titlebar = None
         self.original = mw.app.windowIcon(), mw.windowIcon()
         image = QPixmap()
@@ -346,6 +348,7 @@ class BetterAnki(QObject):
 
     def dashboard_prefs(self, prefs):
         prefs["mcp"] = self.mcp.settings()
+        if prefs["showFacts"]:
             from .facts import localized_facts
             scores = self.fact_cache.get("scores", mw.pm.profile.get("betterankiFactScores"))
             prefs["facts"] = localized_facts(prefs["lang"], scores)
@@ -490,6 +493,10 @@ class BetterAnki(QObject):
         self.audit_cache = {}
         self.fact_cache = {}
         self.open = True
+        try:
+            self.mcp.load()
+        except OSError as exc:
+            self.message(str(exc))
         self.target = "Decks"
         self.run = 0
         mw.web.setMinimumWidth(320)
@@ -514,6 +521,7 @@ class BetterAnki(QObject):
         self.configure_sync_timer()
 
     def stop(self):
+        self.mcp.stop()
         self.style_titlebar(None)
         self.drop_cover()
         self.closing = True
@@ -820,6 +828,13 @@ class BetterAnki(QObject):
                 if isinstance(key, str) and len(key) == 24:
                     mw.pm.profile["betterankiFacts"] = [*history[-49:], key]
                     mw.pm.save()
+            elif action == "mcp":
+                try:
+                    self.mcp.configure(p["name"], p["value"])
+                finally:
+                    self.send("settings", self.dashboard_prefs(self.prefs()))
+            elif action == "copyMCP":
+                mw.app.clipboard().setText(self.mcp.prompt())
             elif action == "pref":
                 if p["value"] in DEFAULTS[p["name"]]:
                     self.conf[p["name"]] = p["value"]

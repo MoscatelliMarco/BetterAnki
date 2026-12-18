@@ -82,6 +82,31 @@ function infoButton(text) {
   const hint = esc(t(text));
   return `<button type="button" class="infoButton" aria-label="${hint}" data-info="${hint}">ⓘ</button>`;
 }
+let toolsExpanded = false, copyTimer;
+function promptLabel(copied) {
+  return copied ? ic("check") + t("Copied") : ic("copy") + t("Copy setup prompt");
+}
+function mcpSettings() {
+  const {enabled, tools} = prefs.mcp;
+  const count = read => tools.filter(tool => tool.enabled && tool.read === read).length;
+  return `<div class="mcpSettings">
+    <label class="prefToggle"><span>${t("MCP server")}</span>
+      <input type="checkbox" data-mcp="server" ${enabled ? "checked" : ""}></label>
+    <div class="mcpSetup"><span>${t("Connect a local AI client to this profile while Anki is open.")}<code>${esc(prefs.mcp.url)}</code></span>
+      <button data-copy-mcp aria-live="polite">${promptLabel(false)}</button></div>
+    <button class="mcpSummary" data-mcp-expand aria-expanded="${toolsExpanded}" aria-controls="mcpTools">
+      ${ic("right")} ${t("Tool permissions")}
+      <span>${count(true)} ${t("Read")} · ${count(false)} ${t("Write")}</span>
+    </button>
+    <div id="mcpTools" ${toolsExpanded ? "" : "hidden"}>
+      ${tools.map(tool => `<label class="mcpTool">
+        <span><b>${tool.name}</b><small>${t(tool.description)}</small></span>
+        <span class="access ${tool.read ? "" : "write"}">${t(tool.read ? "Read" : "Write")}</span>
+        <input type="checkbox" data-mcp="${tool.name}" ${tool.enabled ? "checked" : ""}>
+      </label>`).join("")}
+    </div>
+  </div>`;
+}
 function settings() {
   const options = [
     [
@@ -155,6 +180,7 @@ function settings() {
  ].map(([key, label]) =>
    `<label class="prefToggle"><span>${t(label)}</span><input type="checkbox" data-toggle-pref="${key}" ${prefs[key] ? "checked" : ""}></label>`
  ).join("")}
+ ${mcpSettings()}
  <button class="github" data-native="github" ${prefs.github ? "" : "disabled"} title="${t(
     prefs.github ? "View code on GitHub" : "Link coming soon"
   )}">${ic("star")} ${t("Star on GitHub")} ${ic("up")}</button></div>`;
@@ -270,6 +296,10 @@ async function study(id) {
   }
 }
 document.addEventListener("change", e => {
+  if (e.target.dataset.mcp) {
+    rpc("mcp", {name: e.target.dataset.mcp, value: e.target.checked});
+    return;
+  }
   const key = e.target.dataset.togglePref;
   if (key) rpc("pref", { name: key, value: e.target.checked });
 });
@@ -288,6 +318,23 @@ async function click(e) {
   }
   if ("challenges" in d) return showChallenges();
   if ("xp" in d) return showXP();
+  if ("copyMcp" in d) {
+    await rpc("copyMCP");
+    clearTimeout(copyTimer);
+    el.style.minWidth = el.offsetWidth + "px";
+    el.innerHTML = promptLabel(true);
+    copyTimer = setTimeout(() => {
+      el.innerHTML = promptLabel(false);
+      el.style.minWidth = "";
+    }, 2000);
+    return;
+  }
+  if ("mcpExpand" in d) {
+    toolsExpanded = !toolsExpanded;
+    el.setAttribute("aria-expanded", toolsExpanded);
+    $("#mcpTools").hidden = !toolsExpanded;
+    return;
+  }
   if ("nextFact" in d) return nextFact();
   if ("forecast" in d) {
     forecastTime = d.forecast === "1";
@@ -462,6 +509,11 @@ document.addEventListener("keydown", e => {
 window.BA = {
   reviewStarted() {
     if (screen === "Deck") navigate("Decks");
+  },
+  mcpUsage(counts) {
+    prefs.mcp.counts = counts;
+    const plot = $(".mcpUsage");
+    if (plot) plot.outerHTML = mcpUsage();
   },
   invalidateBrowse() { browseCache = statsCache = null; },
   resolve({ id, value, error }) {

@@ -475,11 +475,26 @@ function cardCounts() {
     <div class="cardKey">${rows.join("")}<div><i></i>${t("Total")}<b>${fmt(total)}</b></div></div></div></section>`;
 }
 
+function mcpUsage() {
+  const {tools, counts} = prefs.mcp;
+  const rows = tools.map(({name}) => [name, counts[name] || 0]);
+  const peak = Math.max(1, ...rows.map(([, count]) => count));
+  const bars = rows.map(([name, count], i) => {
+    const color = `color-mix(in srgb, var(--hot) ${Math.round(100 * i / (rows.length - 1))}%, var(--sub))`;
+    return `<div class="usageRow" ${chartLabel(name + " · " + fmt(count))}>
+      <span>${name}</span><div><i style="width:${100 * count / peak}%;background:${color}"></i></div>
+      <b>${fmt(count)}</b></div>`;
+  }).join("");
+  return `<section class="panel statChart mcpUsage"><h3>${t("MCP tool calls")}</h3>
+    <div class="usageBars">${bars}</div>
+    <div class="chartMedian">${t("All time · This profile")} · ${fmt(sum(rows, 1))}</div></section>`;
+}
 function extraCharts(length, end) {
   const bars = histogram(charts.difficulty, i =>
     `${5*i}–${5*i+5}% · ${t("Cards")} · ${fmt(charts.difficulty[i])}`);
   const median = charts.median == null ? "—" : charts.median.toLocaleString(locale(), {style:"percent"});
   return (end < 0 ? "" : reviewCharts(length, end)) + `<div class="double">${cardCounts()}
     <section class="panel statChart"><h3>${t("Card difficulty")}</h3>${bars}
-    <div class="chartMedian">${t("Median difficulty")} · ${median}</div></section></div>`;
+    <div class="chartMedian">${t("Median difficulty")} · ${median}</div></section></div>
+    ${prefs.mcp.enabled ? `<div class="double">${mcpUsage()}</div>` : ""}`;
 }

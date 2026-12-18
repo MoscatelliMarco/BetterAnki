@@ -42,7 +42,7 @@ def main():
                 [sys.executable, "-u", str(Path(__file__).with_name("desktop.py"))],
                 env=dict(os.environ, BA_TEST_PORT=str(port), BA_TEST_LOGIN=secret),
                 check=True,
-                timeout=90,
+                timeout=135,
             )
         finally:
             server.terminate()

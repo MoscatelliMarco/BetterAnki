@@ -22,6 +22,8 @@ def build():
             "facts.py",
             "facts.txt",
             "desktop.py",
+            "mcp_server.py",
+            "mcp_tools.py",
             "config.json",
             "manifest.json",
         )

@@ -1543,6 +1543,89 @@ button:disabled {
   .cardMix { flex-direction: column; }
   .cardKey { width: 100%; }
 }
+
+.mcpSettings :is(.mcpSetup, .mcpSummary, .mcpSetup button, .mcpTool) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.mcpSettings .mcpSetup, .mcpSettings .mcpSummary {
+  flex-wrap: wrap;
+  color: var(--sub);
+  font-size: 14px;
+}
+.mcpSettings .mcpSetup {
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--line);
+}
+.mcpSetup code { display: block; margin-top: 5px; font-size: 13px; overflow-wrap: anywhere; }
+.mcpSetup span { flex: 1 1 250px; line-height: 1.5; }
+.mcpSettings .mcpSetup button {
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  font-weight: 400;
+  color: var(--fg);
+}
+.mcpSettings svg { width: 16px; height: 16px; }
+.mcpTool { border-top: 1px solid var(--rule); }
+.mcpSettings .mcpSummary, .mcpTool {
+  width: 100%;
+  padding-block: 14px;
+  cursor: pointer;
+}
+.mcpSettings .mcpSummary { color: var(--fg); font-weight: 500; justify-content: start; }
+.mcpSummary[aria-expanded=true] svg { transform: rotate(90deg); }
+.mcpSummary span { margin-inline: auto 2px; color: var(--sub); font-weight: 400; }
+#swiss .settings :is(section, .prefToggle, .mcpSetup, .mcpTool) > * {
+  margin-inline: 2px;
+}
+.mcpTool > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.mcpTool b { font-size: 15px; font-weight: 500; }
+.mcpTool small { display: block; color: var(--sub); line-height: 1.5; margin-top: 3px; }
+.mcpTool input { width: 18px; height: 18px; accent-color: var(--red); }
+.mcpTool .access {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 8px;
+  background: var(--tint);
+}
+.mcpTool .write { color: var(--hot); background: color-mix(in srgb, var(--hot) 10%, transparent); }
+
+.usageBars {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-auto-rows: minmax(16px, auto);
+  margin: 16px 0;
+  min-height: 188px;
+  font-size: 12px;
+}
+.usageRow {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  color: var(--sub);
+}
+.usageRow:is(:hover, :focus-visible) { background: var(--tint); color: var(--fg); }
+.usageRow div {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  margin-inline: 12px;
+  background: repeating-linear-gradient(to right, var(--line) 0 1px, transparent 1px 25%);
+  border-right: 1px solid var(--line);
+}
+.usageRow i { height: 12px; }
+.usageRow b { font-weight: 500; text-align: right; color: var(--fg); }
+
+@container (min-width: 480px) {
+  .usageBars {
+    grid-template-columns: auto minmax(0, 1fr) auto 24px auto minmax(0, 1fr) auto;
+  }
+  .usageRow:nth-child(odd) { grid-column: 1 / 4; }
+  .usageRow:nth-child(even) { grid-column: 5 / 8; }
+}
+
 .app .deckOverview { max-width: 880px; grid-template-columns: minmax(0, 1fr); }
 .deckOverview .bottomStats { margin-top: 0; padding-inline: 0; }
 .deckOverview .bottomStats .activity { display: flex; }

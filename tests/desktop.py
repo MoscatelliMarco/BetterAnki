@@ -154,6 +154,189 @@ def check_leading_paragraph():
     pump(250)
 
 
+def mcp_http(addon, payload, verb="POST", **headers):
+    from concurrent.futures import ThreadPoolExecutor
+    from http.client import HTTPConnection
+    import json
+
+    def fetch():
+        conn = HTTPConnection("127.0.0.1", addon.mcp.port, timeout=5)
+        try:
+            auth = "Bearer " + addon.mcp.path.read_text()
+            conn.request(verb, "/mcp", json.dumps(payload), {
+                "Accept": "application/json, text/event-stream", "Content-Type": "application/json",
+                "Authorization": auth, **headers})
+            response = conn.getresponse()
+            body = response.read()
+            return response.status, json.loads(body) if body else None
+        finally:
+            conn.close()
+
+    with ThreadPoolExecutor(1) as pool:
+        future = pool.submit(fetch)
+        while not future.done():
+            pump(10)
+        return future.result()
+
+
+def mcp_request(addon, method="tools/call", **params):
+    payload = dict(jsonrpc="2.0", id=1, method=method, params=params)
+    status, data = mcp_http(addon, payload)
+    assert status == 200 and data["id"] == 1, (status, data)
+    return data
+
+
+def mcp_call(addon, tool_name, **args):
+    import json
+    result = mcp_request(addon, name=tool_name, arguments=args)["result"]
+    assert not result["isError"], result
+    return json.loads(result["content"][0]["text"])
+
+
+def check_mcp(addon):
+    import socket
+    from unittest.mock import patch
+    from functools import partial
+
+    request = partial(mcp_request, addon)
+    call = partial(mcp_call, addon)
+    assert addon.mcp.listener is None
+    click("[data-mcp-expand]")
+    assert js("document.querySelectorAll('.mcpTool input:checked').length") == 8
+    assert js("document.querySelectorAll('.mcpTool .write + input:checked').length") == 0
+    assert js("parseFloat(getComputedStyle(document.querySelector('.mcpSetup')).borderBottomWidth) > 0")
+    # Force an occupied port and verify the replacement survives a restart.
+    with socket.socket() as other:
+        other.bind(("127.0.0.1", 0))
+        other.listen()
+        addon.mcp.port = other.getsockname()[1]
+        click("[data-mcp=server]")
+        assert addon.mcp.port != other.getsockname()[1]
+    js("document.querySelector('.mcpSettings').scrollIntoView()")
+    pump(150)
+    shot("mcp")
+    with patch.object(mw.app, "clipboard") as clipboard:
+        click("[data-copy-mcp]")
+        prompt = clipboard.return_value.setText.call_args.args[0]
+    assert js("document.querySelector('[data-copy-mcp]').textContent.trim() === 'Copied'")
+    shot("copied")
+    assert "Streamable HTTP" in prompt and addon.mcp.url in prompt
+    token = addon.mcp.path.read_text()
+    assert token not in prompt and str(addon.mcp.path) in prompt
+    assert addon.mcp.path.stat().st_mode & 0o077 == 0
+    assert mcp_http(addon, {}, Authorization="Bearer invalid")[0] == 401
+    assert mcp_http(addon, {}, Origin="https://invalid.example")[0] == 403
+    assert mcp_http(addon, {}, Host="invalid.example")[0] == 403
+    assert mcp_http(addon, {}, verb="GET")[0] == 405
+    assert mcp_http(addon, {}, **{"MCP-Protocol-Version": "unknown"})[0] == 400
+    assert mcp_http(addon, dict(jsonrpc="2.0", method="notifications/initialized")) == (202, None)
+    pump(1850)
+    assert js("document.querySelector('[data-copy-mcp]').textContent.trim() === 'Copy setup prompt'")
+    assert call("get_current_card") is None
+    assert request("initialize", protocolVersion="2025-06-18")["result"]["protocolVersion"] == "2025-06-18"
+    tools = request("tools/list")["result"]["tools"]
+    assert len(tools) == 8 and all(t["annotations"]["readOnlyHint"] for t in tools)
+    assert request(name="add_note")["error"]["code"] == -32602
+    assert call("get_review_schedule") == [] and call("get_review_history") == []
+    deck = next(d["id"] for d in call("list_decks") if d["name"].endswith("Python"))
+    model = next(m for m in call("list_note_types") if m["name"] == "Basic")
+    click("[data-mcp=add_note]")
+    assert call("add_note", deck_id=deck, note_type_id=model["id"],
+                fields={"Front": "MCPtest", "Back": "second"})["saved"]
+    card = call("search_cards", query="MCPtest")["cards"][0]["id"]
+    revision = call("get_card", card_id=card)["revision"]
+    click("[data-mcp=update_note]")
+    args = dict(card_id=card, revision=revision, fields={"Back": "third"})
+    assert call("update_note", **args)["saved"]
+    assert call("get_card", card_id=card)["fields"]["Back"] == "third"
+    assert request(name="update_note", arguments=args)["result"]["isError"]
+    click("[data-mcp=update_note]")
+    click("[data-mcp=add_note]")
+    click("[data-mcp=get_card]")
+    assert request(name="get_card", arguments=dict(card_id=card))["error"]["code"] == -32602
+    click("[data-mcp=get_card]")
+    assert addon.mcp.counts["get_card"] == 2
+    url = addon.mcp.url
+    listener = addon.mcp.listener
+    addon.mcp.stop()
+    assert not listener.thread.is_alive()
+    addon.mcp.load()
+    assert addon.mcp.listener and addon.mcp.url == url and addon.mcp.credential() == token
+    click("[data-view=Stats]", wait=500)
+    from betteranki.mcp_tools import TOOLS
+    assert js("document.querySelectorAll('.mcpUsage .usageRow').length") == len(TOOLS)
+    assert js("""(() => {
+        const plot = document.querySelector('.mcpUsage');
+        const card = document.querySelector('.difficulty').closest('section');
+        return plot.offsetWidth === card.offsetWidth && plot.offsetHeight >= card.offsetHeight - 2;
+    })()""")
+    call("list_decks")
+    pump(120)
+    assert js("document.querySelector('.usageRow b').textContent === '2'")
+    js("document.querySelector('.mcpUsage').scrollIntoView()")
+    pump(120)
+    shot("mcp-usage")
+    click(".brand")
+    click("[data-mcp=server]")
+    assert addon.mcp.listener is None
+    try:
+        request("tools/list")
+    except ConnectionRefusedError:
+        pass
+    else:
+        raise AssertionError("MCP still reachable after disabling")
+    click("[data-view=Stats]")
+    assert js("!document.querySelector('.mcpUsage')")
+    click(".brand")
+    click("[data-mcp-expand]")
+    mw.col.undo()
+    mw.col.undo()
+    assert not mw.col.find_cards("MCPtest")
+    click("[data-mcp=server]")
+    click("[data-mcp-expand]")
+    writes = ("add_deck", "rename_deck", "delete_deck", "add_note", "delete_note", "update_daily_limits")
+    for name in writes:
+        assert request(name=name)["error"]["code"] == -32602
+        click(f"[data-mcp={name}]", wait=70)
+    call("add_deck", name="MCP temporary::Child")
+    decks = {d["name"]: d["id"] for d in call("list_decks")}
+    parent, child = decks["MCP temporary"], decks["MCP temporary::Child"]
+    call("rename_deck", deck_id=parent, name="MCP renamed")
+    assert any(d["id"] == child and d["name"] == "MCP renamed::Child" for d in call("list_decks"))
+    call("add_note", deck_id=child, note_type_id=model["id"],
+         fields={"Front": "MCPdelete", "Back": "test"})
+    card = call("search_cards", query="MCPdelete")["cards"][0]["id"]
+    call("delete_note", note_id=call("get_card", card_id=card)["note_id"])
+    assert call("search_cards", query="MCPdelete")["total"] == 0
+
+    before = call("get_daily_limits", deck_id=child)
+    call("update_daily_limits", deck_id=child, scope="deck", new_cards_per_day=0)
+    call("update_daily_limits", deck_id=child, scope="today", maximum_reviews_per_day=11)
+    call("update_daily_limits", deck_id=child, scope="preset", new_cards_per_day=31,
+         new_cards_ignore_review_limit=True, limits_start_from_top=True)
+    limits = call("get_daily_limits", deck_id=child)
+    assert limits["deck"] == dict(new_cards_per_day=0, maximum_reviews_per_day=None)
+    assert limits["today"] == dict(new_cards_per_day=None, maximum_reviews_per_day=11)
+    assert limits["preset"]["new_cards_per_day"] == 31
+    assert limits["new_cards_ignore_review_limit"] and limits["limits_start_from_top"]
+    assert call("get_daily_limits", deck_id=parent)["preset"]["new_cards_per_day"] == 31
+    call("update_daily_limits", deck_id=child, scope="today", maximum_reviews_per_day=None)
+    assert call("get_daily_limits", deck_id=child)["today"]["maximum_reviews_per_day"] is None
+    call("update_daily_limits", deck_id=child, scope="preset",
+         new_cards_per_day=before["preset"]["new_cards_per_day"],
+         new_cards_ignore_review_limit=before["new_cards_ignore_review_limit"],
+         limits_start_from_top=before["limits_start_from_top"])
+    call("delete_deck", deck_id=parent)
+    assert not {parent, child} & {d["id"] for d in call("list_decks")}
+    for name in writes:
+        click(f"[data-mcp={name}]", wait=70)
+    click("[data-mcp=server]")
+    click("[data-mcp-expand]")
+    addon.refresh()
+    pump(200)
+    print("MCP OK")
+
+
 def check():
     global view
     pump(1500)
@@ -253,6 +436,7 @@ def check():
         click(".github")
         services.openUrl.assert_called_once()
         assert js("document.querySelector('#message')?.textContent.length > 0")
+    check_mcp(addon)
     assert js("!document.querySelector('[data-toggle-pref=showXP]').checked")
     click("[data-toggle-pref=showXP]")
     click("[data-view=Decks]")
@@ -802,6 +986,11 @@ def check():
     assert js("getComputedStyle(document.querySelector('#ba-counts')).opacity === '0'", mw.bottomWeb)
     shot("question")
     assert mw.state == "review"
+    addon.mcp.start()
+    current = mcp_call(addon, "get_current_card")
+    assert current["id"] == str(mw.reviewer.card.id) and current["question"]
+    assert current["side"] == "question" and "answer" not in current
+    assert addon.mcp.counts["get_current_card"] == 2
     def button_box(selector):
         return js(f"""(() => {{
             const box = document.querySelector('{selector}').getBoundingClientRect();
@@ -830,6 +1019,9 @@ def check():
     assert reveal_box == button_box("[data-ease]"), (reveal_box, button_box("[data-ease]"))
     check_center()
     shot("answer")
+    current = mcp_call(addon, "get_current_card")
+    assert current["side"] == "answer" and current["answer"]
+    addon.mcp.stop()
     assert js(
         """document.querySelector('#middle button').getBoundingClientRect().top>=35""",
         mw.bottomWeb,
