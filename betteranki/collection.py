@@ -11,6 +11,11 @@ from anki.collection import SearchNode
 from anki.notes import NoteFieldsCheckResult
 from anki.utils import strip_html
 
+if __package__:
+    from .forecast import scheduled_reviews
+else:
+    from forecast import scheduled_reviews
+
 # Two graphic variants per subject. Unknown topics draw from the entire set.
 TOPICS = (
     "language languages vocabulary grammar english german french portuguese spanish italian lingue lingua inglese tedesco francese italiano verbo verb",
@@ -60,7 +65,7 @@ def remember(recent, did):
     return [str(did), *(x for x in recent if x != str(did))][:5]
 
 
-def history(col, deck=None):
+def history(col, deck=None, *, include_future=True):
     """Sparse local study days, including reviews of deleted cards in All."""
     cutoff = datetime.fromtimestamp(col.sched.day_cutoff)
     today = (cutoff.date() - timedelta(days=1)).isoformat()
@@ -83,7 +88,7 @@ def history(col, deck=None):
         f"-{cutoff.hour} hours",
         int(cutoff.timestamp() * 1000),
     )
-    return dict(today=today, rows=rows)
+    return dict(today=today, rows=rows, future=scheduled_reviews(col, deck) if include_future else [])
 
 
 def statistics(col, deck):
@@ -238,6 +243,33 @@ def toughest_cards(col):
         )
         select cid from ranked where rate>0 and pos <= (total+19)/20
     """)
+
+
+def deck_overview(col, deck):
+    did = int(deck)
+    if not col.decks.name_if_exists(did):
+        raise ValueError("Missing deck")
+    ids = ",".join(map(str, col.decks.deck_and_child_ids(did)))
+    review, learning, new = col.db.first(f"""
+        select count(*) filter (where type=2), count(*) filter (where type in (1,3)),
+               count(*) filter (where type=0)
+        from cards where did in ({ids})
+    """)
+    # Keep Browse's collection-wide ranking, then narrow it to this deck.
+    hardest = ",".join(map(str, toughest_cards(col))) or "0"
+    tough = col.db.scalar(f"select count(*) from cards where did in ({ids}) and id in ({hardest})")
+    cutoff = datetime.fromtimestamp(col.sched.day_cutoff)
+    passed, attempts, finished = col.db.first(f"""
+        select count(*) filter (where r.lastIvl>=1 and r.ease>1),
+               count(*) filter (where r.lastIvl>=1),
+               count(distinct r.cid) filter (where r.id>=? and
+                   ((c.queue=2 or c.queue=3) and c.due>? or c.queue=1 and c.due>=?))
+        from revlog r join cards c on c.id=r.cid
+        where c.did in ({ids}) and r.ease between 1 and 4 and r.type in (0,1,2,3) and r.id<?
+    """, int((cutoff - timedelta(days=1)).timestamp() * 1000), col.sched.today,
+        col.sched.day_cutoff, col.sched.day_cutoff * 1000)
+    return dict(id=str(did), counts=[review, learning, new], passed=passed, attempts=attempts,
+                tough=tough, finished=finished, history=history(col, did))
 
 
 def browse(col, req, audit_cache=None):

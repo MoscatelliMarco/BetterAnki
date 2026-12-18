@@ -47,9 +47,9 @@ function shortcuts() {
   return `<section class="recent"><h3>${ic("clock")}${t("Recent")}</h3><div class="items">${recent
     .map(
       d =>
-        `<button class="go" data-start="${d.id}" data-deck-tip="${esc(pathOf(d.id))}">${geometric(d.art)}<span>${esc(
+        `<button class="go" data-deck="${d.id}" data-deck-tip="${esc(pathOf(d.id))}">${geometric(d.art)}<span>${esc(
           leaf(d.id)
-        )}</span><b>${t(d.counts[0] === 1 ? "1 due" : "{n} due").replace("{n}", fmt(d.counts[0]))}</b>${ic("up")}</button>`
+        )}</span><b>${dueCount(d.counts[0])}</b>${ic("up")}</button>`
     )
     .join("")}</div></section>`;
 }
@@ -113,7 +113,7 @@ function home() {
  <div class="tools"><button data-create-deck>${ic("plus")}${t(
     "Create deck"
   )}</button><button data-native="import">${t("Import")}${ic("import")}</button></div>
- <section class="bottomStats">${activity(series(data.history, homePeriod, historyEnd.Decks))}</section></div>`;
+ <section class="bottomStats">${activity(activityDays(data.history, homePeriod))}</section></div>`;
 }
 function picker(kind, id) {
   return `<button class="pick" data-picker="${kind}" data-deck-tip="${esc(pathOf(id))}">${ic("stack")}<span>${esc(
@@ -249,9 +249,44 @@ async function loadFact() {
   if (request !== factRequest) return;
   // Update the weights for the next draw without replacing the visible story.
   facts = ranked;
-  currentFact = null;
-  if (screen !== "Decks") return;
-  $(".home .funFact")?.remove();
-  $(".home .decktable")?.insertAdjacentHTML("beforebegin", factSection());
-  renderFact();
+}
+
+let overview;
+async function openDeck(id, refresh = false) {
+  const ticket = refresh ? navigation : ++navigation;
+  const result = await rpc("deckOverview", { deck: id });
+  if (ticket !== navigation || !decks.has(id) || (refresh && screen !== "Deck")) return;
+  if (!refresh) historyEnd.Deck = 0;
+  overview = result;
+  screen = "Deck";
+  render(refresh);
+}
+function deckPage() {
+  const { id, counts, passed, attempts, tough, finished, history } = overview;
+  const total = counts.reduce((a, b) => a + b, 0);
+  const colors = ["s2", "s1", "s3"]; // Share the Statistics answer-rating palette.
+  const mix = ["Review", "Learning", "New"].map((label, i) =>
+    `<div><span><i class="${colors[i]}"></i>${t(label)}</span><strong>${pct(counts[i], total)}</strong><small>${fmt(counts[i])}</small></div>`
+  ).join("");
+  const metrics = [
+    ["Retention", pct(passed, attempts), "Pass rate for intervals of at least one day. Mature starts at 21 days."],
+    ["Toughest cards", fmt(tough), toughestHint],
+    ["Finished today", fmt(finished), "Cards studied today with the next step scheduled for a later day."]
+  ];
+  return `<div class="page deckOverview">
+    <section class="deckSummary">
+      <button class="miniLink" data-view="Decks">${ic("left")}${t("All decks")}</button>
+      <div class="deckHeading"><h1>${esc(pathOf(id))}</h1><span>${t("Cards")} · ${fmt(total)}</span></div>
+      <div class="mixBar" aria-hidden="true">${counts.map((n, i) => `<i class="${colors[i]}" style="flex:${n}"></i>`).join("")}</div>
+      <div class="deckMix">${mix}</div>
+      <div class="deckMetrics">${metrics.map(([label, value, hint]) =>
+        `<div><span>${t(label)} ${infoButton(hint)}</span><strong>${value}</strong></div>`
+      ).join("")}</div>
+    </section>
+    <section class="bottomStats">${activity(activityDays(history, homePeriod))}</section>
+  </div>
+  <footer class="deckStudy">
+    <span><kbd>${t("Space")}</kbd> / <kbd>${t("Enter")}</kbd></span>
+    <button class="primary" data-start="${id}" aria-keyshortcuts="Space Enter">${t("Study now")} ${ic("arrow")}</button>
+  </footer>`;
 }

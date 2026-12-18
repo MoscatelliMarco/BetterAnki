@@ -57,6 +57,7 @@ COMMON = ("art.js", "locales.js", "shared.js")
 DEFAULTS = {
     "language": ("auto", "en", "it", "es", "fr", "pt", "de", "hu", "pl"),
     "showFacts": (False, True),
+    "showDeckOverview": (True, False),
     "showRecents": (True, False),
     "showRemaining": ("hover", "never", "always"),
     "hideStudyNav": (False, True),
@@ -651,6 +652,7 @@ class BetterAnki(QObject):
             self.visible(False)
             mw.web.setFocus()
             # Prepare Recent (including artwork) only once the reviewer covers it.
+            self.send("reviewStarted", None)
             self.refresh(review=True)
 
     def state(self, new, old):
@@ -857,6 +859,7 @@ class BetterAnki(QObject):
                     "preview": lambda col: db.preview(col, p["value"]),
                     "browse": lambda col: db.browse(col, p, self.audit_cache),
                     "editor": lambda col: db.editor(col, p["id"]),
+                    "deckOverview": lambda col: db.deck_overview(col, p["deck"]),
                     "statistics": lambda col: dict(history=db.history(col, p["deck"]) if p["deck"] else None,
                                                    forecast=forecast(col, p["deck"]),
                                                    charts=db.statistics(col, p["deck"])),

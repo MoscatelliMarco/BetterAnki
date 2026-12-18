@@ -9,6 +9,58 @@ DAYS = 21
 KNOWN, FORGOTTEN, NEW, PRACTICE, RELEARN = range(5)
 
 
+def answer_speeds(timings):
+    total_ms = sum(s[0] for s in timings)
+    samples = sum(s[1] for s in timings)
+    fallback = total_ms / samples if samples else 10000
+    return [ms / n if n else fallback for ms, n in timings]
+
+
+def scheduled_reviews(col, deck=None):
+    """Sparse [days from today, scheduled answers, expected ms] without simulated repeats."""
+    cutoff = datetime.fromtimestamp(col.sched.day_cutoff)
+    today = col.sched.today
+    scope = ""
+    if deck:
+        ids = col.decks.deck_and_child_ids(int(deck))
+        scope = " and c.did in (" + ",".join(map(str, ids)) + ")"
+    # Intraday learning uses Unix seconds, review and interday learning use study days.
+    pending = col.db.all("""
+        select c.due-?, case when c.queue=2 then 0 when c.type=3 then 2 else 1 end,
+               count(*) from cards c where c.queue in (2,3) and c.due>?"""
+        + scope + " group by 1,2", today, today)
+    rollover = timedelta(hours=cutoff.hour, minutes=cutoff.minute)
+    start = cutoff.date() - timedelta(days=1)
+    for due, kind in col.db.all("""
+            select c.due,c.type from cards c where c.queue=1 and c.due>=?"""
+            + scope, int(cutoff.timestamp())):
+        day = ((datetime.fromtimestamp(due) - rollover).date() - start).days
+        pending.append((day, 2 if kind == 3 else 1, 1))
+    if not pending:
+        return []
+
+    # Future ratings are unknown. Pool remembered and forgotten review durations.
+    timings = [[0., 0.] for _ in range(3)]
+    for date, kind, ms, count in col.db.all("""
+        select date(r.id/1000,'unixepoch','localtime',?),
+               case r.type when 0 then 1 when 2 then 2 else 0 end,
+               sum(r.time),count(*) from revlog r join cards c on c.id=r.cid
+         where r.id>=? and r.id<? and r.time>0 and r.ease between 1 and 4
+           and r.type in (0,1,2,3)""" + scope + " group by 1,2",
+        f"-{int(rollover.total_seconds())} seconds",
+        int((cutoff - timedelta(days=85)).timestamp()*1000), int(cutoff.timestamp()*1000)):
+        day = (datetime.fromisoformat(date).date() - start).days
+        weight = 2 ** (day / 28)
+        timings[kind][0] += ms * weight
+        timings[kind][1] += count * weight
+    speeds = answer_speeds(timings)
+    days = defaultdict(lambda: [0, 0.])
+    for day, kind, count in pending:
+        days[day][0] += count
+        days[day][1] += count * speeds[kind]
+    return [[day, count, round(ms)] for day, (count, ms) in sorted(days.items())]
+
+
 def forecast(col, deck=None):
     cutoff = datetime.fromtimestamp(col.sched.day_cutoff)
     rollover = timedelta(hours=cutoff.hour, minutes=cutoff.minute)
@@ -165,9 +217,8 @@ def forecast(col, deck=None):
             counts.update(defaults[category])
         if not counts or counts.get((category, 0), 0):
             counts["stop", DAYS] += 1
-    total_ms = sum(s[0] for s in timings)
-    samples = sum(s[1] for s in timings)
-    speeds = [ms / n if n else total_ms / samples if samples else 10000 for ms, n in timings]
+    speeds = answer_speeds(timings)
+
     def propagate(day, category, amount, counts):
         denom = sum(counts.values())
         for (dest, delay), frequency in counts.items():

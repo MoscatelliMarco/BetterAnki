@@ -3,6 +3,7 @@
   "theme": "system",
   "icon": "default",
   "showFacts": false,
+  "showDeckOverview": true,
   "showRecents": true,
   "showRemaining": "hover",
   "hideStudyNav": false,

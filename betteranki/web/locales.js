@@ -1,5 +1,11 @@
 const translations = {
   es: {
+    "Space": "Espacio",
+    "Enter": "Intro",
+    "Show deck overview before studying": "Mostrar el resumen del mazo antes de estudiar",
+    "Finished today": "Completadas hoy",
+    "Cards studied today with the next step scheduled for a later day.": "Tarjetas estudiadas hoy cuyo próximo paso está programado para otro día.",
+    "Scheduled reviews": "Repasos programados",
     "Always": "Siempre",
     "On “Show answer” hover": "Al pasar el cursor sobre «Mostrar respuesta»",
     "Hourly breakdown": "Repasos por hora del día",
@@ -191,6 +197,12 @@ const translations = {
     Strikethrough: "Tachado"
   },
   fr: {
+    "Space": "Espace",
+    "Enter": "Entrée",
+    "Show deck overview before studying": "Afficher le résumé du paquet avant d’étudier",
+    "Finished today": "Terminées aujourd’hui",
+    "Cards studied today with the next step scheduled for a later day.": "Cartes étudiées aujourd’hui dont la prochaine étape est prévue un autre jour.",
+    "Scheduled reviews": "Révisions planifiées",
     "Always": "Toujours",
     "On “Show answer” hover": "Au survol de « Afficher la réponse »",
     "Hourly breakdown": "Révisions par heure de la journée",
@@ -382,6 +394,12 @@ const translations = {
     Strikethrough: "Barré"
   },
   pt: {
+    "Space": "Espaço",
+    "Enter": "Enter",
+    "Show deck overview before studying": "Mostrar o resumo do baralho antes de estudar",
+    "Finished today": "Concluídos hoje",
+    "Cards studied today with the next step scheduled for a later day.": "Cartões estudados hoje com a próxima etapa agendada para outro dia.",
+    "Scheduled reviews": "Revisões agendadas",
     "Always": "Sempre",
     "On “Show answer” hover": "Ao passar o cursor sobre “Mostrar resposta”",
     "Hourly breakdown": "Revisões por hora do dia",
@@ -573,6 +591,12 @@ const translations = {
     "Strikethrough": "Tachado"
   },
   de: {
+    "Space": "Leertaste",
+    "Enter": "Eingabe",
+    "Show deck overview before studying": "Stapelübersicht vor dem Lernen anzeigen",
+    "Finished today": "Heute abgeschlossen",
+    "Cards studied today with the next step scheduled for a later day.": "Heute gelernte Karten, deren nächster Schritt an einem späteren Tag ansteht.",
+    "Scheduled reviews": "Geplante Wiederholungen",
     "Always": "Immer",
     "On “Show answer” hover": "Beim Zeigen auf „Antwort zeigen“",
     "Hourly breakdown": "Wiederholungen nach Uhrzeit",
@@ -764,6 +788,12 @@ const translations = {
     Strikethrough: "Durchgestrichen"
   },
   hu: {
+    "Space": "Szóköz",
+    "Enter": "Enter",
+    "Show deck overview before studying": "Pakliáttekintés megjelenítése tanulás előtt",
+    "Finished today": "Ma befejezve",
+    "Cards studied today with the next step scheduled for a later day.": "Ma tanult kártyák, amelyek következő lépése egy későbbi napra esik.",
+    "Scheduled reviews": "Ütemezett ismétlések",
     "Always": "Mindig",
     "On “Show answer” hover": "Ha az egérmutató a „Válasz megjelenítése” gomb fölött van",
     "Hourly breakdown": "Ismétlések óránként",
@@ -955,6 +985,12 @@ const translations = {
     "Strikethrough": "Áthúzás"
   },
   pl: {
+    "Space": "Spacja",
+    "Enter": "Enter",
+    "Show deck overview before studying": "Pokaż podsumowanie talii przed nauką",
+    "Finished today": "Ukończone dzisiaj",
+    "Cards studied today with the next step scheduled for a later day.": "Karty przerobione dzisiaj, których następny krok zaplanowano na późniejszy dzień.",
+    "Scheduled reviews": "Zaplanowane powtórki",
     "Always": "Zawsze",
     "On “Show answer” hover": "Po najechaniu kursorem na „Pokaż odpowiedź”",
     "Hourly breakdown": "Powtórki według godziny",

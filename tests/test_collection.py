@@ -197,6 +197,50 @@ class CollectionTests(unittest.TestCase):
         self.assertEqual([int(row["id"]) for row in self.browse(checks=["toughest", "duplicates"])], [b])
         self.assertFalse(self.browse(checks=["toughest"], query="Zulu"))
 
+    def test_deck_overview(self):
+        col = self.col
+        a, b = [int(c["id"]) for c in self.browse(deck=str(self.root))]
+        other = int(self.browse(deck=str(self.it))[0]["id"])
+        self.assertEqual(db.deck_overview(col, self.root)["counts"], [0, 0, 2])
+        col.db.execute("update cards set type=2, queue=2, due=? where id=?", col.sched.today + 2, a)
+        col.db.execute("update cards set type=3, queue=1, due=? where id=?", col.sched.day_cutoff - 10, b)
+        now = (col.sched.day_cutoff - 3600) * 1000
+        for i, (cid, rating, interval) in enumerate([(a, 3, 5), (a, 4, 0), (b, 1, 21), (other, 3, 3)]):
+            col.db.execute("insert into revlog values (?,?,?,?,?,?,?,?,?)",
+                           now + i, cid, 0, rating, 1, interval, 0, 500, 1 if interval else 0)
+        page = db.deck_overview(col, self.root)
+        self.assertEqual(page["counts"], [1, 1, 0])
+        self.assertEqual((page["passed"], page["attempts"]), (1, 2))
+        self.assertEqual(page["finished"], 1)
+        self.assertEqual(page["tough"], 1)
+        self.assertEqual(page["tough"], len(self.browse(deck=str(self.root), checks=["toughest"])))
+        self.assertEqual(page["history"]["rows"][0][1], 3)
+        self.assertEqual(page["history"]["future"][0][:2], [2, 1])
+        self.assertEqual(db.deck_overview(col, self.it)["tough"], 0)
+
+    def test_scheduled_reviews(self):
+        col = self.col
+        today = col.sched.today
+        cutoff = datetime.fromtimestamp(col.sched.day_cutoff)
+        self.assertEqual(db.history(col)["future"], [])
+        a, b = [int(c["id"]) for c in self.browse(deck=str(self.root))]
+        col.db.execute("update cards set type=2,queue=2,due=?", today + 1)
+        col.db.execute("update cards set due=? where id=?", today + 730, b)
+        self.assertEqual(db.history(col)["future"], [[1, 2, 20000], [730, 1, 10000]])
+        for age, ms in [(0, 9000), (28, 3000), (85, 20000)]:
+            timestamp = int((cutoff - timedelta(days=age, hours=2)).timestamp() * 1000)
+            col.db.execute("insert into revlog values (?,?,?,?,?,?,?,?,?)",
+                           timestamp, a, 0, 3, 5, 5, 0, ms, 1)
+        self.assertEqual(db.history(col, self.root)["future"], [[1, 1, 7000], [730, 1, 7000]])
+        self.assertEqual(db.history(col, self.it)["future"], [[1, 1, 10000]])
+        col.db.execute("update cards set queue=-1 where did=?", self.it)
+        col.db.execute("update cards set queue=1,type=1,due=? where id=?", int(cutoff.timestamp()), a)
+        col.db.execute("update cards set queue=3,type=3,due=? where id=?", today + 1, b)
+        self.assertEqual(db.history(col)["future"], [[1, 2, 14000]])
+        col.db.execute("update cards set queue=-2 where id=?", b)
+        col.db.execute("update cards set due=due-1 where id=?", a)
+        self.assertEqual(db.history(col)["future"], [])
+
     def test_forecast(self):
         rows = forecast(self.col, self.root)
         self.assertEqual(len(rows), 21)

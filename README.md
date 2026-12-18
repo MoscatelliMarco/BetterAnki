@@ -14,6 +14,10 @@ Requires **Anki Desktop 26.05 or later** (Qt 6).
 
 Choose **Light** or **Dark**, or select **System** to follow your desktop. You can also change the language and app icon here.
 
+Click a deck in All decks or Recent to see its overview, including subdecks. Press **Space** or **Enter**, or click **Study now**, to begin. Turn off **Show deck overview before studying** in Settings to start immediately. The dashboard’s **Study now** button always starts directly.
+
+The overview groups relearning cards with Learning. Retention covers all recorded answers with a previous interval of at least one day. Toughest cards uses the same ranking as Browse. Finished today counts distinct cards studied today whose next step falls on a later study day.
+
 **Show fun facts** is off by default. Turn it on in Settings to see a short story below Recent on the Decks page. The refresh button draws from 26 stories across science, mathematics, history, and culture. Matching uses TF-IDF on note fields locally, with reverse cards counted once. Each profile saves up to 50 recent selections so refreshes can avoid repeats across restarts and language changes. Every story is available in all eight interface languages.
 
 ## Review
@@ -39,6 +43,8 @@ Under **Card checks**, select one or more options to see cards matching any sele
 ## Statistics
 
 Pick a deck and time period to see daily activity, recall, study time, and how often you chose each rating.
+
+On Decks, a deck overview or Stats, use the right arrow under **Review activity** to see tomorrow and later study days. Hover over a day to see the number due and the estimated time. You can page through gaps until you reach the last scheduled review. The calendar counts each active card on its current due date, including learning and relearning steps. It excludes new, suspended and buried cards. Time estimates use the same recent-history weighting and fallbacks as Forecast, pooling successful and failed reviews because the next rating is unknown.
 
 **Hourly breakdown** and **Retention** follow the selected dates and deck. Retention uses previous intervals of at least one day and treats 21 days or more as mature. **Card counts** includes suspended and buried cards as separate categories. **Card difficulty** shows the full distribution and median for cards with a recorded FSRS difficulty.
 

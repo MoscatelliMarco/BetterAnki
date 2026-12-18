@@ -6,6 +6,11 @@ const esc = v =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 const italian = {
+  "Space": "Spazio",
+  "Enter": "Invio",
+  "Show deck overview before studying": "Mostra il riepilogo del mazzo prima di studiare",
+  "Finished today": "Completate oggi",
+  "Cards studied today with the next step scheduled for a later day.": "Carte studiate oggi con il prossimo ripasso previsto in un giorno successivo.",
   "Always": "Sempre",
   "On “Show answer” hover": "Al passaggio del mouse su «Mostra risposta»",
   "Hourly breakdown": "Ripassi per ora del giorno",
@@ -20,6 +25,7 @@ const italian = {
   "Median difficulty": "Difficoltà mediana",
   "Pass rate for intervals of at least one day. Mature starts at 21 days.": "Percentuale di risposte corrette per intervalli di almeno un giorno. Le carte sono mature a partire da 21 giorni.",
   "Cards from different notes must match in the same direction. Numbers must match in order on each side. Required text similarity drops from 98% to 94% as the text gets longer.": "Le carte di note diverse devono corrispondere nello stesso verso. Su ciascun lato i numeri devono coincidere nello stesso ordine. La somiglianza richiesta scende dal 98% al 94% con l’aumentare della lunghezza del testo.",
+  "Scheduled reviews": "Ripassi programmati",
   "1 due": "1 da ripassare",
   "{n} due": "{n} da ripassare",
   "{n} review": "{n} ripasso",

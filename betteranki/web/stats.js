@@ -54,7 +54,9 @@ function reviewCount(count) {
 }
 function dayAttributes(n, row) {
   const date = dateText(n, { dateStyle: "medium" });
-  const details = reviewCount(row[0]) + (row[1] > 0 ? " · " + timeStr(row[1]) : "");
+  const details = n < 0
+    ? dueCount(row[0]) + " · ≈ " + timeStr(row[1])
+    : reviewCount(row[0]) + (row[1] > 0 ? " · " + timeStr(row[1]) : "");
   return `data-date="${esc(date)}" data-details="${esc(details)}" aria-label="${esc(date + " · " + details)}"`;
 }
 let tooltipTimer;
@@ -109,28 +111,47 @@ document.addEventListener("pointerout", event => {
 });
 document.addEventListener("scroll", hideDay, true);
 window.addEventListener("resize", hideDay);
-const historyEnd = { Decks: 0, Stats: 0 };
+const historyEnd = { Decks: 0, Deck: 0, Stats: 0 };
+function activeHistory() {
+  if (screen === "Deck") return overview.history;
+  return screen === "Stats" ? statsHistory : data.history;
+}
 const homePeriod = 365;
+function dueCount(count) {
+  return t(count === 1 ? "1 due" : "{n} due").replace("{n}", fmt(count));
+}
+function activityDays(history, size) {
+  const future = history.future;
+  let end = historyEnd[screen];
+  if (end < 0 && -end - size >= (future.at(-1)?.[0] ?? 0)) end = historyEnd[screen] = 0;
+  if (end >= 0) return series(history, size, end);
+  const scheduled = new Map(future.map(([day, count, ms]) => [day, [count, ms]]));
+  return Array.from({length: size}, (_, i) => scheduled.get(-end - size + i + 1) ?? [0, 0]);
+}
+function hasNextHistory() {
+  const history = activeHistory();
+  return historyEnd[screen] > 0 || (history.future.at(-1)?.[0] ?? 0) > -historyEnd[screen];
+}
 function hasPreviousHistory() {
+  if (historyEnd[screen] < 0) return true;
   const size = screen === "Stats" ? period : homePeriod;
-  const history = screen === "Stats" ? statsHistory : data.history;
+  const history = activeHistory();
   const end = historyEnd[screen] + size;
   const first = dateAgo(end + size - 1).toISOString().slice(0, 10);
   const last = dateAgo(end).toISOString().slice(0, 10);
   return history?.rows.some(([day, reviews]) => reviews > 0 && day >= first && day <= last);
 }
 function historyControls() {
-  const end = historyEnd[screen];
   return `<span class="historyControls">
     <button data-history="-1" ${hasPreviousHistory() ? "" : "disabled"} aria-label="${t("Previous")}">${ic("left")}</button>
-    <button data-history="1" aria-label="${t("Next")}" ${end ? "" : "disabled"}>${ic("right")}</button>
+    <button data-history="1" aria-label="${t("Next")}" ${hasNextHistory() ? "" : "disabled"}>${ic("right")}</button>
   </span>`;
 }
 function moveHistory(direction) {
-  if (direction < 0 && !hasPreviousHistory()) return;
+  if (direction < 0 ? !hasPreviousHistory() : !hasNextHistory()) return;
   const size = screen === "Stats" ? period : homePeriod;
   const end = historyEnd[screen] - direction * size;
-  if (end < 0 || !Number.isSafeInteger(end) || !Number.isFinite(+dateAgo(end + size))) return;
+  if (!Number.isSafeInteger(end) || !Number.isFinite(+dateAgo(end + size))) return;
   historyEnd[screen] = end;
   const old = $(".heat");
   const scroll = old?.scrollLeft;
@@ -158,7 +179,7 @@ function calendar(days, end) {
       return `<div class="cell" style="--pct:${shade(r[0])}%" ${dayAttributes(n, r)}><span>${dateText(n, { day: "numeric" })}</span><b>${fmt(r[0])}</b></div>`;
     })
     .join("")}</div></div></div>
- <div class="legend"><span>${reviewCount(sum(days, 0))}</span>${historyControls()}
+ <div class="legend"><span>${end < 0 ? dueCount(sum(days, 0)) : reviewCount(sum(days, 0))}</span>${historyControls()}
  <span>${dateText(end + days.length - 1)} – ${dateText(end)}</span></div>`;
 }
 function heat(days, end) {
@@ -193,14 +214,25 @@ function heat(days, end) {
           "</span>"
     )
     .join("");
-  return `<div class="historyFrame"><div class="heat" style="--weeks:${cols}"><div class="months" style="${grid}">${months}</div><div class="mapbody"><div class="dow">${dow}</div><div class="cells" style="${grid}">${cells}</div></div></div></div><div class="legend"><span>${reviewCount(sum(days, 0))}</span>${historyControls()}<span class="flex">${t("Less")} ${[0, 18, 37, 57, 78, 100]
+  return `<div class="historyFrame"><div class="heat" style="--weeks:${cols}"><div class="months" style="${grid}">${months}</div><div class="mapbody"><div class="dow">${dow}</div><div class="cells" style="${grid}">${cells}</div></div></div></div><div class="legend"><span>${end < 0 ? dueCount(sum(days, 0)) : reviewCount(sum(days, 0))}</span>${historyControls()}<span class="flex">${t("Less")} ${[0, 18, 37, 57, 78, 100]
     .map(n => '<i class="cell" style="--pct:' + n + '%"></i>')
     .join("")} ${t("More")}</span></div>`;
 }
 function activity(a, detail = false) {
-  const week = detail ? null : series(data.history, 7);
+  const end = historyEnd[screen];
+  const future = end < 0;
+  const week = detail || future ? null : series(activeHistory(), 7);
   const current = week?.at(-1);
-  const metrics = detail
+  const range = `<small class="scheduleRange">${dateText(end + a.length - 1, {dateStyle:"medium"})} – ${dateText(end, {dateStyle:"medium"})}</small>`;
+  const daily = sum(a, 0) / a.length;
+  const metrics = future
+    ? [
+        [fmt(sum(a, 0)), "Due"],
+        [timeStr(sum(a, 1)), "Time forecast"],
+        [daily > 0 && daily < .1 ? "&lt; " + fmt(.1) : fmt(Math.round(daily * 10) / 10), "Reviews per day"],
+        [fmt(Math.max(...a.map(r => r[0]))), "Most reviews in one day"]
+      ]
+    : detail
     ? [
         [fmt(sum(a, 0)), "Reviews"],
         [timeStr(sum(a, 1)), "Study time"],
@@ -216,7 +248,7 @@ function activity(a, detail = false) {
         [timeStr(current[1]), "Study time today"],
         [recall(week), "7-day recall"]
       ];
-  return `<section class="panel activity"><div class="line"><h2>${t("Review activity")}</h2>${
+  return `<section class="panel activity"><div class="line"><h2>${t(future ? "Scheduled reviews" : "Review activity")}${range}</h2>${
     detail ? "" : `<button class="miniLink" data-view="Stats">${t("Statistics")} ${ic("up")}</button>`
   }</div><div class="charts">${heat(a, historyEnd[screen])}</div><div class="mets">${metrics
     .map(([val, k]) => `<div class="metric"><b>${val}</b><span>${t(k)}</span></div>`)
@@ -293,12 +325,15 @@ function forecastCard() {
 }
 function details() {
   const title = scope ? pathOf(scope) : t("All decks");
+  const a = statsHistory ? activityDays(statsHistory, period) : null;
   const end = historyEnd.Stats;
-  const a = statsHistory ? series(statsHistory, period, end) : null;
   const header = `<div class="title"><div><h1>${t("Statistics")}</h1><p class="muted">${esc(title)} ${
     a ? " · " + dateText(end + a.length - 1, period === 365 ? { dateStyle: "medium" } : undefined) + " – " + dateText(end, { dateStyle: "medium" }) : ""
   }</p></div><div class="flex">${picker("scope", scope)}${dropdown("period", period, periods)}</div></div>`;
   if (!a) return '<div class="page details">' + header + t("Loading…") + "</div>";
+  const overview = header;
+  if (end < 0) return `<div class="page details">${overview}<div class="analysis">
+    ${activity(a, true)}${forecastCard()}${extraCharts(a.length, end)}</div></div>`;
   const [run] = streaks(series(statsHistory, 0)),
     [, longRun] = streaks(a);
   const rows = [
@@ -311,7 +346,7 @@ function details() {
   const habits = `<section class="panel habits"><h3>${t("Study habits")}</h3>${rows
     .map(([key, val]) => `<div class="detailrow"><span>${t(key)}</span><b>${val}</b></div>`)
     .join("")}</section>`;
-  return `<div class="page details">${header}<div class="analysis">${activity(
+  return `<div class="page details">${overview}<div class="analysis">${activity(
     a,
     true
   )}<div class="double">${habits + distribution(a)}</div>${forecastCard()}${extraCharts(a.length, end)}</div><p class="hint">${t(
@@ -444,7 +479,7 @@ function extraCharts(length, end) {
   const bars = histogram(charts.difficulty, i =>
     `${5*i}–${5*i+5}% · ${t("Cards")} · ${fmt(charts.difficulty[i])}`);
   const median = charts.median == null ? "—" : charts.median.toLocaleString(locale(), {style:"percent"});
-  return reviewCharts(length, end) + `<div class="double">${cardCounts()}
+  return (end < 0 ? "" : reviewCharts(length, end)) + `<div class="double">${cardCounts()}
     <section class="panel statChart"><h3>${t("Card difficulty")}</h3>${bars}
     <div class="chartMedian">${t("Median difficulty")} · ${median}</div></section></div>`;
 }

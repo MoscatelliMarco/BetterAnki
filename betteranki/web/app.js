@@ -148,6 +148,7 @@ function settings() {
    .join("")}
  ${[
    ["showFacts", "Show fun facts"],
+   ["showDeckOverview", "Show deck overview before studying"],
    ["showRecents", "Show recent decks"],
    ["hideStudyNav", "Hide navigation bar while studying"]
  ].map(([key, label]) =>
@@ -161,11 +162,11 @@ function render(preserve = false, prepared = null) {
   hideDay();
   if (!data) return;
   const y = preserve ? $(".screen")?.scrollTop : 0;
-  const html = prepared || { Decks: home, Stats: details, Browse: browserPage, Add: addPage, Settings: settings }[
+  const html = prepared || { Decks: home, Deck: deckPage, Stats: details, Browse: browserPage, Add: addPage, Settings: settings }[
     screen
   ]();
   $(".startup")?.remove();
-  updateNav(screen, streak, busy);
+  updateNav(screen === "Deck" ? "Decks" : screen, streak, busy);
   if (!$(".screen"))
     $("#swiss").insertAdjacentHTML("beforeend", '<div class="screen"></div><dialog id="popup"></dialog>');
   if (prepared) $(".screen").replaceChildren(prepared);
@@ -178,7 +179,8 @@ function render(preserve = false, prepared = null) {
   }
   if (screen === "Decks") renderFact();
   if (screen === "Add") initFields();
-  if (screen === "Stats") $(".heat")?.scrollTo(1e6, 0);
+  if (screen in historyEnd)
+    $(".heat")?.scrollTo(historyEnd[screen] < 0 ? 0 : 1e6, 0);
 }
 let navigation = 0;
 let browseCache;
@@ -223,7 +225,11 @@ async function navigate(name) {
     if (ticket !== navigation || dirty || saving) return;
   }
   if (name === "Stats") {
-    if (busy && !statsCache) return toast(t("Syncing…"));
+    if (screen === "Deck") {
+      scope = overview.id;
+      historyEnd.Stats = 0;
+    }
+    if (busy && statsCache?.deck !== scope) return toast(t("Syncing…"));
     const out = await prepareStats();
     if (ticket !== navigation || dirty || saving) return;
     prediction = out.forecast;
@@ -319,7 +325,8 @@ async function click(e) {
       }
     } else if (el.closest("aside")) {
       changeFilter({ deck: d.deck, page: 0 });
-    } else study(d.deck);
+    } else if (prefs.showDeckOverview) return openDeck(d.deck);
+    else return study(d.deck);
     return;
   }
   if (d.drop) {
@@ -441,11 +448,18 @@ document.addEventListener("keydown", e => {
     }
     return;
   }
+  if (screen === "Deck" && [" ", "Enter"].includes(e.key) && !e.target.closest("button:not([data-start])")) {
+    e.preventDefault();
+    return study(overview.id);
+  }
   const target = { d: "Decks", a: "Add", b: "Browse", t: "Stats", y: "Sync", Escape: "Decks" }[e.key];
   if (target) navigate(target);
   else if (e.key === "s" && screen === "Decks") study("auto");
 });
 window.BA = {
+  reviewStarted() {
+    if (screen === "Deck") navigate("Decks");
+  },
   invalidateBrowse() { browseCache = statsCache = null; },
   resolve({ id, value, error }) {
     const p = waiting.get(id);
@@ -464,13 +478,17 @@ window.BA = {
     if (!busy && screen !== "Browse" && !filters.checks.length) prepareBrowse();
     if (!busy && screen !== "Stats") prepareStats();
     if (!sameRevision || !sameDashboard) loadFact();
-    if (sameDashboard && (sameRevision || !["Browse", "Stats"].includes(screen))) return;
+    if (sameDashboard && (sameRevision || !["Browse", "Stats", "Deck"].includes(screen))) return;
     indexTree();
     streak = streaks(series(data.history, 0))[0];
     if (!decks.has(filters.deck)) filters.deck = "";
     if (!decks.has(scope)) scope = "";
     if (sameDashboard && screen === "Browse") return search(false, true);
 
+    if (screen === "Deck") {
+      if (!decks.has(overview.id)) return navigate("Decks");
+      if (!busy) return openDeck(overview.id, true);
+    }
     if (screen === "Stats") return getStats();
     if (!dirty && !saving && !$("#popup")?.open) {
       render(true);

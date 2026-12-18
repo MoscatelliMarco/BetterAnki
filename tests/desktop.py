@@ -192,18 +192,25 @@ def check():
     click("[data-view=Decks]")
     assert js("document.querySelector('.streak').textContent.trim()==='0'")
     from datetime import date, timedelta
-    from betteranki.collection import snapshot
+    from betteranki.collection import deck_overview, snapshot
+
+    def set_history(dashboard, days):
+        day = date.fromisoformat(dashboard["history"]["today"]) - timedelta(days=days)
+        dashboard["history"]["rows"] = [[day.isoformat(), 12, 900000, 0, 0, 0, 0, 12, 0, 12]]
+        dashboard["history"]["future"] = [[1, 3, 30000], [days * 2 + 1, 1, 9000]]
 
     def seed_history(days):
         dashboard = snapshot(mw.col, [])
-        day = date.fromisoformat(dashboard["history"]["today"]) - timedelta(days=days)
-        dashboard["history"]["rows"] = [[day.isoformat(), 12, 900000, 0, 0, 0, 0, 12, 0, 12]]
+        set_history(dashboard, days)
         addon.send("update", dashboard)
         pump(200)
 
     def check_history():
+        current_range = js("document.querySelector('.activity h2 .scheduleRange').textContent")
+        assert " – " in current_range
         assert js("!!document.querySelector('[data-history=\"-1\"]:enabled')")
         click('[data-history="-1"]', wait=350)
+        assert js("document.querySelector('.activity h2 .scheduleRange').textContent") != current_range
         assert js("!!document.querySelector('[data-history=\"-1\"]:disabled')")
         assert js("""(() => {
             const cell = document.querySelector('.heat .cell:last-child');
@@ -220,6 +227,17 @@ def check():
         shot("history")
         click('[data-history="1"]', wait=350)
         assert js("!document.querySelector('#dayTooltip')")
+        for expected in ["3 due · ≈ 30s", "0 due · ≈ 0 min", "1 due · ≈ 9s"]:
+            click('[data-history="1"]', wait=85)
+            assert js("document.querySelector('.heat .cell').dataset.details") == expected
+        pump(250)
+        js("document.querySelector('.heat .cell').dispatchEvent(new PointerEvent('pointerover', {bubbles:true}))")
+        assert js("document.querySelector('#dayTooltip').textContent.includes('1 due · ≈ 9s')")
+        shot("schedule-" + str(js("document.querySelectorAll('.heat .cell').length")))
+        assert js("document.querySelector('[data-history=\"1\"]').disabled")
+        for _ in range(3):
+            click('[data-history="-1"]', wait=75)
+        pump(250)
 
     assert js("!!document.querySelector('[data-history=\"-1\"]:disabled')")
     assert js("document.querySelectorAll('.bottomStats .heat .cell').length") == 365
@@ -594,7 +612,74 @@ def check():
     assert js("getComputedStyle(sidebar).visibility==='visible'")
     click("[data-view=Decks]")
     dashboard_box = view.geometry()
-    click(".row .name", wait=800)
+    study_colors = """(() => {
+        const button = document.querySelector('[data-start]');
+        return [getComputedStyle(button).backgroundColor, getComputedStyle(button).color,
+                getComputedStyle(button.querySelector('svg')).color];
+    })()"""
+    home_colors = js(study_colors)
+    selected = js("document.querySelector('.row .name').dataset.deck")
+
+    def with_history(col, deck):
+        result = deck_overview(col, deck)
+        set_history(result, 365)
+        return result
+
+    with patch("betteranki.collection.deck_overview", side_effect=with_history):
+        click(".row .name")
+    assert mw.state == "deckBrowser"
+    assert js("document.querySelector('.deckStudy [data-start]').dataset.start") == selected
+    assert js("document.querySelectorAll('.deckMix strong').length") == 3
+    assert js("document.querySelectorAll('.deckMetrics strong').length") == 3
+    assert js("document.querySelectorAll('.deckOverview .heat .cell').length") == 365
+    assert js(study_colors) == home_colors
+    assert js("""(() => {
+        const box = s => document.querySelector(s).getBoundingClientRect();
+        const heat = box('.heat'), bar = box('.mixBar');
+        return Math.abs(heat.left - bar.left) < 1 && Math.abs(heat.width - bar.width) < 1 &&
+            box('.mets').top > heat.bottom && box('.metric:first-child').top === box('.metric:last-child').top;
+    })()""")
+    assert js("""(() => {
+        const box = s => document.querySelector(s).getBoundingClientRect();
+        const keys = box('.deckStudy span'), button = box('.deckStudy button');
+        return Math.abs(button.top - keys.bottom - 10) < 1 &&
+            Math.abs(keys.left + keys.right - button.left - button.right) < 2;
+    })()""")
+    shot("deck-overview")
+    mw.resize(1280, 1150)
+    pump(200)
+    assert js("""(() => {
+        const box = s => document.querySelector(s).getBoundingClientRect();
+        const above = box('.deckSummary').top - box('.screen').top;
+        const below = box('.deckStudy').top - box('.bottomStats').bottom;
+        return above > 30 && Math.abs(above - below) < 2;
+    })()""")
+    shot("deck-tall")
+    mw.resize(1280, 860)
+    pump(200)
+    check_history()
+    mw.resize(320, 620)
+    pump(200)
+    assert js("document.querySelector('.screen').scrollWidth <= innerWidth")
+    assert js("""(() => {
+        const bar = document.querySelector('.deckStudy');
+        const screen = document.querySelector('.screen');
+        screen.scrollTop = 0;
+        const before = bar.getBoundingClientRect();
+        screen.scrollTop = screen.scrollHeight;
+        const after = bar.getBoundingClientRect();
+        return screen.scrollTop > 0 && Math.abs(before.top - after.top) < 1 &&
+            Math.abs(after.bottom - innerHeight) < 1 &&
+            after.width === screen.clientWidth && getComputedStyle(bar).backgroundColor ===
+            getComputedStyle(document.querySelector('#swiss')).backgroundColor &&
+            document.querySelector('.mets').getBoundingClientRect().bottom <= after.top &&
+            Array.from(bar.querySelectorAll('kbd'), k => k.textContent).join('/') === 'Space/Enter';
+    })()""")
+    shot("deck-narrow")
+    mw.resize(1280, 860)
+    pump(200)
+    js("document.body.dispatchEvent(new KeyboardEvent('keydown', {key:' ', bubbles:true}))")
+    pump(800)
     assert addon.pages.currentWidget() is addon.native_host and not addon.pending_review
     assert js("document.querySelectorAll('.recent .go').length") == 1
     assert js("""(() => {
@@ -716,6 +801,21 @@ def check():
     assert addon.native_host.isHidden() and view.geometry() == dashboard_box
     assert js("document.querySelectorAll('.recent .go').length") == 1
     assert js("getComputedStyle(document.querySelector('.recent h3')).fontWeight") == "500"
+    click(".recent .go")
+    assert js("document.querySelector('.deckStudy [data-start]').dataset.start") == selected
+    for trigger in (".deckOverview [data-view=Stats]", ".tabs [data-view=Stats]"):
+        if trigger.startswith(".tabs"):
+            click(".row.child .name")
+        path = js("document.querySelector('.deckHeading h1').textContent")
+        click(trigger, wait=450)
+        picked = js("document.querySelector('[data-picker=scope]').dataset.deckTip")
+        assert picked == path, (trigger, picked, path)
+        click(".tabs [data-view=Decks]")
+    click(".brand")
+    assert js("document.querySelector('[data-toggle-pref=showDeckOverview]').checked")
+    click("[data-toggle-pref=showDeckOverview]")
+    assert mw.addonManager.getConfig("betteranki")["showDeckOverview"] is False
+    click(".tabs [data-view=Decks]")
     # Hold the first reveal until we can inspect the exact frame being handed off.
     from aqt import gui_hooks
 
@@ -762,10 +862,13 @@ def check():
 
     click(".brand")
     click("[data-toggle-pref=hideStudyNav]")
+    click("[data-toggle-pref=showDeckOverview]")
     click('[data-pref=autoSyncMinutes][data-value="5"]')
     assert mw.addonManager.getConfig("betteranki")["hideStudyNav"] is True
     click(".tabs [data-view=Decks]")
-    click(".row .name", wait=800)
+    click(".row .name")
+    js("document.body.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}))")
+    pump(800)
     assert mw.toolbarWeb.isHidden() and mw.web.isVisible() and mw.bottomWeb.isVisible()
     assert not addon.pending_review and mw.web.y() == 0
     click("#ansbut", mw.bottomWeb, wait=350)

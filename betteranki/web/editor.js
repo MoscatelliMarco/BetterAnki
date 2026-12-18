@@ -1,3 +1,4 @@
+const toughestHint = "Top 5% across all decks by the share of Again ratings in each card’s last 20 scheduled reviews, using available reviews for newer cards. Ties favor more reviews. Cards without lapses are excluded.";
 let filters = { size: 50, checks: [], deck: "", state: "", query: "", sort: "field", desc: false, page: 0 };
 let browseOpen = new Set(),
   collapsed = false,
@@ -59,7 +60,7 @@ function sidebar() {
  ${[
    ["duplicates", "Possible duplicates", "Cards from different notes must match in the same direction. Numbers must match in order on each side. Required text similarity drops from 98% to 94% as the text gets longer."],
    ["inconsistencies", "Inconsistencies", "Checks note fields for missing local media, unmatched math delimiters, braces and LaTeX environments."],
-   ["toughest", "Toughest cards", "Top 5% across all decks by the share of Again ratings in each card’s last 20 scheduled reviews, using available reviews for newer cards. Ties favor more reviews. Cards without lapses are excluded."]
+   ["toughest", "Toughest cards", toughestHint]
  ].map(([key, label, tip]) => `<div class="qualityFilter"><button title="${esc(t(label))}" data-check="${key}" aria-pressed="${filters.checks.includes(key)}" class="${filters.checks.includes(key) ? "on" : ""}">${t(label)}</button>${infoButton(tip)}</div>`).join("")}
 `;
 }
