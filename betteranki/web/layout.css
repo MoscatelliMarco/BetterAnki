@@ -1390,6 +1390,30 @@ button:disabled {
 .browser .qualityFilter [data-check] {
   flex: 1; min-width: 0; padding: 8px 4px 8px 13px; font-size: 14px; overflow-wrap: anywhere;
 }
+#swiss .qualityFilter [aria-busy] + .infoButton {
+  color: transparent;
+  position: relative;
+}
+.qualityFilter [aria-busy] + .infoButton::after,
+.browser:has([data-check][aria-busy]) .toggle[aria-expanded="false"]::after {
+  content: "";
+  width: 14px;
+  height: 14px;
+  box-sizing: border-box;
+  border: 2px solid #f58220;
+  border-right-color: transparent;
+  border-radius: 50%;
+  margin: auto;
+  animation: cardCheckSpin .7s linear infinite;
+}
+.qualityFilter [aria-busy] + .infoButton::after {
+  position: absolute;
+  inset: 0;
+}
+.browser:has([data-check][aria-busy]) .toggle[aria-expanded="false"] svg {
+  display: none;
+}
+@keyframes cardCheckSpin { to { transform: rotate(360deg); } }
 .forecast { min-width: 0; container-type: inline-size; }
 .forecastHead, .forecastHead h3, .forecastLegend, .forecastLegend span, .forecastMode {
   display: flex; align-items: center; gap: 6px;

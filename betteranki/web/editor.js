@@ -4,6 +4,7 @@ let browseOpen = new Set(),
   collapsed = false,
   result,
   searchTimer,
+  busyCheck,
   searchToken = 0,
   editToken = 0;
 let selectAll = false;
@@ -68,6 +69,7 @@ function drawSidebar() {
   const aside = $("aside");
   const y = aside.scrollTop;
   aside.innerHTML = sidebar();
+  if (busyCheck) setBusyCheck(busyCheck);
   aside.scrollTop = y;
 }
 function sortHeaders() {
@@ -148,12 +150,38 @@ function drawResults(root = document, page = result, selected = edit) {
         } aria-label="${t("Next")}">${ic("right")}</button>`
       : "";
 }
-async function search(reset = true, refresh = false) {
+function setBusyCheck(check) {
+  busyCheck = check;
+  $(".qualityFilter [aria-busy]")?.removeAttribute("aria-busy");
+  if (check) $(`[data-check="${check}"]`)?.setAttribute("aria-busy", "true");
+}
+function invalidateSearch() {
+  searchToken++;
+  if (busyCheck) setBusyCheck(null);
+}
+async function runCardCheck(check, token) {
+  const started = performance.now();
+  const timer = setTimeout(() => {
+    if (token === searchToken && screen === "Browse") setBusyCheck(check);
+  }, 150);
+  try {
+    return await rpc("browse", filters);
+  } finally {
+    clearTimeout(timer);
+    if (token === searchToken && busyCheck) {
+      const remaining = 300 - (performance.now() - started);
+      if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
+      if (token === searchToken) setBusyCheck(null);
+    }
+  }
+}
+async function search(reset = true, refresh = false, check = null) {
   clearTimeout(searchTimer);
   if (reset) filters.page = 0;
-  const token = ++searchToken;
+  invalidateSearch();
+  const token = searchToken;
   try {
-    const out = await rpc("browse", filters);
+    const out = check ? await runCardCheck(check, token) : await rpc("browse", filters);
     if (token !== searchToken || screen !== "Browse") return;
     const changed = !refresh || JSON.stringify(result) !== JSON.stringify(out);
     result = out;
@@ -355,6 +383,7 @@ async function saveNote() {
 }
 function changeFilter(changes) {
   if (!canLeave()) return;
+  const addedCheck = changes.checks?.find(key => !filters.checks.includes(key));
   browseCache = null;
   if ("deck" in changes) selectAll = true;
   mobilePanel = "list";
@@ -367,7 +396,7 @@ function changeFilter(changes) {
   // Keep the previous results painted until their replacements arrive.
   $(".inspector").inert = true;
   $(".cardList").inert = true;
-  search(false);
+  search(false, false, addedCheck);
 }
 document.addEventListener("focusin", e => {
   if (e.target.isContentEditable) lastField = e.target;
@@ -395,7 +424,7 @@ document.addEventListener("input", e => {
   } else if (el.matches(".filterQuery")) {
     filters.query = el.value;
     clearTimeout(searchTimer);
-    searchToken++;
+    invalidateSearch();
     searchTimer = setTimeout(() => search(), 190);
   }
 });

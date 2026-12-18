@@ -243,7 +243,7 @@ async function navigate(name) {
   if (name === "Add" && name === screen) return;
   if (!canLeave()) return;
   editToken++;
-  searchToken++;
+  invalidateSearch();
   clearTimeout(searchTimer);
   let initial;
   if (name === "Browse") {
