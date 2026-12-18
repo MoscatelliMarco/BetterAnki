@@ -13,7 +13,10 @@ from aqt import gui_hooks, mw
 from aqt.operations import CollectionOp, QueryOp
 from aqt.operations.deck import add_deck, set_current_deck
 from aqt.qt import (
+    QCursor,
     QEvent,
+    QMenu,
+    QPoint,
     QDesktopServices,
     QUrl,
     QLabel,
@@ -218,6 +221,26 @@ class BetterAnki(QObject):
 
     def style_deck_menu(self, menu, did):
         self.style_dialog(menu)
+        menu.setProperty("betterAnkiDeckMenu", True)
+
+    def position_deck_menu(self, menu, anchor):
+        screen = mw.app.screenAt(anchor) or mw.screen()
+        available = screen.availableGeometry()
+        bounds = QRect(mw.mapToGlobal(QPoint()), mw.size()).intersected(available)
+        if bounds.isEmpty():
+            bounds = available
+        bounds.adjust(8, 8, -8, -8)
+        menu.setMaximumSize(bounds.size())
+
+        def place(start, length, point, size):
+            last = start + length - size
+            preferred = point if point <= last else point - size
+            return max(start, min(preferred, last))
+
+        menu.move(
+            place(bounds.x(), bounds.width(), anchor.x(), menu.width()),
+            place(bounds.y(), bounds.height(), anchor.y(), menu.height()),
+        )
 
     def style_deck_options(self, dialog):
         css = asset("fonts.css") + asset("deck-options.css")
@@ -262,6 +285,9 @@ class BetterAnki(QObject):
 
     def eventFilter(self, obj, event):
         if event.type() == QEvent.Type.Show:
+            # Qt has measured all actions by Show, including other add-ons' entries.
+            if isinstance(obj, QMenu) and obj.property("betterAnkiDeckMenu"):
+                self.position_deck_menu(obj, QCursor.pos())
             # The legacy export module was removed in 26.9.5. Match both
             # dialogs without importing optional Anki modules at startup.
             is_export = type(obj).__name__ == "ExportDialog" and type(obj).__module__ in (
@@ -329,42 +355,83 @@ class BetterAnki(QObject):
         # traffic lights, including macOS fullscreen and window management.
         if sys.platform != "darwin" or mw.app.platformName() != "cocoa":
             return
-        from ctypes import CDLL, CFUNCTYPE, c_bool, c_char_p, c_double, c_long, c_void_p
+        from ctypes import CDLL, CFUNCTYPE, c_bool, c_char_p, c_double, c_float, c_long, c_void_p
 
         objc = CDLL("/usr/lib/libobjc.A.dylib")
         selector = CFUNCTYPE(c_void_p, c_char_p)(("sel_registerName", objc))
         get_class = CFUNCTYPE(c_void_p, c_char_p)(("objc_getClass", objc))
-        get = CFUNCTYPE(c_void_p, c_void_p, c_void_p)(("objc_msgSend", objc))
-        window = get(int(mw.winId()), selector(b"window"))
+        def send(obj, name, result=c_void_p, *args):
+            call = CFUNCTYPE(result, c_void_p, c_void_p, *(kind for kind, _ in args))
+            return call(("objc_msgSend", objc))(obj, selector(name), *(value for _, value in args))
+
+        window = send(int(mw.winId()), b"window")
         if not window:
             return
 
-        def setter(name, kind, value):
-            send = CFUNCTYPE(None, c_void_p, c_void_p, kind)(("objc_msgSend", objc))
-            send(window, selector(name), value)
+        def set_value(obj, name, kind, value):
+            send(obj, name, None, (kind, value))
 
         if dark is None:
             if self.titlebar:
-                color, visibility, transparent = self.titlebar
-                setter(b"setBackgroundColor:", c_void_p, color)
-                setter(b"setTitleVisibility:", c_long, visibility)
-                setter(b"setTitlebarAppearsTransparent:", c_bool, transparent)
-                CFUNCTYPE(None, c_void_p, c_void_p)(("objc_msgSend", objc))(color, selector(b"release"))
+                color, visibility, transparent, label = self.titlebar
+                if label:
+                    mw.windowTitleChanged.disconnect(self.update_title)
+                    self.update_title = None
+                    send(label, b"removeFromSuperview", None)
+                    send(label, b"release", None)
+                set_value(window, b"setBackgroundColor:", c_void_p, color)
+                set_value(window, b"setTitleVisibility:", c_long, visibility)
+                set_value(window, b"setTitlebarAppearsTransparent:", c_bool, transparent)
+                send(color, b"release", None)
                 self.titlebar = None
             return
+
         if not self.titlebar:
-            visible = CFUNCTYPE(c_long, c_void_p, c_void_p)(("objc_msgSend", objc))
-            transparent = CFUNCTYPE(c_bool, c_void_p, c_void_p)(("objc_msgSend", objc))
-            color = get(window, selector(b"backgroundColor"))
-            self.titlebar = (get(color, selector(b"retain")), visible(window, selector(b"titleVisibility")),
-                             transparent(window, selector(b"titlebarAppearsTransparent")))
-        rgb = (25, 26, 24) if dark else (250, 250, 247)
-        make_color = CFUNCTYPE(c_void_p, c_void_p, c_void_p, *([c_double] * 4))(("objc_msgSend", objc))
-        color = make_color(get_class(b"NSColor"), selector(b"colorWithSRGBRed:green:blue:alpha:"),
-                           *(channel / 255 for channel in rgb), 1.0)
-        setter(b"setBackgroundColor:", c_void_p, color)
-        setter(b"setTitleVisibility:", c_long, 1)
-        setter(b"setTitlebarAppearsTransparent:", c_bool, True)
+            color = send(window, b"backgroundColor")
+            button = send(window, b"standardWindowButton:", c_void_p, (c_long, 2))  # Zoom
+            bar = send(button, b"superview")
+            label = None
+            if bar:
+                # A noneditable AppKit label follows the native titlebar during resize.
+                label = send(get_class(b"NSTextField"), b"labelWithString:", c_void_p,
+                             (c_void_p, send(window, b"title")))
+                send(label, b"retain")
+                set_value(label, b"setTranslatesAutoresizingMaskIntoConstraints:", c_bool, False)
+                set_value(label, b"setLineBreakMode:", c_long, 4)  # Truncate long profile names.
+                send(label, b"setContentCompressionResistancePriority:forOrientation:", None,
+                     (c_float, 1), (c_long, 0))
+                font = send(get_class(b"NSFont"), b"boldSystemFontOfSize:", c_void_p, (c_double, 13))
+                set_value(label, b"setFont:", c_void_p, font)
+                set_value(bar, b"addSubview:", c_void_p, label)
+                for anchor, target in ((b"centerXAnchor", bar), (b"centerYAnchor", button)):
+                    constraint = send(send(label, anchor), b"constraintEqualToAnchor:", c_void_p,
+                                      (c_void_p, send(target, anchor)))
+                    set_value(constraint, b"setActive:", c_bool, True)
+                # Reserve symmetric space for the traffic lights on either side.
+                limit = send(send(label, b"widthAnchor"), b"constraintLessThanOrEqualToAnchor:constant:",
+                             c_void_p, (c_void_p, send(bar, b"widthAnchor")), (c_double, -176))
+                set_value(limit, b"setActive:", c_bool, True)
+
+                def update_title(text):
+                    title = send(get_class(b"NSString"), b"stringWithUTF8String:", c_void_p,
+                                 (c_char_p, text.encode()))
+                    set_value(label, b"setStringValue:", c_void_p, title)
+
+                self.update_title = update_title
+                mw.windowTitleChanged.connect(update_title)
+            self.titlebar = (send(color, b"retain"), send(window, b"titleVisibility", c_long),
+                             send(window, b"titlebarAppearsTransparent", c_bool), label)
+
+        def rgb(r, g, b):
+            return send(get_class(b"NSColor"), b"colorWithSRGBRed:green:blue:alpha:", c_void_p,
+                        (c_double, r / 255), (c_double, g / 255), (c_double, b / 255), (c_double, 1))
+
+        label = self.titlebar[3]
+        if label:
+            set_value(label, b"setTextColor:", c_void_p, rgb(173, 174, 167) if dark else rgb(91, 92, 86))
+            set_value(window, b"setTitleVisibility:", c_long, 1)
+        set_value(window, b"setBackgroundColor:", c_void_p, rgb(25, 26, 24) if dark else rgb(250, 250, 247))
+        set_value(window, b"setTitlebarAppearsTransparent:", c_bool, True)
 
     def appearance(self):
         p = self.prefs()
@@ -905,7 +972,8 @@ class BetterAnki(QObject):
                 label = self.decks_label()
                 content.body = f"""<div id="ba-trail"><button onclick="pycmd('better-decks')">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>{label}</button>
-                    <div class="ba-path"></div></div>""" + content.body
+                    <div class="ba-path" tabindex="0" aria-describedby="ba-deck-tip"></div>
+                    <div id="ba-deck-tip" role="tooltip"></div></div>""" + content.body
             else:
                 content.body += script(
                     self.prefs(), ("locales.js", "shared.js", "review.js")
@@ -1011,7 +1079,7 @@ class BetterAnki(QObject):
                 const trail = document.querySelector(".ba-path");
                 if (!trail) return;
                 trail.textContent = {js(leaf)};
-                trail.title = {js(" › ".join(path))};
+                trail.nextElementSibling.textContent = {js(" › ".join(path))};
             }})()"""
         )
         if not mw.col.conf["dueCounts"] and getattr(mw.reviewer, "_v3", None):

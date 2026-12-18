@@ -37,15 +37,43 @@ function dropdown(key, value, choices) {
   return `<div class="dropdown"><button class="range${key === "size" ? " miniLink" : ""}" data-drop="${key}" aria-expanded="false"><span>${label(
     choices.find(([id]) => id === value)?.[1]
   )}</span>${ic("right")}</button>
- <div class="dropmenu" hidden>${choices
+ <div class="dropmenu" popover="manual" hidden>${choices
    .map(
      ([id, text]) =>
        `<button data-choice="${id}" class="${id === value ? "selected" : ""}">${label(text)}</button>`
    )
    .join("")}</div></div>`;
 }
+function positionMenu(menu) {
+  const box = menu.previousElementSibling.getBoundingClientRect();
+  const gap = 8;
+  const zoom = menu.currentCSSZoom || 1;
+  const width = (innerWidth - 2 * gap) / zoom;
+  menu.style.minWidth = Math.min(width, Math.max(box.width / zoom, menu.closest(".browseFooter") ? 124 : 165)) + "px";
+  menu.style.maxWidth = Math.min(width, 400) + "px";
+  menu.style.maxHeight = "";
+  const above = box.top - 2 * gap;
+  const below = innerHeight - box.bottom - 2 * gap;
+  const up = menu.getBoundingClientRect().height > below && above > below;
+  const room = up ? above : below;
+  if (room >= 40) menu.style.maxHeight = Math.min(290, room / zoom) + "px";
+  const rect = menu.getBoundingClientRect();
+  const left = menu.closest(".editor, .sortbar") ? box.left : box.right - rect.width;
+  const top = up ? box.top - gap - rect.height : box.bottom + gap;
+  menu.style.left = Math.max(gap, Math.min(left, innerWidth - rect.width - gap)) / zoom + "px";
+  menu.style.top = Math.max(gap, Math.min(top, innerHeight - rect.height - gap)) / zoom + "px";
+}
+function repositionMenu() {
+  const menu = $(".dropmenu:not([hidden])");
+  if (menu) positionMenu(menu);
+}
+window.addEventListener("resize", repositionMenu);
+document.addEventListener("scroll", event => {
+  if (!event.target.closest?.(".dropmenu")) repositionMenu();
+}, true);
 function closeMenus() {
   document.querySelectorAll(".dropmenu").forEach(el => {
+    el.hidePopover();
     el.hidden = true;
     el.previousElementSibling.setAttribute("aria-expanded", "false");
   });
@@ -301,11 +329,8 @@ async function click(e) {
     if (show) {
       el.setAttribute("aria-expanded", "true");
       menu.hidden = false;
-      menu.classList.toggle(
-        "upward",
-        el.getBoundingClientRect().bottom + menu.offsetHeight > innerHeight &&
-          el.getBoundingClientRect().top > innerHeight / 2
-      );
+      menu.showPopover();
+      positionMenu(menu);
       menu.querySelector(".selected")?.focus({ preventScroll: true });
     }
     return;

@@ -252,7 +252,32 @@ body.ba-bottom #outer {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+#ba-trail { position: relative; }
+#ba-deck-tip {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 10;
+  pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+  max-width: min(340px, 80vw);
+  padding: 6px 10px;
+  border: 1px solid var(--ba-line);
+  background: var(--ba-bg);
+  box-shadow: 0 4px 16px #0002;
+  color: var(--ba-fg);
+  font: 500 13px/1.45 "DM Sans", sans-serif;
+  text-align: left;
+}
+.ba-path:is(:hover, :focus-visible) + #ba-deck-tip {
+  visibility: visible;
+  opacity: 1;
+  transition: opacity 120ms ease-out 320ms;
+}
 .ba-path {
+  justify-self: end;
+  max-width: 100%;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

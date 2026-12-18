@@ -114,22 +114,17 @@ button:disabled {
   height: 15px;
 }
 .dropmenu {
-  position: absolute;
-  top: calc(100% + 9px);
-  right: 0;
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  color: inherit;
   z-index: 10;
   background: var(--cardbg);
   border: 1px solid var(--line);
   box-shadow: 0 12px 40px #0002;
-  min-width: max(100%, 165px);
-  max-width: min(400px, 83cqw);
   padding: 5px;
   max-height: min(290px, 40vh);
   overflow: auto;
-}
-.dropmenu.upward {
-  bottom: calc(100% + 9px);
-  top: auto;
 }
 .dropmenu button {
   display: flex;
@@ -211,11 +206,6 @@ button:disabled {
 }
 .editor .range {
   min-height: 51px;
-}
-.editor .dropmenu,
-.sortbar .dropmenu {
-  left: 0;
-  right: auto;
 }
 .editor textarea {
   resize: vertical;
@@ -673,9 +663,11 @@ button:disabled {
 }
 .settings h3 {
   font-size: 18px;
+  font-weight: 600;
 }
 .settings .choices button {
   font-size: 14px;
+  font-weight: 500;
   min-height: 39px;
   padding: 7px 12px;
 }
@@ -1373,7 +1365,6 @@ button:disabled {
 #swiss .browseFooter .range {
   padding: 0; border: 0; background: transparent; gap: 6px; font-size: inherit;
 }
-.browseFooter .dropmenu { min-width: max(124px, 100%); }
 .browseFooter .dropmenu button { font-weight: 500; white-space: nowrap; padding-inline: 14px; }
 .browseFooter .range span { white-space: nowrap; }
 #swiss .infoButton {

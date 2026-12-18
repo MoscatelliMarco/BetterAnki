@@ -337,12 +337,23 @@ def check():
 
     from aqt.deckoptions import DeckOptionsDialog
     from aqt.import_export.exporting import ExportDialog
-    from aqt.qt import QMenu
+    from aqt.qt import QMenu, QPoint, QRect
     from aqt.utils import GetTextDialog, tr
 
     menu = QMenu(mw)
     aqt.gui_hooks.deck_browser_will_show_options_menu(menu, 1)
     assert "#ff603d" in menu.styleSheet()
+    for label in ("Rename", "Options", "Export", "Delete"):
+        menu.addAction(label)
+    bounds = QRect(mw.mapToGlobal(QPoint()), mw.size()).intersected(mw.screen().availableGeometry())
+    bounds.adjust(8, 8, -8, -8)
+    for anchor in (bounds.topLeft(), bounds.topRight(), bounds.bottomLeft(), bounds.bottomRight()):
+        with patch("betteranki.desktop.QCursor") as cursor:
+            cursor.pos.return_value = anchor
+            menu.popup(anchor)
+            pump(30)
+            assert bounds.contains(menu.geometry()), (bounds, menu.geometry())
+            menu.hide()
     rename = GetTextDialog(mw, tr.decks_new_deck_name(), default="Sample")
     rename.show()
     assert "#ff603d" in rename.styleSheet()
@@ -424,6 +435,19 @@ def check():
     click("[data-view=Stats]")
     assert js("document.querySelector('[data-drop=period]').textContent.trim()") == "Yearly"
     click("[data-drop=period]")
+    assert js("""(() => {
+        const menu = document.querySelector('.dropmenu:popover-open');
+        const trigger = menu.previousElementSibling;
+        for (const x of ['left', 'right']) for (const y of ['top', 'bottom']) {
+            trigger.style.cssText = 'position:fixed;width:100px;' + x + ':0;' + y + ':0';
+            window.dispatchEvent(new Event('resize'));
+            const r = menu.getBoundingClientRect();
+            if (r.left < 7 || r.top < 7 || r.right > innerWidth - 7 || r.bottom > innerHeight - 7) return false;
+        }
+        trigger.removeAttribute('style');
+        window.dispatchEvent(new Event('resize'));
+        return true;
+    })()""")
     shot("stats")
     assert not js("!!document.querySelector('[data-choice=\"0\"]')")
     click('[data-choice="30"]')
@@ -578,7 +602,9 @@ def check():
         const trail = document.querySelector('#ba-trail');
         const back = trail.querySelector('button');
         const leaf = trail.querySelector('.ba-path');
-        const name = [...leaf.title.split(" › ").at(-1)];
+        const tip = document.querySelector('#ba-deck-tip');
+        const name = [...tip.textContent.split(" › ").at(-1)];
+        if (leaf.title || !name.length || tip.role !== 'tooltip') return false;
         const expected = name.slice(0, 20).join("") + (name.length > 20 ? "..." : "");
         const box = trail.getBoundingClientRect();
         return leaf.textContent === expected && Math.abs(back.getBoundingClientRect().left - box.left) < 1 &&
