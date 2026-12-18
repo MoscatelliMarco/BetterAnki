@@ -188,7 +188,7 @@ function newDeckDialog() {
   form.elements.name.select();
 }
 
-let facts = [], currentFact, factRequest = 0;
+let facts = prefs.facts || [], currentFact, factRequest = 0;
 const shownThisRound = new Set();
 const recentFacts = [...prefs.factHistory];
 // Marsaglia–Tsang gamma draws for Dirichlet concentrations >= 1.
@@ -230,7 +230,7 @@ function factSection() {
   const label = esc(t("Show another fun fact"));
   return `<section class="funFact"><h3>${t("Fun fact")}</h3>
     <p aria-live="polite">${esc(currentFact.text)}</p>
-    <button type="button" data-next-fact data-info="${label}" aria-label="${label}">${ic("refresh")}</button>
+    <button type="button" data-next-fact aria-label="${label}">${ic("refresh")}</button>
   </section>`;
 }
 function nextFact() {
@@ -247,8 +247,7 @@ async function loadFact() {
   if (busy) return;
   const ranked = await rpc("fact");
   if (request !== factRequest) return;
-  if (currentFact && ranked.length === facts.length && ranked.every((f, i) => f.id === facts[i].id &&
-      f.text === facts[i].text && f.alpha === facts[i].alpha)) return;
+  // Update the weights for the next draw without replacing the visible story.
   facts = ranked;
   currentFact = null;
   if (screen !== "Decks") return;

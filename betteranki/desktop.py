@@ -341,6 +341,13 @@ class BetterAnki(QObject):
         p["icons"]["default"] = self.anki_icon
         return p
 
+    def dashboard_prefs(self, prefs):
+        prefs["mcp"] = self.mcp.settings()
+            from .facts import localized_facts
+            scores = self.fact_cache.get("scores", mw.pm.profile.get("betterankiFactScores"))
+            prefs["facts"] = localized_facts(prefs["lang"], scores)
+        return prefs
+
     def github(self):
         url = self.conf.get("github") or "https://github.com/MoscatelliMarco/BetterAnki"
         if (
@@ -459,7 +466,7 @@ class BetterAnki(QObject):
                     app.addPixmap(source.pixmap(size, size))
         mw.app.setWindowIcon(app)
         mw.setWindowIcon(window)
-        self.send("settings", p)
+        self.send("settings", self.dashboard_prefs(p))
         self.toolbar()
         if mw.state == "review":
             for web in (mw.web, mw.bottomWeb):
@@ -485,7 +492,7 @@ class BetterAnki(QObject):
         mw.web.setMinimumWidth(320)
         self.view.set_bridge_command(self.command, self)
         content = '<main id="swiss" class="app b"></main>' + script(
-            self.prefs(),
+            self.dashboard_prefs(self.prefs()),
             (*COMMON, "decks.js", "stats.js", "preview.js", "editor.js", "app.js"),
         )
         self.view.stdHtml(
@@ -820,8 +827,13 @@ class BetterAnki(QObject):
             elif action == "fact" and self.prefs()["showFacts"]:
                 from .facts import ranked_facts
                 language, cache = self.prefs()["lang"], self.fact_cache
+                def ranked(rows):
+                    if self.open and cache is self.fact_cache:
+                        mw.pm.profile["betterankiFactScores"] = cache["scores"]
+                    reply(rows)
+
                 QueryOp(parent=mw, op=lambda col: ranked_facts(col, language, cache),
-                        success=reply).failure(fail).run_in_background()
+                        success=ranked).failure(fail).run_in_background()
                 return
             elif action == "native":
                 self.native(p)

@@ -481,7 +481,7 @@ window.BA = {
     const reload = prefs.lang !== p.lang || prefs.showFacts !== p.showFacts;
     prefs = p;
     if (reload) {
-      facts = [];
+      facts = prefs.facts || [];
       currentFact = null;
       loadFact();
     }

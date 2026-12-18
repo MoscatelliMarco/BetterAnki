@@ -1455,17 +1455,17 @@ button:disabled {
   grid-template-columns: auto minmax(0, 1fr) 32px;
   align-items: start;
   gap: 6px 20px;
-  padding: 23px 13px;
+  padding: 26px 13px;
   border-bottom: 1px solid var(--rule);
 }
 #swiss .funFact h3 {
   margin: 0;
-  font: 500 15px/24px "DM Sans", sans-serif;
+  font: 500 16px/24px "DM Sans", sans-serif;
   letter-spacing: -.02em;
   color: var(--red);
 }
 .funFact .formula { font-size: 1.08em; color: inherit; white-space: nowrap; }
-.funFact p { margin: 0; color: var(--sub); line-height: 1.5; overflow-wrap: anywhere; }
+.funFact p { margin: 0; color: var(--sub); font-size: calc(1em + 1px); line-height: 1.5; overflow-wrap: anywhere; }
 .funFact button {
   width: 32px;
   height: 32px;

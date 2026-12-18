@@ -283,9 +283,21 @@ def check():
         reopened.db.close()
     mw.pm.profile["betterankiFacts"] = restored
     addon.stop()
+    # Observe the first dashboard insertion before asynchronous ranking can finish.
+    from aqt.qt import QWebEngineScript
+    probe = QWebEngineScript()
+    probe.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
+    probe.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
+    probe.setSourceCode("""new MutationObserver((changes, observer) => {
+        if (!document.querySelector('.home')) return;
+        window.firstFact = !!document.querySelector('.funFact p')?.textContent;
+        observer.disconnect();
+    }).observe(document, {subtree: true, childList: true})""")
+    view.page().scripts().insert(probe)
     addon.start()
     pump(1200)
-    assert js("!!document.querySelector('.funFact p')")
+    view.page().scripts().remove(probe)
+    assert js("window.firstFact && !!document.querySelector('.funFact p')")
     after_reload = mw.pm.profile["betterankiFacts"]
     assert after_reload[:-1] == recent[1:]
     assert after_reload[-1] not in recent[-history_limit:]

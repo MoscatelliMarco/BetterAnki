@@ -59,7 +59,13 @@ def ranked_facts(col, language, state):
         vocab = set().union(*(keys for keys, _ in rows))
         scores = weights(note_texts(col), vocab)
         state["scores"] = [sum(scores.get(w, 0) for w in keys) for keys, _ in rows]
-    scores = state["scores"]
+    return localized_facts(language, state["scores"])
+
+
+def localized_facts(language, scores=None):
+    rows = catalog()
+    if not scores or len(scores) != len(rows):
+        scores = [0] * len(rows)
     scale = (len(rows) // 3 - 1) / max(scores) if max(scores) else 0
     language_index = LANGS.index(language)
     result = []
