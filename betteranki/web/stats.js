@@ -94,7 +94,7 @@ function showDayTooltip(cell) {
     heading.textContent = cell.dataset.date;
     tip.append(heading, cell.dataset.details);
   }
-  $("#swiss").append(tip);
+  (cell.closest("dialog") || $("#swiss")).append(tip);
   const box = cell.getBoundingClientRect();
   const left = box.left + (box.width - tip.offsetWidth) / 2;
   tip.style.left = Math.max(8, Math.min(left, innerWidth - tip.offsetWidth - 8)) + "px";

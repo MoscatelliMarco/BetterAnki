@@ -27,6 +27,10 @@ function updateButtons() {
   if (buttons.length < 4) labels.splice(1, 1);
   buttons.forEach((button, i) => {
     if (labels[i]) button.firstChild.nodeValue = labels[i];
+    const action = ["again", "hard", "good", "easy"][Number(button.dataset.ease)-1];
+    const keys = prefs.keys[action] || [];
+    button.dataset.hint = keyLabel(keys[0]);
+    button.title = keys.map(keyLabel).join(" / ");
   });
 }
 new MutationObserver(updateButtons).observe(middle, { childList: true, subtree: true });

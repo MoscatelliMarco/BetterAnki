@@ -1048,10 +1048,10 @@ h3 {
 }
 .analysis {
   display: grid;
-  gap: 24px;
 }
+.details .analysis,
 .details .double {
-  gap: 24px;
+  gap: var(--stats-gap);
 }
 .ratings,
 .habits {

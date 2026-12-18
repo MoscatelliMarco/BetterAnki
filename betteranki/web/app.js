@@ -91,7 +91,7 @@ function mcpSettings() {
   const count = read => tools.filter(tool => tool.enabled && tool.read === read).length;
   return `<div class="mcpSettings">
     <label class="prefToggle"><span>${t("MCP server")}</span>
-      <input type="checkbox" data-mcp="server" ${enabled ? "checked" : ""}></label>
+      <input type="checkbox" role="switch" data-mcp="server" ${enabled ? "checked" : ""}></label>
     <div class="mcpSetup"><span>${t("Connect a local AI client to this profile while Anki is open.")}<code>${esc(prefs.mcp.url)}</code></span>
       <button data-copy-mcp aria-live="polite">${promptLabel(false)}</button></div>
     <button class="mcpSummary" data-mcp-expand aria-expanded="${toolsExpanded}" aria-controls="mcpTools">
@@ -102,10 +102,27 @@ function mcpSettings() {
       ${tools.map(tool => `<label class="mcpTool">
         <span><b>${tool.name}</b><small>${t(tool.description)}</small></span>
         <span class="access ${tool.read ? "" : "write"}">${t(tool.read ? "Read" : "Write")}</span>
-        <input type="checkbox" data-mcp="${tool.name}" ${tool.enabled ? "checked" : ""}>
+        <input type="checkbox" role="switch" data-mcp="${tool.name}" ${tool.enabled ? "checked" : ""}>
       </label>`).join("")}
     </div>
   </div>`;
+}
+let pinsExpanded = false;
+function pinnedSetting(label) {
+  const hint = infoButton("Pin up to four decks from the ··· menu in All decks.");
+  const enabled = prefs.showPinned;
+  const hasPins = enabled && prefs.pins.length > 0;
+  if (!hasPins) pinsExpanded = false;
+  const expanded = hasPins && pinsExpanded;
+  const rows = prefs.pins.map(id => {
+    const name = esc(pathOf(id) || t("Missing deck"));
+    const action = esc(t("Unpin")) + " · " + name;
+    return `<div class="pinRow"><span>${name}</span><button data-unpin="${esc(id)}" aria-label="${action}" title="${action}">${ic("unpin")}</button></div>`;
+  }).join("");
+  return `<div class="prefToggle"><span><label for="showPinned">${t(label)}</label> ${hint}</span>
+    <div class="pinActions">${hasPins ? `<button data-pin-list aria-controls="pinList" aria-expanded="${expanded}" aria-label="${t("Pinned")}">${prefs.pins.length} / 4 ${ic("down")}</button>` : ""}
+    <input id="showPinned" type="checkbox" role="switch" data-toggle-pref="showPinned" ${enabled ? "checked" : ""}></div></div>
+    ${hasPins ? `<div id="pinList" ${expanded ? "" : "inert"}><div>${rows}</div></div>` : ""}`;
 }
 function settings() {
   const options = [
@@ -154,10 +171,8 @@ function settings() {
       [["never", "Never"], ["5", "5 min"], ["15", "15 min"], ["60", "60 min"]]
     ]
   ];
-  return `<div class="page settings">
- <h1>${t("Settings")}</h1>
- ${options
-   .map(
+  const hidden = tab => category === tab ? "" : "hidden";
+  const sections = options.map(
      ([k, label, options]) =>
        `<section><h3>${t(label)} ${k === "icon" ? infoButton("The app icon changes only while Anki is open.") : ""}</h3><div class="choices">${options
          .map(
@@ -169,18 +184,23 @@ function settings() {
              }${t(name)}</button>`
          )
          .join("")}</div></section>`
-   )
-   .join("")}
+   );
+  return `<div ${hidden("General")}>${sections.slice(0, 3).join("")}</div>
+ <div ${hidden("Study")}>${sections.slice(3).join("")}
  ${[
    ["showXP", "Show XP and daily challenges"],
    ["showFacts", "Show fun facts"],
    ["showDeckOverview", "Show deck overview before studying"],
+   ["showPinned", "Show pinned decks"],
    ["showRecents", "Show recent decks"],
    ["hideStudyNav", "Hide navigation bar while studying"]
- ].map(([key, label]) =>
-   `<label class="prefToggle"><span>${t(label)}</span><input type="checkbox" data-toggle-pref="${key}" ${prefs[key] ? "checked" : ""}></label>`
+ ].map(([key, label]) => key === "showPinned" ?
+   pinnedSetting(label) :
+   `<label class="prefToggle"><span>${t(label)}</span><input type="checkbox" role="switch" data-toggle-pref="${key}" ${prefs[key] ? "checked" : ""}></label>`
  ).join("")}
- ${mcpSettings()}
+ </div><div ${hidden("MCP server")}>${mcpSettings()}</div>
+ <div ${hidden("Shortcuts")}>${category === "Shortcuts" ? keySettings() : ""}</div>
+ <div ${hidden("General")}>
  <button class="github" data-native="github" ${prefs.github ? "" : "disabled"} title="${t(
     prefs.github ? "View code on GitHub" : "Link coming soon"
   )}">${ic("star")} ${t("Star on GitHub")} ${ic("up")}</button></div>`;
@@ -189,7 +209,7 @@ function render(preserve = false, prepared = null) {
   hideDay();
   if (!data) return;
   const y = preserve ? $(".screen")?.scrollTop : 0;
-  const html = prepared || { Decks: home, Deck: deckPage, Stats: details, Browse: browserPage, Add: addPage, Settings: settings }[
+  const html = prepared || { Decks: home, Deck: deckPage, Stats: details, Browse: browserPage, Add: addPage }[
     screen
   ]();
   $(".startup")?.remove();
@@ -228,9 +248,34 @@ function prepareBrowse() {
   }
   return browseCache.pending;
 }
-async function navigate(name) {
+const backStack = [];
+function rememberPage() {
+  backStack.push({screen, deck: screen === "Deck" ? overview.id : null});
+  if (backStack.length > 50) backStack.shift();
+}
+function goBack() {
+  if ($("#popup")?.open) return $("#popup").close();
+  if ($("#preferences")?.open) return $("#preferences").close();
+  if (screen === "Browse" && narrowBrowse.matches && mobilePanel !== "list") {
+    if (canLeave()) showPanel("list");
+    return;
+  }
+  if (!canLeave()) return;
+  const previous = backStack.pop();
+  if (previous?.deck && decks.has(previous.deck)) return openDeck(previous.deck, false, true);
+  return navigate(previous?.deck ? "Decks" : previous?.screen || "Decks", true);
+}
+async function navigate(name, returning = false) {
   if (name === "Sync") return rpc("sync");
   if (!data) return;
+  if (name === "Settings") return openSettings();
+  $("#preferences")?.close();
+  if (name === "Find") {
+    await navigate("Decks");
+    $(".search input")?.select();
+    $(".search input")?.focus();
+    return;
+  }
   const ticket = ++navigation;
   if (name === "Decks" && screen === name) return;
   if (name === "Browse" && screen === name) {
@@ -264,6 +309,7 @@ async function navigate(name) {
     statsHistory = out.history || data.history;
   }
   if (name === "Decks" && screen !== name) currentFact = null;
+  if (!returning && screen !== name) rememberPage();
   screen = name;
   edit = null;
   result = null;
@@ -301,6 +347,7 @@ document.addEventListener("change", e => {
     return;
   }
   const key = e.target.dataset.togglePref;
+  if (key === "showPinned" && !e.target.checked) pinsExpanded = false;
   if (key) rpc("pref", { name: key, value: e.target.checked });
 });
 async function click(e) {
@@ -308,7 +355,8 @@ async function click(e) {
     d = el?.dataset;
   if (!e.target.closest(".dropdown")) closeMenus();
   if (!el) {
-    if (e.target === $("#popup")) $("#popup").close();
+    if (e.target === $("#preferences")) $("#preferences").close();
+    else if (e.target === $("#popup")) $("#popup").close();
     else
       e.target
         .closest("[data-row]")
@@ -316,6 +364,20 @@ async function click(e) {
         .click();
     return;
   }
+  if ("closeSettings" in d) return $("#preferences").close();
+  if (d.category) {
+    category = d.category;
+    return drawSettings(true);
+  }
+  if (d.record) return listen(el);
+  if (d.removeKey) return saveKeys(d.removeKey, null);
+  if ("pinList" in d) {
+    pinsExpanded = !pinsExpanded;
+    el.setAttribute("aria-expanded", String(pinsExpanded));
+    $("#pinList").inert = !pinsExpanded;
+    return;
+  }
+  if (d.unpin) return rpc("unpin", {id:d.unpin});
   if ("challenges" in d) return showChallenges();
   if ("xp" in d) return showXP();
   if ("copyMcp" in d) {
@@ -362,6 +424,7 @@ async function click(e) {
   if ("deck" in d) {
     if (el.closest("dialog")) {
       $("#popup").close();
+      if (modalKind === "binding") return addDeckBinding(d.deck);
       if (modalKind === "scope") {
         historyEnd.Stats = 0;
         scope = d.deck;
@@ -454,7 +517,14 @@ document.addEventListener("input", e => {
   }
 });
 document.addEventListener("keydown", e => {
+  if (recording) return captureKey(e);
   const menu = $(".dropmenu:not([hidden])");
+  if (prefs.keys.back.includes(chord(e)) && !e.isComposing &&
+      (e.metaKey || e.ctrlKey || !e.target.closest("input,textarea,select,[contenteditable=true]"))) {
+    e.preventDefault();
+    if (!e.repeat) menu ? closeMenus() : goBack();
+    return;
+  }
   if (menu || $("#popup")?.open) {
     if (e.key === "Escape") {
       e.preventDefault();
@@ -464,7 +534,7 @@ document.addEventListener("keydown", e => {
         closeMenus();
       } else $("#popup").close();
     }
-    if (e.key === "Enter" && e.target.id === "lookup") $(".options .name:not(:disabled)")?.click();
+    if (e.key === "Enter" && e.target.id === "lookup") $(".options .name:not([data-deck='']):not(:disabled)")?.click();
     if (["ArrowDown", "ArrowUp"].includes(e.key) && !e.target.closest(".challengeList")) {
       e.preventDefault();
       const items = [
@@ -477,6 +547,27 @@ document.addEventListener("keydown", e => {
       ]?.focus();
     }
     return;
+  }
+  if ($("#preferences")?.open || e.isComposing || e.defaultPrevented) return;
+  if (!e.target.closest("input,textarea,select,[contenteditable=true]")) {
+    const key = chord(e);
+    const action = Object.keys(prefs.keys).find(name =>
+      (name.startsWith("deck:") || ["sync","find"].includes(name) ||
+       (name === "deck" && screen === "Deck") || (name === "home" && screen === "Decks")) &&
+      prefs.keys[name].includes(key));
+    if (action && !(["Space","Enter"].includes(key) && e.target.closest("button:not([data-start])"))) {
+      e.preventDefault();
+      if (e.repeat) return;
+      if (action === "deck") return study(overview.id);
+      if (action === "home") return study("auto");
+      if (action.startsWith("deck:")) {
+        const id = action.slice(5);
+        if (!decks.has(id)) return toast(t("Deck not found."), true);
+        if (canLeave()) return study(id);
+        return;
+      }
+      return navigate({sync:"Sync", find:"Find"}[action]);
+    }
   }
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && edit) {
     e.preventDefault();
@@ -498,17 +589,17 @@ document.addEventListener("keydown", e => {
     }
     return;
   }
-  if (screen === "Deck" && [" ", "Enter"].includes(e.key) && !e.target.closest("button:not([data-start])")) {
-    e.preventDefault();
-    return study(overview.id);
-  }
-  const target = { d: "Decks", a: "Add", b: "Browse", t: "Stats", y: "Sync", Escape: "Decks" }[e.key];
+  const target = { d: "Decks", a: "Add", b: "Browse", t: "Stats", Escape: "Decks" }[e.key];
   if (target) navigate(target);
-  else if (e.key === "s" && screen === "Decks") study("auto");
 });
 window.BA = {
+  studyDeck(id) {
+    if (decks.has(id)) study(id);
+    else toast(t("Deck not found."), true);
+  },
   reviewStarted() {
-    if (screen === "Deck") navigate("Decks");
+    backStack.length = 0;
+    if (screen !== "Decks") navigate("Decks", true);
   },
   mcpUsage(counts) {
     prefs.mcp.counts = counts;
@@ -558,16 +649,22 @@ window.BA = {
       currentFact = null;
       loadFact();
     }
-    render(true);
+    if ($("#preferences")?.open) {
+      theme();
+      drawSettings();
+    } else if (!dirty && !saving) render(true);
   },
-  navigate,
+  navigate: name => navigate(name),
   async prepare({ target, token }) {
     try {
-      await navigate(target);
+      await navigate(target.startsWith("deck:") ? "Decks" : target);
     } finally {
-      if (screen === target) {
+      if (screen === target || target === "Settings" || target === "Find" || target.startsWith("deck:")) {
         void $(".screen").offsetHeight;
         await document.fonts.ready;
+        if (target === "Settings") {
+          await Promise.allSettled($("#preferences")?.getAnimations().map(a => a.finished) || []);
+        }
         requestAnimationFrame(() => requestAnimationFrame(() => pycmd("better-page:" + token)));
       }
     }

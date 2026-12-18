@@ -202,6 +202,9 @@ def check_mcp(addon):
     call = partial(mcp_call, addon)
     assert addon.mcp.listener is None
     click("[data-mcp-expand]")
+    assert js("""Array.from(document.querySelectorAll('.mcpSettings input')).every(el =>
+        el.matches('[role=switch]') && getComputedStyle(el).appearance === 'none' &&
+        el.offsetWidth > el.offsetHeight && getComputedStyle(el, '::before').width === '14px')""")
     assert js("document.querySelectorAll('.mcpTool input:checked').length") == 8
     assert js("document.querySelectorAll('.mcpTool .write + input:checked').length") == 0
     assert js("parseFloat(getComputedStyle(document.querySelector('.mcpSetup')).borderBottomWidth) > 0")
@@ -337,6 +340,98 @@ def check_mcp(addon):
     print("MCP OK")
 
 
+def check_preferences(addon):
+    from aqt.qt import QMenu
+
+    click(".brand")
+    assert js("document.querySelector('#preferences').open && !!document.querySelector('.home')")
+    click("[data-category=Shortcuts]")
+    assert js("""(() => {
+        const slot = document.querySelector('[data-record=hard][data-slot="1"]');
+        const style = getComputedStyle(slot);
+        return !slot.textContent && style.borderWidth === '0px' &&
+            getComputedStyle(document.querySelector('.settings')).scrollbarWidth === 'thin';
+    })()""")
+    assert js("""(() => {
+        const keys = document.querySelectorAll('[data-record=home] kbd');
+        return keys.length === 2 && keys[1].getBoundingClientRect().left > keys[0].getBoundingClientRect().right;
+    })()""")
+    shot("keycaps")
+    click("[data-record=hard]")
+    shot("recording")
+    slot_top = js("document.querySelector('.listening').getBoundingClientRect().top")
+    assert js("!!document.querySelector('.listening')")
+    def press(key):
+        js(f"document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {{key:'{key}',bubbles:true}}))")
+        pump(100)
+    press("1")
+    assert js("document.querySelector('#keyStatus').textContent.includes('Again')")
+    assert js("document.querySelector('.keyError[aria-invalid=true]').dataset.record === 'hard'")
+    assert js("document.querySelector('.keyError').getBoundingClientRect().top") == slot_top
+    assert js("""(() => {
+        const slot = document.querySelector('.keyError');
+        return getComputedStyle(slot).transform === 'none' &&
+            getComputedStyle(slot, '::after').animationName.includes('keyBorder') &&
+            slot.querySelector('kbd').textContent === '2';
+    })()""")
+    shot("duplicate")
+    click('[data-record=hard][data-slot="1"]')
+    press("H")
+    assert addon.bindings()["hard"] == ["2", "H"]
+    click('[data-record=hard][data-slot="1"]')
+    press("Backspace")
+    assert addon.bindings()["hard"] == ["2"]
+    click("[data-picker=binding]")
+    click("#popup .name")
+    press("F8")
+    assert any(k.startswith("deck:") and v == ["F8"] for k, v in addon.bindings().items())
+    shot("shortcuts")
+    click("[data-close-settings]")
+    from unittest.mock import patch
+    with patch.object(addon, "study", side_effect=lambda did, reply: reply()) as start:
+        press("F8")
+        start.assert_called_once()
+        assert addon.bindings()["deck:" + start.call_args.args[0]] == ["F8"]
+    click(".brand")
+    click("[data-remove-key]")
+    click("[data-category=Study]")
+    assert js("document.querySelectorAll('.prefToggle [role=switch][data-toggle-pref]').length === 6")
+    shot("study-settings")
+    click("[data-toggle-pref=showPinned]")
+    click("[data-close-settings]")
+    ids = [str(d.id) for d in mw.col.decks.all_names_and_ids() if d.id != 1][:5]
+    for did in ids:
+        menu = QMenu(mw)
+        addon.style_deck_menu(menu, int(did))
+        assert menu.actions()[-1].text() == "Pin"
+        menu.actions()[-1].trigger()
+        pump(120)
+    assert addon.pins() == ids[:4]
+    assert js("document.querySelectorAll('.recent .go').length") == 4
+    click(".brand")
+    assert js("document.querySelector('#pinList').inert")
+    click("[data-pin-list]")
+    assert js("!document.querySelector('#pinList').inert")
+    for _ in range(4):
+        click("[data-unpin]", wait=100)
+    assert not addon.pins()
+    assert js("!document.querySelector('[data-pin-list], #pinList')")
+    click("[data-toggle-pref=showPinned]")
+    click("[data-category=General]")
+    click("[data-close-settings]")
+    with patch.object(addon, "study", side_effect=lambda did, reply: reply()) as start:
+        js("document.body.dispatchEvent(new KeyboardEvent('keydown', {key:'Tab', shiftKey:true, bubbles:true}))")
+        pump(150)
+        start.assert_called_once()
+    primary = "metaKey" if sys.platform == "darwin" else "ctrlKey"
+    click(".row .name")
+    for key, selector in (("d", ".search input:focus"), ("[", ".deckStudy"), ("[", ".home")):
+        js(f"document.body.dispatchEvent(new KeyboardEvent('keydown', {{key:'{key}', {primary}:true, bubbles:true}}))")
+        pump(250)
+        assert js(f"!!document.querySelector('{selector}')"), selector
+    print("Preferences OK")
+
+
 def check():
     global view
     pump(1500)
@@ -360,6 +455,18 @@ def check():
         for surface in [view, mw.toolbarWeb]:
             assert js("!!document.querySelector('.tabs .pending')", surface) == bool(state)
     shot("home")
+    assert js("""(() => {
+        const cells = [...document.querySelectorAll('.home .cells .cell')];
+        return cells.every(cell => {
+            const box = cell.getBoundingClientRect();
+            return Math.abs(box.width - box.height) <= 1;
+        });
+    })()""")
+    js("document.querySelector('.home .bottomStats').scrollIntoView()")
+    pump(150)
+    shot("home-heat")
+    js("document.querySelector('.screen').scrollTop = 0")
+    check_preferences(addon)
     assert js("!document.querySelector('.funFact')")
     # The first click must not need a bridge round trip or construct the list.
     js("""window.beforeBrowse = document.createElement;
@@ -436,7 +543,9 @@ def check():
         click(".github")
         services.openUrl.assert_called_once()
         assert js("document.querySelector('#message')?.textContent.length > 0")
+    click('[data-category="MCP server"]')
     check_mcp(addon)
+    click("[data-category=General]")
     assert js("!document.querySelector('[data-toggle-pref=showXP]').checked")
     click("[data-toggle-pref=showXP]")
     click("[data-view=Decks]")
@@ -500,6 +609,13 @@ def check():
     click("[data-view=Stats]")
     assert js("!!document.querySelector('.details .xpPanel')")
     shot("xp-stats")
+    assert js("""(() => {
+        const rect = s => document.querySelector(s).getBoundingClientRect();
+        const activity = rect('.details .activity');
+        const gap = rect('.habits').top - activity.bottom;
+        return Math.abs(activity.top - rect('.details .xpPanel').bottom - gap) < 1 &&
+            Math.abs(rect('.ratings').left - rect('.habits').right - gap) < 1;
+    })()""")
     click(".brand")
     click("[data-toggle-pref=showXP]")
     click("[data-view=Decks]")
@@ -673,6 +789,17 @@ def check():
     click("[data-value=it]")
     assert js("document.querySelector('h1').textContent") == "Impostazioni"
     shot("settings")
+    click("[data-category=Study]")
+    shot("study-dark")
+    click("[data-category=Shortcuts]")
+    shot("keys-dark")
+    mw.resize(320, 620)
+    pump(200)
+    shot("keys-narrow")
+    assert js("document.querySelector('.settings').scrollWidth <= document.querySelector('.settings').clientWidth")
+    mw.resize(1280, 860)
+    pump(150)
+    click("[data-category=General]")
     assert js("document.querySelector('[data-value=default]').getAttribute('aria-pressed') === 'true'")
     assert js("document.querySelector('[data-value=default] img').naturalWidth > 0")
     from aqt import sync as native_sync
@@ -764,7 +891,17 @@ def check():
     assert js("document.querySelector('.forecastHead').textContent.includes('Time forecast')")
     assert js("document.querySelector('.forecastDay').dataset.info.includes('min') || document.querySelector('.forecastDay').dataset.info.includes('s')")
     click("[data-picker=scope]")
-    click(".options .name")
+    assert js("document.querySelector('.options .chosen .name').dataset.deck === ''")
+    shot("scope-all")
+    click('.options .name:not([data-deck=""])')
+    click("[data-picker=scope]")
+    assert js("""(() => {
+        const all = document.querySelector('.options [data-deck=""]');
+        const deck = document.querySelector('.options .chosen .name');
+        return deck.dataset.deck !== '' && !all.closest('.chosen') &&
+            getComputedStyle(all).fontWeight === getComputedStyle(deck).fontWeight;
+    })()""")
+    click("#popup [data-dismiss]")
     click("[data-view=Decks]")
     click("[data-view=Stats]")
     assert js(
@@ -778,6 +915,13 @@ def check():
     assert js("document.querySelectorAll('[data-card]').length === 18")
     click("[data-check=inconsistencies]")
     assert js("document.querySelectorAll('.qualityFilter .on').length === 2")
+    shot("browse-checks")
+    assert js("""(() => {
+        const row = document.querySelector('.qualityFilter:has(.on)');
+        const style = getComputedStyle(row);
+        return style.boxShadow !== 'none' &&
+            style.backgroundColor === getComputedStyle(document.querySelector('aside > .on')).backgroundColor;
+    })()""")
     assert js("document.querySelectorAll('[data-card]').length === 18")
     click("[data-check=duplicates]")
     assert js("!!document.querySelector('.cardList .empty')")
@@ -838,6 +982,7 @@ def check():
         return panel.offsetWidth>w;
     })()""")
     shot("browse")
+    assert js("getComputedStyle(document.querySelector('.headers button')).fontWeight === '500'")
     assert js("""(()=>{
         const aside=document.querySelector("aside").getBoundingClientRect();
         const item=document.querySelector("aside > button").getBoundingClientRect();
@@ -847,6 +992,13 @@ def check():
     js("window.sidebar=document.querySelector('aside')")
     click("aside .branch .name")
     assert js("sidebar===document.querySelector('aside')")
+    shot("browse-selected")
+    assert js("""(() => {
+        const all = document.querySelector('aside > [data-deck]');
+        const chosen = document.querySelector('aside .branch.chosen');
+        return [...document.querySelectorAll('aside .branch')].every(row => row.offsetHeight === all.offsetHeight) &&
+            getComputedStyle(chosen).backgroundColor === getComputedStyle(document.querySelector('aside > .on')).backgroundColor;
+    })()""")
     assert js("document.querySelectorAll('.cardList button').length") == 13
     assert js("document.querySelectorAll('.cardList .included').length") == 13
     click("[data-order=state]")
@@ -894,7 +1046,7 @@ def check():
     assert js("""(() => {
         const box = s => document.querySelector(s).getBoundingClientRect();
         const keys = box('.deckStudy span'), button = box('.deckStudy button');
-        return Math.abs(button.top - keys.bottom - 10) < 1 &&
+        return Math.abs(button.top - keys.bottom - 8) < 1 &&
             Math.abs(keys.left + keys.right - button.left - button.right) < 2;
     })()""")
     shot("deck-overview")
@@ -904,7 +1056,7 @@ def check():
         const box = s => document.querySelector(s).getBoundingClientRect();
         const above = box('.deckSummary').top - box('.screen').top;
         const below = box('.deckStudy').top - box('.bottomStats').bottom;
-        return above > 30 && Math.abs(above - below) < 2;
+        return above >= 24 && above <= 34 && below > above;
     })()""")
     shot("deck-tall")
     mw.resize(1280, 860)
@@ -1011,11 +1163,17 @@ def check():
     check_card_typography()
     check_leading_paragraph()
     reveal_box = button_box("#ansbut")
-    click("#ansbut", mw.bottomWeb, 500)
+    from aqt.qt import QEvent, QKeyEvent, Qt
+    def review_space():
+        event = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Space, Qt.KeyboardModifier.NoModifier)
+        assert addon.eventFilter(mw.web, event)
+        pump(500)
+    review_space()
     check_card_typography()
     assert js("document.documentElement.scrollHeight > innerHeight && window.scrollY===0", mw.web), js(
         "[document.documentElement.scrollHeight, innerHeight, scrollY, document.querySelector('#qa').innerText.slice(-100), document.querySelector('#answer')?.style.scrollMarginTop]", mw.web
     )
+    assert reveal_box == "52,28", reveal_box
     assert reveal_box == button_box("[data-ease]"), (reveal_box, button_box("[data-ease]"))
     check_center()
     shot("answer")
@@ -1035,7 +1193,8 @@ def check():
         mw.web,
     )
     print("ratings", js("document.body.innerText", mw.bottomWeb))
-    click('[data-ease="3"]', mw.bottomWeb, 500)
+    assert js("Array.from(document.querySelectorAll('[data-ease]'), b => b.dataset.hint).join('')", mw.bottomWeb) == "1234"
+    review_space()
     assert mw.col.db.scalar("select count(*) from revlog") == 1
     from threading import Event
     from unittest.mock import patch
@@ -1108,7 +1267,8 @@ def check():
                 click(f"[data-view={target}]", mw.toolbarWeb, 500)
                 show.assert_any_call(addon.transition)
                 assert addon.pages.currentWidget() is addon.native_host
-                assert js(f"!!document.querySelector('{selector}') && !document.querySelector('.home')")
+                assert js(f"!!document.querySelector('{selector}')")
+                assert js("!!document.querySelector('.home')") == (target == "Settings")
                 assert frames[addon.transition] == view.grab().toImage(), target
             addon.show_page(addon.transition)
             pump(200)

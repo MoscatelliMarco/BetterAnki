@@ -262,7 +262,7 @@ function editorHTML(note = edit) {
   const add = !note.id;
   const m = modelOf(note.model);
   if (!m) return t("This note changed. Reload it before saving.");
-  const deck = `<div class="field">${t("Deck")}${
+  const deck = `<div class="field"><span class="deckLabel">${t("Deck")}</span>${
     note.filtered ? esc(pathOf(note.deck)) : picker("edit", note.deck)
   }</div>`;
   return `<div class="editor">${

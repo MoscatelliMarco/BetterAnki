@@ -103,7 +103,7 @@ body.ba-bottom #outer {
 }
 .ba-bottom #outer {
   position: relative;
-  height: 125px;
+  height: 119px;
   display: grid;
   place-items: start center;
 }
@@ -214,10 +214,7 @@ body.ba-bottom #outer {
   .ba-bottom #middle .nobold {
     font-size: 12px;
   }
-  .ba-bottom #outer {
-    position: relative;
-    height: 110px;
-  }
+
 }
 .ba-bottom #innertable #middle button .nobold {
   display: block !important;
@@ -261,7 +258,10 @@ body.ba-bottom #outer {
   pointer-events: none;
   visibility: hidden;
   opacity: 0;
+  box-sizing: border-box;
   max-width: min(340px, 80vw);
+  overflow-wrap: anywhere;
+  white-space: normal;
   padding: 6px 10px;
   border: 1px solid var(--ba-line);
   background: var(--ba-bg);
@@ -273,7 +273,7 @@ body.ba-bottom #outer {
 .ba-path:is(:hover, :focus-visible) + #ba-deck-tip {
   visibility: visible;
   opacity: 1;
-  transition: opacity 120ms ease-out 320ms;
+  transition: opacity 120ms ease-out 370ms;
 }
 .ba-path {
   justify-self: end;
@@ -303,4 +303,18 @@ body.ba-bottom #outer {
 }
 :root[data-ba="dark"] {
   --ba-accent: #ff8969;
+}
+
+.ba-bottom #middle [data-hint] { position: relative; }
+.ba-bottom #middle [data-hint]::after {
+  content: attr(data-hint);
+  position: absolute;
+  right: 7px;
+  bottom: 5px;
+  max-width: 30%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 500 11px "DM Sans", sans-serif;
+  color: var(--ba-sub);
 }

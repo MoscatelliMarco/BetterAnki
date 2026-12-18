@@ -29,6 +29,7 @@ from aqt.qt import (
     QPixmap,
     QRect,
     QShortcut,
+    QKeySequence,
     QStackedLayout,
     QTimer,
     Qt,
@@ -56,7 +57,14 @@ from .mcp_server import MCPServer
 WEB = Path(__file__).parent / "web"
 CSS = ("fonts.css", "base.css", "swiss.css", "nav.css")
 COMMON = ("art.js", "locales.js", "shared.js")
+KEYS = {
+    "deck": ["Space", "Enter"], "home": ["Shift+Tab"], "back": ["Ctrl+["],
+    "find": ["Ctrl+D"], "sync": ["Ctrl+S"], "show": ["Space", "Enter"],
+    "again": ["1"], "hard": ["2"], "good": ["3", "Space"], "easy": ["4"],
+}
+RATINGS = ("again", "hard", "good", "easy")
 DEFAULTS = {
+    "showPinned": (False, True),
     "language": ("auto", "en", "it", "es", "fr", "pt", "de", "hu", "pl"),
     "showXP": (False, True),
     "showFacts": (False, True),
@@ -227,6 +235,84 @@ class BetterAnki(QObject):
     def style_deck_menu(self, menu, did):
         self.style_dialog(menu)
         menu.setProperty("betterAnkiDeckMenu", True)
+        if self.conf.get("showPinned"):
+            did = str(did)
+            pinned = did in self.pins()
+            labels = {
+                "it": ("Fissa", "Rimuovi"), "es": ("Fijar", "Desfijar"),
+                "fr": ("Épingler", "Désépingler"), "de": ("Anheften", "Lösen"),
+                "pt": ("Fixar", "Desafixar"), "hu": ("Rögzítés", "Feloldás"),
+                "pl": ("Przypnij", "Odepnij"),
+            }
+            label = labels.get(self.prefs()["lang"], ("Pin", "Unpin"))[pinned]
+            menu.addAction(label).triggered.connect(lambda: self.set_pin(did, not pinned))
+
+    def pins(self):
+        return (mw.pm.profile or {}).get("betterankiPins", [])
+
+    def set_pin(self, did, add):
+        pins = [item for item in self.pins() if item != did]
+        if add:
+            if len(pins) >= 4:
+                self.message("Four decks are pinned. Unpin one in its menu or Settings first.")
+                return
+            pins.append(did)
+        mw.pm.profile["betterankiPins"] = pins
+        mw.pm.save()
+        self.send("settings", self.dashboard_prefs(self.prefs()))
+        self.request_refresh()
+
+    def bindings(self):
+        return {**KEYS, **(mw.pm.profile or {}).get("betterankiKeys", {})}
+
+    def handle_key(self, event):
+        # Qt maps Command to Control on macOS, matching portable sequences on Windows.
+        key = QKeySequence(event.keyCombination()).toString()
+        key = key.replace("Num+", "").replace("Return", "Enter").replace("PgDown", "PageDown").replace("PgUp", "PageUp")
+        if key in ("Backtab", "Shift+Backtab"):
+            key = "Shift+Tab"
+        bindings = self.bindings()
+        if mw.state == "deckBrowser":
+            # Let Chromium receive configured combinations before Anki's QShortcuts.
+            if event.type() == QEvent.Type.ShortcutOverride and (
+                self.recording or any(key in keys for keys in bindings.values())
+            ):
+                event.accept()
+                return True
+            return False
+        if mw.state not in ("review", "overview"):
+            return False
+        review = mw.state == "review"
+        # Leave printable keys to type-in-the-answer cards and editable templates.
+        focus = mw.app.focusWidget()
+        if (review and focus and focus.inputMethodQuery(Qt.InputMethodQuery.ImEnabled)
+                and key != "Enter" and not event.modifiers() & Qt.KeyboardModifier.ControlModifier):
+            return False
+        answer = review and mw.reviewer.state == "answer"
+        actions = ["back", "sync", "find"] + [a for a in bindings if a.startswith("deck:")]
+        if review:
+            actions.extend(RATINGS if answer else ("show",))
+        action = next((a for a in actions if key in bindings[a]), None)
+        # Suppress the built-in grading keys after the user reassigns them.
+        if not action and not (review and key in ("Space", "Enter", "1", "2", "3", "4")):
+            return False
+        event.accept()
+        if event.type() == QEvent.Type.ShortcutOverride or event.isAutoRepeat() or not action:
+            return True
+        if action == "back":
+            self.go("Decks")
+        elif action == "sync":
+            self.sync()
+        elif action == "find":
+            self.go("Find")
+        elif action.startswith("deck:"):
+            if not self.busy():
+                self.go(action)
+        elif action == "show":
+            mw.reviewer.onEnterKey()
+        else:
+            mw.reviewer._answerCard(RATINGS.index(action) + 1)
+        return True
 
     def position_deck_menu(self, menu, anchor):
         screen = mw.app.screenAt(anchor) or mw.screen()
@@ -289,6 +375,11 @@ class BetterAnki(QObject):
         return accepted
 
     def eventFilter(self, obj, event):
+        if (event.type() in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress)
+                and self.open and isinstance(obj, QWidget) and obj.window() is mw
+                and not mw.app.activeModalWidget() and not mw.app.activePopupWidget()
+                and self.handle_key(event)):
+            return True
         if event.type() == QEvent.Type.Show:
             # Qt has measured all actions by Show, including other add-ons' entries.
             if isinstance(obj, QMenu) and obj.property("betterAnkiDeckMenu"):
@@ -333,6 +424,9 @@ class BetterAnki(QObject):
         if lang == "auto":
             lang = anki.lang.current_lang[:2]
         p["lang"] = lang if lang in DEFAULTS["language"] else "en"
+        p["keys"] = self.bindings()
+        p["pins"] = self.pins()
+        p["mac"] = sys.platform == "darwin"
         p["syncPending"] = self.sync_pending
         p["it"] = lang == "it"
         dark = mw.app.styleHints().colorScheme() == Qt.ColorScheme.Dark
@@ -493,6 +587,7 @@ class BetterAnki(QObject):
         self.closing = False
         self.audit_cache = {}
         self.fact_cache = {}
+        self.recording = False
         self.open = True
         try:
             self.mcp.load()
@@ -504,7 +599,7 @@ class BetterAnki(QObject):
         self.view.set_bridge_command(self.command, self)
         content = '<main id="swiss" class="app b"></main>' + script(
             self.dashboard_prefs(self.prefs()),
-            (*COMMON, "xp.js", "decks.js", "stats.js", "preview.js", "editor.js", "app.js"),
+            (*COMMON, "xp.js", "decks.js", "stats.js", "preview.js", "editor.js", "preferences.js", "app.js"),
         )
         self.view.stdHtml(
             content,
@@ -631,6 +726,12 @@ class BetterAnki(QObject):
                 mark.style.cssText = "position:fixed;top:0;left:0;width:5px;height:5px;" +
                     "background:#19d7af;z-index:2147483647;pointer-events:none";
                 document.documentElement.append(mark);
+                // A modal backdrop dims even the highest document z-index.
+                if (document.querySelector("dialog[open]")) {
+                    mark.popover = "manual";
+                    mark.style.cssText += ";margin:0;padding:0;border:0";
+                    mark.showPopover();
+                }
                 setTimeout(() => mark.remove(), 1000);
             })()""")
 
@@ -709,9 +810,14 @@ class BetterAnki(QObject):
     def show_page(self, token):
         if not self.open or token != self.transition or self.pending_page is None:
             return
+        target = self.pending_page
         self.target = None
         self.visible(True)
         mw.moveToState("deckBrowser")
+        if target.startswith("deck:"):
+            self.send("studyDeck", target[5:])
+        elif target == "Find":
+            self.send("navigate", "Find")
 
     def send(self, method, value):
         if self.open:
@@ -759,6 +865,7 @@ class BetterAnki(QObject):
         if not self.open or self.syncing or mw.state != ("review" if review else "deckBrowser"):
             return
         recent = mw.pm.profile.get("betterankiRecent", [])
+        pins = self.pins() if self.conf.get("showPinned") else []
         show_xp = self.conf.get("showXP") is True
         generation = self.generation
         transition = self.transition
@@ -772,7 +879,7 @@ class BetterAnki(QObject):
                     self.send("prepare", dict(target="Decks", token=transition))
 
         QueryOp(
-            parent=mw, op=lambda col: db.snapshot(col, recent, show_xp=show_xp), success=success
+            parent=mw, op=lambda col: db.snapshot(col, recent, pins=pins, show_xp=show_xp), success=success
         ).run_in_background()
 
     def study(self, did, reply):
@@ -835,12 +942,25 @@ class BetterAnki(QObject):
                     self.send("settings", self.dashboard_prefs(self.prefs()))
             elif action == "copyMCP":
                 mw.app.clipboard().setText(self.mcp.prompt())
+            elif action == "recording":
+                self.recording = bool(p["active"])
+            elif action == "keys":
+                name, keys = p["name"], p["keys"]
+                if name in KEYS or (name.startswith("deck:") and name[5:].isdigit()):
+                    saved = mw.pm.profile.setdefault("betterankiKeys", {})
+                    if keys is None:
+                        saved.pop(name, None)
+                    elif isinstance(keys, list) and len(keys) <= 2 and all(isinstance(k, str) for k in keys):
+                        saved[name] = keys
+                    mw.pm.save()
+            elif action == "unpin":
+                self.set_pin(p["id"], False)
             elif action == "pref":
                 if p["value"] in DEFAULTS[p["name"]]:
                     self.conf[p["name"]] = p["value"]
                     mw.addonManager.writeConfig(__package__, self.conf)
                     self.appearance()
-                    if p["name"] == "showXP":
+                    if p["name"] in ("showXP", "showPinned"):
                         self.refresh()
                     if p["name"] == "autoSyncMinutes":
                         self.configure_sync_timer()

@@ -6,6 +6,22 @@ const esc = v =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 const italian = {
+  "General": "Generali",
+  "Shortcuts": "Scorciatoie",
+  "Show pinned decks": "Mostra mazzi fissati",
+  "Pinned": "Fissati",
+  "Unpin": "Rimuovi",
+  "Study this deck": "Studia questo mazzo",
+  "Study from All decks": "Studia da Tutti i mazzi",
+  "Go back": "Indietro",
+  "Study a specific deck": "Studia un mazzo specifico",
+  "Already assigned to": "Già assegnata a",
+  "Press keys…": "Premi i tasti…",
+  "Remove": "Rimuovi",
+  "Missing deck": "Mazzo mancante",
+  "Click a slot and press a shortcut. Backspace clears it. Esc cancels.": "Seleziona un campo e premi i tasti. Backspace cancella la scorciatoia, Esc annulla.",
+  "Pin up to four decks from the ··· menu in All decks.": "Fissa fino a quattro mazzi dal menu ··· in Tutti i mazzi.",
+  "Four decks are pinned. Unpin one in its menu or Settings first.": "Hai già fissato quattro mazzi. Rimuovine uno dal suo menu o dalle impostazioni.",
   "Space": "Spazio",
   "Enter": "Invio",
   "Show deck overview before studying": "Mostra il riepilogo del mazzo prima di studiare",
@@ -333,4 +349,11 @@ function showSync(active) {
 function theme() {
   document.documentElement.lang = prefs.lang;
   $("#swiss").classList.toggle("dark", prefs.dark);
+}
+
+function keyLabel(key) {
+  if (!key) return "";
+  return key.split("+").map(part => prefs.mac
+    ? ({Ctrl:"⌘", Meta:"⌃", Alt:"⌥", Shift:"⇧"}[part] || t(part))
+    : t(part)).join(prefs.mac ? "" : "+");
 }

@@ -107,7 +107,7 @@ textarea,
   text-align: left;
   font-size: 15px;
 }
-.browser button.on {
+.browser button.on:not([data-check]) {
   background: var(--cardbg);
   box-shadow: inset 3px 0 var(--hot) !important;
 }
@@ -137,7 +137,7 @@ textarea,
 .headers {
   font-size: 13px;
   color: var(--sub);
-  font-weight: 600;
+  font-weight: 500;
   margin-top: 12px;
 }
 select option {

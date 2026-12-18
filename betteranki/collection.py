@@ -130,7 +130,7 @@ def statistics(col, deck):
                 median=median(values) if values else None)
 
 
-def snapshot(col, recent, *, show_xp=False):
+def snapshot(col, recent, *, pins=(), show_xp=False):
     tree = []
 
     def visit(node, path):
@@ -143,7 +143,7 @@ def snapshot(col, recent, *, show_xp=False):
             counts=[node.review_count, node.new_count, node.learn_count],
         )
         tree.append(item)
-        if item["id"] in recent:
+        if item["id"] in recent or item["id"] in pins:
             ids = col.decks.deck_and_child_ids(node.deck_id)
             fields = col.db.list(
                 """

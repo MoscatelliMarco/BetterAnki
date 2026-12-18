@@ -277,11 +277,21 @@
   padding: 0;
 }
 .bottomStats .activity {
-  grid-template-columns: minmax(0, 1.85fr) minmax(370px, 1fr);
+  grid-template-columns: minmax(0, 2fr) minmax(370px, 1fr);
 }
 .bottomStats .heat {
   --h: 108px;
 }
+/* Only the two-column dashboard shares space with the four metrics.
+   Match the seven rows to the week width, with a readable minimum. */
+@container (min-width: 1001px) {
+  .home .mapbody {
+    container-type: inline-size;
+    --step: calc((100cqw - 36px + 3px) / var(--weeks));
+    --h: clamp(88px, 7 * var(--step) - 3px, 118px);
+  }
+}
+.home .mapbody .dow { grid-template-rows: repeat(7, minmax(0, 1fr)); }
 .miniLink {
   min-height: 32px;
 }
@@ -308,7 +318,8 @@
   background: var(--cardbg);
 }
 #swiss .details {
-  gap: 28px;
+  --stats-gap: 24px;
+  gap: var(--stats-gap);
   padding-bottom: 88px;
 }
 .details .s2 {
@@ -403,7 +414,7 @@
   }
   .bottomStats .activity {
     gap: 14px 24px;
-    grid-template-columns: minmax(0, 1.85fr) minmax(316px, 1fr);
+    grid-template-columns: minmax(0, 2fr) minmax(316px, 1fr);
   }
   .bottomStats .activity .metric {
     padding-left: 17px;
@@ -523,10 +534,7 @@
     grid-template-columns: minmax(0, 1fr) 155px;
     gap: 20px;
   }
-  .details .double,
-  .analysis {
-    gap: 16px;
-  }
+  #swiss .details { --stats-gap: 16px; }
   .panel {
     padding: 23px 20px;
   }

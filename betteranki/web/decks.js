@@ -39,15 +39,19 @@ function today() {
      (x, i) => '<div class="qnum">' + fmt(x) + "<span>" + t(["Due", "New", "Learning"][i]) + "</span></div>"
    )
    .join("")}</div>
- <button class="primary" data-start="auto">${t("Study now")} ${ic("arrow")}</button></section>`;
+ <button class="primary" data-start="auto" title="${esc(prefs.keys.home.map(keyLabel).join(" / "))}">${t("Study now")} ${ic("arrow")}</button></section>`;
 }
 function shortcuts() {
-  const recent = data.recent.map(id => decks.get(id)).filter(Boolean);
-  if (!prefs.showRecents || !recent.length) return "";
-  return `<section class="recent"><h3>${ic("clock")}${t("Recent")}</h3><div class="items">${recent
+  return (prefs.showPinned ? deckGroup(prefs.pins, "Pinned", "pin") : "") +
+    (prefs.showRecents ? deckGroup(data.recent, "Recent", "clock") : "");
+}
+function deckGroup(ids, title, icon) {
+  const recent = ids.map(id => decks.get(id)).filter(Boolean);
+  if (!recent.length) return "";
+  return `<section class="recent"><h3>${ic(icon)}${t(title)}</h3><div class="items">${recent
     .map(
       d =>
-        `<button class="go" data-deck="${d.id}" data-deck-tip="${esc(pathOf(d.id))}">${geometric(d.art)}<span>${esc(
+        `<button class="go" data-deck="${d.id}" data-deck-tip="${esc(pathOf(d.id))}">${geometric(d.art ?? 0)}<span>${esc(
           leaf(d.id)
         )}</span><b>${dueCount(d.counts[0])}</b>${ic("up")}</button>`
     )
@@ -123,7 +127,7 @@ function picker(kind, id) {
 let modalKind, modalOpen, modalSelected;
 function pickDeck(kind) {
   modalKind = kind;
-  modalSelected = kind === "scope" ? scope : edit.deck;
+  modalSelected = kind === "scope" ? scope : kind === "binding" ? "" : edit.deck;
   modalOpen = new Set();
   for (let p = decks.get(modalSelected)?.parent; p; p = p.parent) modalOpen.add(p.id);
   const dlg = $("#popup");
@@ -141,7 +145,13 @@ function pickDeck(kind) {
 function drawPicker() {
   const q = $("#lookup").value;
   $(".options").innerHTML =
-    (modalKind === "scope" && !q ? `<button class="all" data-deck="">${t("All decks")}</button>` : "") +
+    (modalKind === "scope" && !q.trim()
+      ? `<div class="branch${modalSelected ? "" : " chosen"}" data-row="">
+          <div class="pathCell" style="--depth:0"><span class="twisty"></span>
+            <button class="name" data-deck="">${t("All decks")}</button>
+          </div>
+        </div>`
+      : "") +
     treeRows(modalKind, modalOpen, q, modalSelected);
 }
 function toggleTree(el) {
@@ -252,11 +262,13 @@ async function loadFact() {
 }
 
 let overview;
-async function openDeck(id, refresh = false) {
+async function openDeck(id, refresh = false, returning = false) {
   const ticket = refresh ? navigation : ++navigation;
   const result = await rpc("deckOverview", { deck: id });
   if (ticket !== navigation || !decks.has(id) || (refresh && screen !== "Deck")) return;
   if (!refresh) historyEnd.Deck = 0;
+  if (!refresh && !returning) rememberPage();
+  if (returning) edit = null;
   overview = result;
   screen = "Deck";
   render(refresh);
@@ -286,7 +298,7 @@ function deckPage() {
     <section class="bottomStats">${activity(activityDays(history, homePeriod))}</section>
   </div>
   <footer class="deckStudy">
-    <span><kbd>${t("Space")}</kbd> / <kbd>${t("Enter")}</kbd></span>
-    <button class="primary" data-start="${id}" aria-keyshortcuts="Space Enter">${t("Study now")} ${ic("arrow")}</button>
+    <span>${prefs.keys.deck.map(key => `<kbd>${esc(keyLabel(key))}</kbd>`).join(" / ")}</span>
+    <button class="primary" data-start="${id}" aria-keyshortcuts="${esc(prefs.keys.deck.join(" ").replaceAll("Ctrl+", prefs.mac ? "Meta+" : "Control+"))}">${t("Study now")} ${ic("arrow")}</button>
   </footer>`;
 }

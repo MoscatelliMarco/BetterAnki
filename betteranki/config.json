@@ -5,6 +5,7 @@
   "showXP": false,
   "showFacts": false,
   "showDeckOverview": true,
+  "showPinned": false,
   "showRecents": true,
   "showRemaining": "hover",
   "hideStudyNav": false,
