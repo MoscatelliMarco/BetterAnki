@@ -117,19 +117,34 @@ function setupRankSlider(dialog) {
     next.disabled = track.scrollLeft + track.clientWidth >= track.scrollWidth - 1;
   }
   let frame;
+  let destination;
+  function stopSlide() {
+    cancelAnimationFrame(frame);
+    frame = undefined;
+    track.style.scrollSnapType = "";
+  }
   for (const button of [previous, next]) {
     button.onclick = () => {
-      cancelAnimationFrame(frame);
       const from = track.scrollLeft;
-      const distance = Number(button.dataset.rankStep) * track.firstElementChild.getBoundingClientRect().width;
-      if (matchMedia("(prefers-reduced-motion: reduce)").matches) return track.scrollBy(distance, 0);
+      const tileWidth = track.firstElementChild.getBoundingClientRect().width;
+      const position = Math.round((frame === undefined ? from : destination) / tileWidth);
+      const target = (position + Number(button.dataset.rankStep)) * tileWidth;
+      destination = Math.max(0, Math.min(target, track.scrollWidth - track.clientWidth));
+      cancelAnimationFrame(frame);
+      if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        stopSlide();
+        track.scrollLeft = destination;
+        return;
+      }
       track.style.scrollSnapType = "none";
-      const start = performance.now();
+      let start;
       function slide(now) {
-        const part = Math.min(1, (now - start) / 170);
-        track.scrollLeft = from + distance * (1 - (1 - part) ** 3);
-        if (part < 1) frame = requestAnimationFrame(slide);
-        else track.style.scrollSnapType = "";
+        start ??= now;
+        const progress = Math.min(1, (now - start) / 200);
+        const eased = progress * progress * (3 - 2 * progress);
+        track.scrollLeft = from + (destination - from) * eased;
+        if (progress === 1) stopSlide();
+        else frame = requestAnimationFrame(slide);
       }
       frame = requestAnimationFrame(slide);
     };
@@ -137,7 +152,10 @@ function setupRankSlider(dialog) {
   track.onscroll = updateArrows;
   const observer = new ResizeObserver(updateArrows);
   observer.observe(track);
-  dialog.addEventListener("close", () => observer.disconnect(), { once: true });
+  dialog.addEventListener("close", () => {
+    stopSlide();
+    observer.disconnect();
+  }, { once: true });
   track.querySelector('[aria-current="true"]').scrollIntoView({ block: "nearest", inline: "center" });
   updateArrows();
 }

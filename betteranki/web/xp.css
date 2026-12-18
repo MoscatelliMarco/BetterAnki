@@ -1,22 +1,48 @@
 .xpPanel {
+  --xp-surface: var(--bg);
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   padding: 30px 0;
   border-bottom: 1px solid var(--rule);
 }
 .details .xpPanel {
+  --xp-surface: var(--cardbg);
   border: 1px solid var(--rule);
-  background: var(--cardbg);
+  background: var(--xp-surface);
   padding: 36px 8px 36px 4px;
 }
 .xpPanel button {
+  position: relative;
+  isolation: isolate;
+  opacity: 1;
   padding: 0;
   font-weight: 400;
   text-align: left;
 }
+.xpPanel button::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: var(--xp-surface);
+  opacity: 0;
+}
+@media (hover: hover) {
+  .xpPanel button:hover::after { opacity: .25; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .xpPanel button::after { transition: opacity 180ms ease; }
+}
 .xpPanel [data-xp] {
   gap: clamp(12px, 2cqw, 32px);
   padding: 0 3cqw 0 12px;
+}
+.leaderArt {
+  --art: #30312e;
+}
+.app.dark .leaderArt {
+  --art: #b2b3aa;
 }
 .xpPanel .leaderArt {
   width: clamp(52px, 6cqw, 84px);
@@ -83,7 +109,7 @@
   display: grid;
   grid-template-columns: 30px minmax(0, 1fr) 30px;
   align-items: center;
-  margin: 14px 0 18px;
+  margin: 14px 0 10px;
 }
 .rankSlider button { height: 44px; }
 .rankSlider button:disabled { opacity: .25; cursor: default; }
@@ -115,12 +141,13 @@
   .rankTile { flex-basis: 100%; }
 }
 .xpBreakdown .xpLine {
-  border-top: 1px solid var(--rule);
-  padding: 14px 4px;
+  padding: 9px 4px;
 }
 .xpBreakdown .xpLine:last-child {
+  border-top: 1px solid var(--rule);
   font: 500 22px "DM Sans", sans-serif;
-  padding-block: 18px 4px;
+  margin-block-start: 2px;
+  padding-block: 14px 4px;
 }
 @container (max-width: 800px) {
   .xpPanel { grid-template-columns: 1fr; gap: 20px; }
@@ -151,14 +178,12 @@
 .challengeList [role=status] { color: var(--sub); }
 
 .challengeList .xpDaily:not(.completed) b { color: var(--sub); }
-.xpPanel button:hover strong { color: var(--sub); }
 @media (max-width: 400px) {
   #popup:has(.challengeList, .xpBreakdown) { padding: 14px; }
   .xpPanel [data-xp], .xpPanel .xpDaily { padding-inline: 6px; }
-  .xpBreakdown .xpLine { padding-block: 10px; }
-  .xpBreakdown .xpLine:last-child { padding-top: 14px; }
+  .xpBreakdown .xpLine { padding-block: 7px; }
+  .xpBreakdown .xpLine:last-child { padding-top: 16px; }
 }
 
-.xpPanel button:hover { opacity: .94; }
 .xpBreakdown .xpLine b { font-weight: 600; }
 .xpBreakdown .xpLine:last-child strong { font-weight: 500; }
