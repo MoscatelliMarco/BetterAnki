@@ -150,6 +150,9 @@ def check_leading_paragraph():
     assert paragraph["paragraphBottom"] == "20px"
     assert authored["paragraphTop"] == "32px"
     assert internal["paragraphTop"] == "20px"
+    render(heading + "<img><svg></svg><blockquote><pre><code>Example</code></pre></blockquote>")
+    assert js("""['img', 'svg', 'blockquote', 'pre', 'code'].every(
+        tag => getComputedStyle(document.querySelector('#qa .question ' + tag)).borderRadius === '5px')""", mw.web)
     mw.reviewer._showQuestion()
     pump(250)
 
@@ -919,7 +922,7 @@ def check():
     assert js("""(() => {
         const row = document.querySelector('.qualityFilter:has(.on)');
         const style = getComputedStyle(row);
-        return style.boxShadow !== 'none' &&
+        return parseFloat(style.borderTopRightRadius) > 0 && style.boxShadow !== 'none' &&
             style.backgroundColor === getComputedStyle(document.querySelector('aside > .on')).backgroundColor;
     })()""")
     assert js("document.querySelectorAll('[data-card]').length === 18")
@@ -947,6 +950,7 @@ def check():
         sample.dispatchEvent(new Event('input',{bubbles:true}))""")
     click("[data-mode]", wait=500)
     assert js("document.querySelector('.fieldPreview img')?.naturalWidth === 32")
+    assert js("getComputedStyle(document.querySelector('.fieldPreview img')).borderRadius === '5px'")
     click("[data-mode]")
     click("[data-picker=edit]")
     shot("picker")
@@ -982,6 +986,8 @@ def check():
         return panel.offsetWidth>w;
     })()""")
     shot("browse")
+    assert js("""['.browseSearch', '.fieldPreview', '.editor [data-field]', '.tagBox'].every(
+        selector => getComputedStyle(document.querySelector(selector)).borderRadius === '5px')""")
     assert js("getComputedStyle(document.querySelector('.headers button')).fontWeight === '500'")
     assert js("""(()=>{
         const aside=document.querySelector("aside").getBoundingClientRect();

@@ -75,7 +75,8 @@ h3 {
   --paint: var(--hot);
   --edge2: var(--fg);
   --f: "Space Grotesk", sans-serif;
-  --radius2: 0px;
+  --radius2: 5px;
+  --dialog-radius: 10px;
   --nav: #191a18;
   --navfg: #fffefa;
   background: var(--bg);
@@ -292,7 +293,7 @@ h3 {
 }
 .cell {
   background: color-mix(in srgb, var(--hot) var(--pct), var(--heat-empty, var(--tint)));
-  border-radius: min(3px, var(--radius2));
+  border-radius: 1px;
 }
 .heat .cell:hover {
   filter: brightness(1.15);

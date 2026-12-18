@@ -233,6 +233,7 @@ class BetterAnki(QObject):
         mw.addonManager.setConfigAction(__package__, lambda: self.go("Settings"))
 
     def style_deck_menu(self, menu, did):
+        menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.style_dialog(menu)
         menu.setProperty("betterAnkiDeckMenu", True)
         if self.conf.get("showPinned"):

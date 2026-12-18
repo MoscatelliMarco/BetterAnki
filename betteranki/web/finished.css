@@ -82,7 +82,7 @@ html[data-ba] body .congrats a:hover {
   font: 400 14px "DM Sans", sans-serif;
   padding: 10px;
   border: 0;
-  border-radius: 0;
+  border-radius: 5px;
   box-shadow: none;
   cursor: pointer;
 }

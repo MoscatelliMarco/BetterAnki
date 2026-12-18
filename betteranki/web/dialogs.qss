@@ -23,6 +23,7 @@ QListView, QLineEdit, QComboBox, QAbstractSpinBox, QTabBar::tab, QPushButton {
   background: @panel;
   border: 1px solid @line;
   padding: 5px 8px;
+  border-radius: 4px;
   selection-background-color: @line;
   selection-color: @fg;
 }
@@ -68,10 +69,17 @@ QMenu {
   color: @fg;
   background: @panel;
   border: 1px solid @line;
+  border-radius: 5px;
   padding: 5px;
 }
 QMenu::item {
+  border-radius: 4px;
   padding: 7px 30px 7px 12px;
+}
+QComboBox QAbstractItemView {
+  border: 1px solid @line;
+  border-radius: 5px;
+  background: @panel;
 }
 QMenu::item:selected {
   color: @accent;

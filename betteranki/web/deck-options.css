@@ -41,7 +41,7 @@ html[data-ba] :is(.deck-options-page .row-columns > .container, .modal-content, 
   color: var(--ba-fg);
   border: 1px solid var(--ba-line);
   box-shadow: none;
-  border-radius: 0;
+  border-radius: 8px;
 }
 html[data-ba] .deck-options-page :is(h1, h2, h3) {
   font: 700 21px/1.2 "Space Grotesk", sans-serif;
@@ -57,7 +57,7 @@ html[data-ba] :is(.select-container, .spin-box, input:not([type="checkbox"],[typ
   color: var(--ba-fg);
   background: var(--ba-bg);
   border-color: var(--ba-line);
-  border-radius: 0;
+  border-radius: 5px;
   box-shadow: none;
 }
 html[data-ba] .button-bar :is(.select-container, button) {

@@ -240,7 +240,7 @@
 }
 .parent {
   background: var(--group);
-  border-radius: 0;
+  border-radius: var(--radius2);
   border: 0;
   margin-top: 8px;
 }
@@ -326,7 +326,7 @@
   --fill: var(--hot);
 }
 .details .panel {
-  border-radius: 0;
+  border-radius: var(--radius2);
 }
 .option {
   color: var(--fg);

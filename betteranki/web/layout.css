@@ -8,7 +8,7 @@ body {
   direction: ltr;
 }
 button {
-  border-radius: 0;
+  border-radius: var(--radius2);
 }
 button:disabled {
   opacity: 0.5;
@@ -1410,7 +1410,7 @@ button:disabled {
 .recent h3 svg { margin-bottom: 2px; }
 #swiss .browser aside { border-right: 0; }
 .browser[data-sidebar="collapsed"] .sideSplit { visibility: hidden; }
-.browser .qualityFilter { display: flex; flex: none; align-items: center; padding-right: 5px; }
+.browser .qualityFilter { border-radius: var(--radius2); display: flex; flex: none; align-items: center; padding-right: 5px; }
 #swiss .browser aside :is(.branch.chosen, .qualityFilter:has(.on)) {
   background: var(--cardbg);
   box-shadow: inset 3px 0 var(--hot);
@@ -1783,6 +1783,20 @@ button:disabled {
   .deckSummary .deckMetrics span { width: auto; }
 }
 
+#swiss :is(.browseSearch, .fieldPreview, .editor [data-field], .tagBox),
+#swiss :is(.rich, .editor [contenteditable]) :is(img, svg, pre, blockquote, code):not(mjx-container *, math *) {
+  border-radius: var(--radius2);
+  corner-shape: superellipse(1.35);
+}
+#preferences, #popup { border-radius: var(--dialog-radius); }
+#swiss :is(.dropmenu, .pick, .search, .lookup, .branch, .tagChip, .access, #dayTooltip, #message, .details .xpPanel) {
+  border-radius: var(--radius2);
+}
+@supports (corner-shape: squircle) {
+  #swiss :is(dialog, button, .parent, .panel, .branch, .qualityFilter, .dropmenu, .search, .lookup, #dayTooltip, #message) {
+    corner-shape: superellipse(1.35);
+  }
+}
 #preferences {
   overflow: hidden;
   width: min(880px, 94vw);

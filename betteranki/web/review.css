@@ -76,6 +76,10 @@ body.card {
   border-top: 1px solid var(--ba-line);
   margin: 38px 0 34px;
 }
+#qa :is(img, svg, pre, code, blockquote):not(mjx-container *, math *, .replay-button *) {
+  border-radius: 5px;
+  corner-shape: superellipse(1.35);
+}
 #qa img {
   max-width: 100%;
 }
@@ -125,7 +129,7 @@ body.ba-bottom #outer {
   padding: 0 4px;
   box-shadow: none;
   border: 0;
-  border-radius: 0;
+  border-radius: 5px;
   outline: none;
   text-shadow: none;
   background: var(--ba-btn);
