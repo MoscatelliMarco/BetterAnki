@@ -310,6 +310,7 @@ class BetterAnki(QObject):
             # Its progress manager can still be waiting out the 500 ms minimum
             # display time. Let it own cleanup, but hide the dialog with its parent.
             self.closing = False
+            self.style_titlebar(None)
             progress = getattr(mw.progress, "_win", None)
             if isinstance(progress, ProgressDialog):
                 progress.hide()
@@ -522,7 +523,6 @@ class BetterAnki(QObject):
 
     def stop(self):
         self.mcp.stop()
-        self.style_titlebar(None)
         self.drop_cover()
         self.closing = True
         self.open = False
