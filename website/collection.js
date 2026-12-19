@@ -85,8 +85,42 @@ if (!collection.sampleVersion) {
 }
 let languageChoice = savedLanguage();
 const systemTheme = matchMedia("(prefers-color-scheme: dark)");
+const demoEngines = ["Google", "Bing", "DuckDuckGo", "Ecosia", "Yandex", "Brave Search", "Qwant"];
+const demoAssistants = ["ChatGPT", "Claude", "Gemini", "Grok", "DeepSeek"];
+function demoBindings(settings) {
+  const keys = settings.keys;
+  const owners = new Map();
+  for (const [action, values] of Object.entries(keys)) {
+    if (!action.startsWith("lookup:")) for (const key of values) owners.set(key, action);
+  }
+  const active = { ...keys };
+  for (const name of ["web", ...demoAssistants]) {
+    const enabled = name === "web" ? settings.webSearch : settings.askAI && settings["also" + name];
+    for (const scope of ["selection", "card"]) {
+      const action = `lookup:${name}:${scope}`;
+      const initial = name === "web" ? ["Ctrl+Shift+G"] : name === "ChatGPT" ? ["Ctrl+Shift+L"] : [];
+      if (!enabled) {
+        delete active[action];
+        continue;
+      }
+      active[action] = keys[action] = (keys[action] ?? initial).filter(key => {
+        const owner = owners.get(key);
+        if (owner && !owner.startsWith("lookup:" + name + ":")) {
+          (collection.settings.keyChanges ??= []).push([action, key, owner]);
+          return false;
+        }
+        owners.set(key, action);
+        return true;
+      });
+    }
+  }
+  return active;
+}
 function browserPrefs() {
-  const settings = { ...catalog.defaults, ...collection.settings };
+  const settings = { ...catalog.defaults, webSearch: true, engine: "Google", askAI: true,
+    alsoChatGPT: true, ...collection.settings };
+  settings.keys = demoBindings(settings);
+  settings.keyChanges = [...(collection.settings.keyChanges || [])];
   settings.language = languageChoice;
   const lang = preferredLanguage(languageChoice);
   const theme = readLocal("betteranki-theme") || "system";
@@ -96,7 +130,7 @@ function browserPrefs() {
     return { id, alpha: 1, text, preview: text };
   });
   const tools = catalog.tools.map(tool => ({ ...tool, enabled: settings.permissions[tool.name] ?? tool.read }));
-  return { ...settings, saveDeckState: true, browser: true, lang, theme, dark, facts, it: lang === "it", mac: navigator.platform.includes("Mac"),
+  return { ...settings, saveDeckState: true, engines: demoEngines, providerIcons: catalog.providerIcons, browser: true, lang, theme, dark, facts, it: lang === "it", mac: navigator.platform.includes("Mac"),
     github: true, icons: { ...catalog.icons, default: "/icon.svg" },
     mcp: { tools, counts: {}, enabled: false, url: "Requires Anki Desktop" } };
 }

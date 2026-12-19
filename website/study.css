@@ -72,3 +72,107 @@
 }
 
 #popup .xpBreakdown .line [data-dismiss] { margin-right: 0; }
+
+/* Review lookups stay inside the demo, including in the landing-page iframe. */
+#swiss .screen:has(.reviewWorkspace) { scrollbar-gutter: auto; overflow: hidden; }
+.reviewWorkspace { display: flex; position: relative; height: 100%; }
+.reviewWorkspace .webReview { flex: 1; min-width: 0; max-width: 980px; padding-inline: 3%; }
+.webTrail span { margin-left: auto; font-size: 14px; }
+#swiss .lookupTrigger {
+  flex: none; padding: 8px 11px; gap: 6px; border-radius: 10px;
+  background: var(--btn); color: var(--fg); font-size: 14px; font-weight: 500;
+}
+.lookupTrigger svg, .lookupMenu svg, .searchPreview svg { width: 17px; height: 17px; }
+.lookupTrigger svg:last-child { width: 14px; }
+#swiss .lookupMenu {
+  position: fixed; z-index: 20; padding: 5px; background: var(--cardbg);
+  border: 1px solid var(--line); border-radius: var(--radius2);
+  width: max-content; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px);
+  overflow: auto; box-shadow: 0 6px 24px #0002;
+}
+#swiss .lookupMenu button {
+  display: grid; width: 100%; grid-template-columns: 18px 1fr auto;
+  padding: 8px 10px; text-align: left; gap: 9px; font: 400 14px/1.35 "DM Sans", sans-serif;
+}
+.lookupMenu img, .lookupMenu svg { width: 18px; height: 18px; object-fit: contain; }
+#swiss .lookupMenu button:is(:hover,:focus-visible) { background: var(--tint); color: var(--hot); opacity: 1; }
+.lookupCaps { display: flex; gap: 3px; margin-left: 12px; color: var(--sub); }
+.lookupCaps kbd {
+  font: 500 12px/18px "DM Sans", sans-serif; min-width: 20px; padding: 0 4px; text-align: center;
+  background: var(--btn); border: 1px solid var(--line); border-radius: 4px;
+}
+#swiss.dark :is([data-logo="Grok"], [data-logo="ChatGPT"], [data-extra="ChatGPT"] img, [data-extra="Grok"] img) { filter: invert(1); }
+#swiss :is([data-logo="DeepSeek"], [data-extra="DeepSeek"] img) { mix-blend-mode: multiply; }
+#swiss.dark :is([data-logo="DeepSeek"], [data-extra="DeepSeek"] img) { mix-blend-mode: screen; filter: invert(1) hue-rotate(180deg) brightness(1.3); }
+.lookupPane {
+  position: relative; display: flex; flex-direction: column; flex: none;
+  min-width: 380px; max-width: calc(100% - 440px); background: var(--bg);
+}
+.lookupBar { display: flex; gap: 4px; padding: 9px 10px 9px 6px; }
+.lookupBar form { flex: 1; min-width: 0; margin: 0 4px; }
+#swiss .lookupBar :is(button,input) {
+  height: 34px; background: var(--btn); color: var(--fg);
+  border: 1px solid var(--line); border-radius: 11px;
+}
+#swiss .lookupBar button { width: 34px; padding: 0; flex: none; }
+#swiss .lookupBar input {
+  width: 100%; min-width: 0; font: 400 13px "DM Sans", sans-serif;
+  text-align: center; padding: 0 10px; text-overflow: ellipsis;
+}
+#swiss .lookupBar input:focus { text-align: left; }
+#swiss .lookupBar :is(input,button:enabled):is(:hover,:focus-visible) { border-color: var(--sub); opacity: 1; }
+.lookupBar svg { width: 18px; height: 18px; stroke-width: 2; }
+.lookupBar [data-control=Back] svg { transform: translateX(-.75px); }
+.lookupBar [data-control=Forward] svg { transform: translateX(.75px); }
+.lookupBar :disabled svg { opacity: .35; }
+.lookupGrip { position: absolute; inset: 52px auto 0 -3px; width: 8px; cursor: col-resize; touch-action: none; }
+.lookupBody {
+  flex: 1; min-height: 0; background: var(--cardbg); overflow: auto; overscroll-behavior: contain;
+  border-radius: 14px 0 14px 14px; corner-shape: superellipse(1.35);
+  padding: clamp(20px, 3vw, 36px) clamp(18px, 2.4vw, 32px) 76px;
+  font: 400 15px/1.5 "DM Sans", sans-serif; overflow-wrap: anywhere;
+}
+.lookupBody > div { max-width: 530px; margin: auto; }
+#swiss .lookupBody h2 { font-size: 25px; line-height: 1.18; letter-spacing: -.7px; margin: 18px 0 9px; font-weight: 600; }
+.lookupBody p, .lookupBody small { margin: 0; color: var(--sub); }
+.aiPreview { text-align: center; }
+.assistantFan { display: flex; justify-content: center; padding: 18px 0 12px; }
+.assistantFan img { width: 100%; height: 100%; object-fit: contain; }
+.assistantFan span {
+  width: 53px; height: 53px; padding: 11px; margin: 0 -3px;
+  border: 1px solid var(--line); border-radius: 15px; background: var(--cardbg);
+  box-shadow: 0 4px 10px #0001;
+}
+.assistantFan span:first-child { transform: rotate(-14deg) translateY(9px); }
+.assistantFan span:nth-child(2) { transform: rotate(-7deg); }
+.assistantFan span:nth-child(3) { transform: translateY(-5px); z-index: 1; }
+.assistantFan span:nth-child(4) { transform: rotate(7deg); }
+.assistantFan span:last-child { transform: rotate(14deg) translateY(9px); }
+.assistantNames { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 12px; margin: 16px auto 26px; font-size: 13px; font-weight: 500; }
+.demoDraft { text-align: left; border: 1px solid var(--line); border-radius: 12px; margin-bottom: 12px; overflow: hidden; }
+.demoDraft header, .searchPreview header, .searchPreview section div {
+  display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500;
+}
+.demoDraft header { background: var(--btn); padding: 12px 16px; }
+#swiss .demoDraft button { margin-left: auto; color: var(--hot); font-size: 13px; }
+.demoDraft button:hover { text-decoration: underline; }
+.demoDraft > div { white-space: pre-wrap; padding: 16px; font-size: 14px; }
+.searchPreview header img { width: 22px; height: 22px; object-fit: contain; }
+.searchPreview header span { margin-left: auto; font-size: 12px; border-radius: 6px; background: var(--btn); color: var(--sub); padding: 4px 8px; }
+.searchPreview section { border-top: 1px solid var(--rule); padding-top: 20px; margin-top: 20px; }
+.searchPreview section div { font-size: 13px; color: var(--sub); }
+#swiss .searchPreview h3 { font: 500 18px/1.3 "DM Sans", sans-serif; margin: 6px 0; }
+@media (max-width: 819px) {
+  .lookupPane { position: absolute; inset: 0; width: 100% !important; min-width: 0; max-width: none; z-index: 3; }
+  .lookupGrip { display: none; }
+  .webReview[inert] { visibility: hidden; }
+}
+@media (max-width: 500px) {
+  .webTrail { gap: 8px; }
+  .webTrail span { font-size: 12px; }
+  #swiss .lookupTrigger { padding-inline: 8px; }
+  .lookupCaps { margin-left: 0; }
+}
+.demoDraft header, .searchPreview header { flex-wrap: wrap; }
+.webTrail span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lookupMenu button span:first-of-type { overflow-wrap: anywhere; }

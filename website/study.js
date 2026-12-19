@@ -135,7 +135,11 @@ function webAction(action, p) {
     case "pin": return setPin(p.id, true);
     case "unpin": return setPin(p.id, false);
     case "keys":
-      settings.keys = structuredClone(prefs.keys);
+      if (p.keys === null) delete settings.keys[p.name];
+      else settings.keys[p.name] = [...p.keys];
+      return saveCollection();
+    case "seenKeyChanges":
+      settings.keyChanges = [];
       return saveCollection();
     case "recording": return;
     case "mcp":
@@ -200,6 +204,7 @@ function drawReview(reveal = false) {
   const card = session.queue[0];
   const surface = $(".screen");
   $(".nav").hidden = prefs.hideStudyNav;
+  dismissLookupMenu();
   session.revealed = reveal;
   surface.innerHTML = '<section class="webReview"><div class="webTrail"><button data-exit></button><span></span></div><article></article><div class="webAnswers"></div></section>';
   $("[data-exit]").innerHTML = ic("left") + t("Decks");
@@ -218,6 +223,7 @@ function drawReview(reveal = false) {
     controls.innerHTML = '<button data-exit>' + t("All decks") + '</button>';
     return;
   }
+  prepareLookups(surface);
   if (!reveal) session.start = performance.now();
   article.append(previewTree(card.fields[0]));
   if (reveal) article.append(document.createElement("hr"), previewTree(card.fields[1]));
@@ -255,6 +261,7 @@ function rateCard(rating) {
   drawReview();
 }
 function exitReview() {
+  dismissLookupMenu();
   session = null;
   $(".nav").hidden = false;
   window.BA.update(snapshot());
@@ -264,6 +271,7 @@ document.addEventListener("click", event => {
   if (!session) return;
   const button = event.target.closest("button");
   if (!button) return;
+  if (button.closest(".lookupMenu, .lookupPane, .lookupTrigger")) return;
   if (button.closest(".nav")) return exitReview();
   event.stopImmediatePropagation();
   if (button.hasAttribute("data-exit")) exitReview();
@@ -272,8 +280,10 @@ document.addEventListener("click", event => {
 }, true);
 document.addEventListener("keydown", event => {
   if (!session) return;
+  if (event.key !== "Escape" && event.target.closest(".lookupPane, .lookupMenu")) return;
   event.stopImmediatePropagation();
   const key = chord(event);
+  if (lookupKey(event, key)) return;
   const back = event.key === "Escape" || prefs.keys.back.includes(key);
   const action = (session.revealed ? answerActions : ["show"]).find(name => prefs.keys[name].includes(key));
   if (!action && !back) return;

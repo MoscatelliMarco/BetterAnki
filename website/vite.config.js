@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { copy } from "./copy.js";
@@ -16,16 +16,36 @@ function studyAssets() {
   const tools = [...read("../betteranki/mcp_tools.py").matchAll(/"(\w+)": tool\(\s*"([^"]+)"([\s\S]*?)(?=\n    "\w+": tool|\n})/g)]
     .map(([, name, description, args]) => ({ name, description, read: !args.includes("write=True") }));
   const facts = read("../betteranki/facts.txt").split("\n").filter(line => line && !line.startsWith("#")).map(line => line.split("|").slice(1));
+  const web = new URL("../betteranki/web/", import.meta.url);
+  const providerIcons = {};
+  for (const file of readdirSync(web)) {
+    const match = /^provider-(.+)\.(png|svg)$/.exec(file);
+    if (!match) continue;
+    const type = match[2] === "png" ? "png" : "svg+xml";
+    providerIcons[match[1]] = `data:image/${type};base64,` + readFileSync(new URL(file, web)).toString("base64");
+  }
+  // Enable the shared provider rows only in this demo bundle.
   function studyScript(name) {
     const source = desktop(name + ".js");
     if (name === "decks") return source.replaceAll("if (!prefs.browser) {", "if (prefs.saveDeckState) {");
     if (name === "app") return source
       .replace(/"(Tool preferences are saved[^"]+|Changes the study tab icon.)"/g, 'demoText($&)')
       .replace(/'<p class="muted">(AnkiWeb sync requires[^<]+)<\/p>'/, '`<p class="muted">${demoText("$1")}</p>`');
-    return source;
+    if (name !== "preferences") return source;
+    return source.replaceAll('if (prefs.browser) return "";', 'if (!prefs.providerIcons) return "";')
+      .replace(/"Search selected text or just the question\."/, 'demoText("Preview a simulated search using selected text or just the question.")')
+      .replace(/"Choose which assistants appear[^"]+"/, 'demoText("Preview a prompt locally. Live chats are available in Anki Desktop.")')
+      .replace(/"(Allow web searches|Ask an LLM|Search the web|Selected text|Whole card|Search)"/g, 'demoText($&)')
+      .replace('"Ask " + name', 'demoText("Ask") + " " + name')
+      .replace('selected.length + " selected"', 'demoText("Selected") + " · " + selected.length')
+      .replace("infoButton(pairHelp)", 'infoButton(demoText("Selected text takes priority when shortcuts match."))')
+      .replace("Check shortcuts", '${demoText("Check shortcuts")}')
+      .replace(/shortcutNotice.length === 1[^}]+/, 'demoText("Shortcuts cleared due to conflicts") + " · " + shortcutNotice.length')
+      .replace(/status.textContent = changes.length === 1[^;]+;/, 'status.textContent = demoText("Shortcuts cleared due to conflicts");')
+      .replace(" → kept for ", " → ");
   }
   const exitLabels = Object.fromEntries(Object.entries(copy).map(([id, text]) => [id, text.exit]));
-  const config = { exitLabels, icons, tools, facts, defaults: JSON.parse(read("../betteranki/config.json")) };
+  const config = { exitLabels, icons, providerIcons, tools, facts, defaults: JSON.parse(read("../betteranki/config.json")) };
   return {
     "study.html": read("study.html"),
     "study.css": [...styles.map(name => desktop(name + ".css")), read("study.css")].join("\n"),
@@ -36,6 +56,7 @@ function studyAssets() {
       read("collection.js"),
       ...scripts.map(studyScript),
       read("demo-i18n.js"),
+      read("lookups.js"),
       read("study.js"),
       "})();"
     ].join("\n")
