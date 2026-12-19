@@ -464,9 +464,9 @@ def check_lookup(addon):
         click(f"[data-toggle-pref={feature}]")
     for key in ("webSearch", "askAI"):
         js(f"document.querySelector('label[for={key}] + [data-info]').dispatchEvent(new PointerEvent('pointerover', {{bubbles:true}}))")
-        pump(50)
+        pump(130)
         assert js("!document.querySelector('#dayTooltip')")
-        pump(100)
+        pump(130)
         assert js("!!document.querySelector('#dayTooltip.infoTip')")
         js(f"document.querySelector('label[for={key}] + [data-info]').dispatchEvent(new PointerEvent('pointerout', {{bubbles:true}}))")
         assert js(f"document.getElementById('{key}List').inert")
@@ -1223,7 +1223,7 @@ def check():
     pump(80)
     assert js("document.querySelector('#message')?.textContent.length > 0")
     js("document.querySelector('#preferences .infoButton').dispatchEvent(new PointerEvent('pointerover',{bubbles:true}))")
-    pump(150)
+    pump(260)
     assert js("!!document.querySelector('#dayTooltip.infoTip')")
     click("[data-value=match]")
     assert not mw.app.windowIcon().pixmap(128, 128).isNull()
@@ -1332,6 +1332,7 @@ def check():
     assert js("document.querySelectorAll('[data-card]').length === 18")
     click("[data-check=inconsistencies]")
     assert js("document.querySelectorAll('.qualityFilter .on').length === 2")
+    assert js("""document.querySelectorAll('.qualityFilter [data-check]:not([data-info]):not([title]) + .infoButton[data-info]').length === 3""")
     shot("browse-checks")
     assert js("""(() => {
         const row = document.querySelector('.qualityFilter:has(.on)');
@@ -1450,6 +1451,7 @@ def check():
         return [getComputedStyle(button).backgroundColor, getComputedStyle(button).color,
                 getComputedStyle(button.querySelector('svg')).color];
     })()"""
+    assert js("!document.querySelector('.nav [data-info], [data-start][data-info]')")
     home_colors = js(study_colors)
     selected = js("document.querySelector('.row .name').dataset.deck")
 
@@ -1520,9 +1522,9 @@ def check():
         deck.querySelector('span').dispatchEvent(new PointerEvent('pointerover', {bubbles:true}));
         return !document.querySelector('#dayTooltip.deckTip');
     })()""")
-    pump(150)
+    pump(330)
     assert js("!document.querySelector('#dayTooltip.deckTip')")
-    pump(150)
+    pump(220)
     assert js("""(() => {
         const deck = document.querySelector('.recent .go');
         const tip = document.querySelector('#dayTooltip.deckTip');

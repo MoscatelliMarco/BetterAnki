@@ -302,7 +302,7 @@ function nav(active) {
  <div class="tabs">${actions
    .map(
      (name, i) =>
-       `<button data-view="${name}" aria-label="${t(name)}" class="${name === active ? "on" : ""}" data-info="${t(name)}">${ic(["stack", "plus", "search", "stats", "sync"][i])}<span>${t(
+       `<button data-view="${name}" aria-label="${t(name)}" class="${name === active ? "on" : ""}">${ic(["stack", "plus", "search", "stats", "sync"][i])}<span>${t(
          name
        )}</span></button>`
    )
@@ -325,7 +325,7 @@ function updateNav(active, streak, busy) {
     button.classList.toggle("on", button.dataset.view === active)
   );
   $(".streak span").textContent = fmt(streak);
-  $(".streak").dataset.info = t("Current streak") + " · " + dayCount(streak);
+  $(".streak").ariaLabel = t("Current streak") + " · " + dayCount(streak);
   showSync(busy);
 }
 let syncActive = false;
@@ -382,7 +382,7 @@ function showDay(event) {
   hideDay();
   tooltipTimer = setTimeout(() => {
     if (cell.isConnected && cell.getClientRects().length) showDayTooltip(cell);
-  }, cell.dataset.deckTip ? 250 : 100);
+  }, cell.dataset.deckTip ? 450 : cell.matches(".infoButton") ? 200 : 100);
 }
 function showDayTooltip(cell) {
   const tip = document.createElement("div");

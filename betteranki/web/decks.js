@@ -41,7 +41,7 @@ function today() {
      (x, i) => '<div class="qnum">' + fmt(x) + "<span>" + t(["Due", "New", "Learning"][i]) + "</span></div>"
    )
    .join("")}</div>
- <button class="primary" data-start="auto" data-info="${esc(prefs.keys.home.map(keyLabel).join(" / "))}">${t("Study now")} ${ic("arrow")}</button></section>`;
+ <button class="primary" data-start="auto">${t("Study now")} ${ic("arrow")}</button></section>`;
 }
 function shortcuts() {
   return (prefs.showPinned ? deckGroup(prefs.pins, "Pinned", "pin") : "") +

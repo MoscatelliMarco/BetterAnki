@@ -62,7 +62,7 @@ function sidebar() {
    ["duplicates", "Possible duplicates", "Cards from different notes must match in the same direction. Numbers must match in order on each side. Required text similarity drops from 98% to 94% as the text gets longer."],
    ["inconsistencies", "Inconsistencies", "Checks note fields for missing local media, unmatched math delimiters, braces and LaTeX environments."],
    ["toughest", "Toughest cards", toughestHint]
- ].map(([key, label, tip]) => `<div class="qualityFilter"><button data-info="${esc(t(label))}" data-check="${key}" aria-pressed="${filters.checks.includes(key)}" class="${filters.checks.includes(key) ? "on" : ""}">${t(label)}</button>${infoButton(tip)}</div>`).join("")}
+ ].map(([key, label, tip]) => `<div class="qualityFilter"><button data-check="${key}" aria-pressed="${filters.checks.includes(key)}" class="${filters.checks.includes(key) ? "on" : ""}">${t(label)}</button>${infoButton(tip)}</div>`).join("")}
 `;
 }
 function drawSidebar() {
