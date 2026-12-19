@@ -819,7 +819,6 @@ button:disabled {
   }
 }
 #swiss.dark {
-  --red: #ff794c;
   --group: #1b1c19;
   --heat-empty: #2a2b28;
 }
@@ -1301,9 +1300,6 @@ button:disabled {
   scrollbar-gutter: auto;
 }
 
-#swiss:not(.dark) {
-  --red: #df491f;
-}
 #swiss .primary[data-start] {
   background: #0a0a0a;
   color: #fff;
@@ -1312,7 +1308,7 @@ button:disabled {
 }
 #swiss .primary[data-start] svg {
   margin-inline-end: 6px;
-  color: #e3471c;
+  color: var(--start-icon);
 }
 #swiss .settings .github {
   margin: 28px 0 0;
@@ -1434,7 +1430,7 @@ button:disabled {
   width: 14px;
   height: 14px;
   box-sizing: border-box;
-  border: 2px solid #f58220;
+  border: 2px solid var(--spinner);
   border-right-color: transparent;
   border-radius: 50%;
   margin: auto;
@@ -1575,11 +1571,7 @@ button:disabled {
 .chartMedian { text-align: center; }
 .cardMix {
   gap: 6%;
-  --count-new: light-dark(#957e70, #baa79b);
-  --count-learning: light-dark(#cf745b, #e28a70);
-  --count-relearning: light-dark(#984b39, #b2614d);
   --count-young: var(--sub);
-  --count-mature: light-dark(#d94726, #e95431);
   --count-suspended: light-dark(#898b83, #777971);
   --count-buried: light-dark(#afb1a9, #585a54);
 }
@@ -1869,6 +1861,13 @@ button:disabled {
 #preferences .settings .mcpSummary { font-weight: 500; }
 #preferences .settings section { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 #preferences .choices { display: flex; }
+#preferences [data-pref="accent"]::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--swatch);
+}
 #preferences p { color: var(--sub); line-height: 1.5; font-size: 14px; }
 #preferences .keyGuide {
   display: grid;
@@ -2020,13 +2019,12 @@ button:disabled {
 }
 #preferences .shortcutNotice button {
   padding: 0;
-  color: #b94b00;
+  color: var(--notice);
   font: inherit;
   font-weight: 400;
   text-decoration: none;
   text-underline-offset: 3px;
 }
-#swiss.dark #preferences .shortcutNotice button { color: #ff741a; }
 #preferences .shortcutNotice button:hover {
   opacity: 1;
   text-decoration: underline;

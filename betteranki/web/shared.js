@@ -246,6 +246,12 @@ const italian = {
   "Loading…": "Caricamento…",
   Language: "Lingua",
   Theme: "Tema",
+  "Main color": "Colore principale",
+  "Orange": "Arancione",
+  "Blue": "Blu",
+  "Green": "Verde",
+  "Yellow": "Giallo",
+  "Purple": "Viola",
   "App icon": "Icona dell’app",
   "Auto": "Automatica",
   System: "Sistema",
@@ -305,7 +311,7 @@ function nav(active) {
 }
 let navKey;
 function updateNav(active, streak, busy) {
-  const key = [prefs.lang, prefs.dark].join("/");
+  const key = prefs.lang;
   if (key !== navKey) {
     $(".nav")?.remove();
     $("#swiss").insertAdjacentHTML("afterbegin", nav(active));
@@ -342,7 +348,18 @@ function showSync(active) {
 }
 function theme() {
   document.documentElement.lang = prefs.lang;
-  $("#swiss").classList.toggle("dark", prefs.dark);
+  const app = $("#swiss");
+  if (app.dataset.accent === prefs.accent && app.classList.contains("dark") === prefs.dark) return;
+  app.dataset.accent = prefs.accent;
+  app.classList.toggle("dark", prefs.dark);
+  const logo = $(".brandMark img");
+  if (logo) logo.src = prefs.icons[prefs.dark ? "dark" : "light"];
+  const palette = palettes[prefs.accent];
+  for (const [role, pair] of Object.entries(palette))
+    app.style.setProperty("--" + role, pair[Number(prefs.dark)]);
+  // The navigation uses the same underline and sync indicator in both modes.
+  app.style.setProperty("--nav-line", palette.hot[1]);
+  app.style.setProperty("--sync-active", palette.progress[0]);
 }
 
 function keyLabel(key) {

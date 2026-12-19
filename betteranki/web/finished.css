@@ -4,7 +4,6 @@
   --muted: #61625c;
   --action: #cdd0c5;
   --label: #242520;
-  --accent: #c73d1a;
 }
 :root[data-ba="dark"] {
   --paper: #181917;
@@ -12,7 +11,6 @@
   --muted: #a1a39b;
   --action: #cdd0c5;
   --label: #242520;
-  --accent: #ff603d;
 }
 html[data-ba], html[data-ba] body, html[data-ba] #outer {
   background: var(--paper) !important;
@@ -59,7 +57,7 @@ body .congrats h1::before {
   width: 30px;
   height: 15px;
   margin: 0 auto 32px;
-  border: solid var(--accent);
+  border: solid var(--ba-accent);
   border-width: 0 0 4px 4px;
   transform: rotate(-45deg);
 }
@@ -69,7 +67,7 @@ body .congrats p {
   text-wrap: pretty;
 }
 html[data-ba] body .congrats a {
-  color: var(--accent) !important;
+  color: var(--ba-accent) !important;
   text-decoration: none !important;
 }
 html[data-ba] body .congrats a:is(:hover, :focus-visible) {
@@ -113,7 +111,7 @@ html[data-ba] body .congrats a:is(:hover, :focus-visible) {
   justify-content: center;
 }
 #outer #header button:hover {
-  color: var(--accent);
+  color: var(--ba-accent);
 }
 
 @media (max-width: 420px) {

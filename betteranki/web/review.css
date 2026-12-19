@@ -4,7 +4,6 @@
   --ba-sub: #61625c;
   --ba-line: #d3d4ca;
   --ba-btn: #eaeae4;
-  --ba-accent: #ff4529;
 }
 :root[data-ba="dark"] {
   --ba-bg: #181917;
@@ -12,7 +11,6 @@
   --ba-sub: #a1a39b;
   --ba-line: #343632;
   --ba-btn: #292a27;
-  --ba-accent: #ef5338;
 }
 html,
 body {
@@ -305,9 +303,6 @@ body.ba-bottom #outer {
 #ba-counts b {
   font-weight: 400;
   word-spacing: 0.28em;
-}
-:root[data-ba="dark"] {
-  --ba-accent: #ff8969;
 }
 
 .ba-bottom #dayTooltip {

@@ -18,6 +18,9 @@ import {
   Sun
 } from "lucide-react";
 import { languages, preferredLanguage, savedLanguage, saveLanguage, languageKey } from "./languages";
+import { accentKey, savedAccent, saveAccent } from "./accents";
+import palettes from "../betteranki/web/palettes.json";
+import brandIcon from "../betteranki/web/icon.svg?raw";
 import { copy } from "./copy";
 import "./style.css";
 
@@ -54,7 +57,7 @@ function Cards({ side }) {
         <svg className="card" viewBox="0 0 170 128">
           {side === "left" ? (
             <>
-              <circle fill="var(--red)" cx="84" cy="51" r="32" />
+              <circle fill="var(--accent)" cx="84" cy="51" r="32" />
               <path
                 fill="#191917"
                 d="M0 104 54 56 93 93 124 66 170 103V128H0Z"
@@ -73,7 +76,7 @@ function Cards({ side }) {
                   fill="#fffdf3"
                 />
               ))}
-              <circle r="15" fill="var(--red)" />
+              <circle r="15" fill="var(--accent)" />
             </g>
           )}
         </svg>
@@ -105,7 +108,7 @@ function Features({ c }) {
   </section>;
 }
 
-function Preview({ theme, toggleTheme, c, choice }) {
+function Preview({ theme, toggleTheme, accent, selectAccent, c, choice }) {
   const [params] = useSearchParams();
   const view = params.get("view") || "decks";
   const src = "/study.html?view=" + encodeURIComponent(view);
@@ -116,15 +119,24 @@ function Preview({ theme, toggleTheme, c, choice }) {
   React.useEffect(() => {
     frame.current.contentWindow.postMessage({ theme }, location.origin);
   }, [theme]);
-  const sendLanguage = () => frame.current.contentWindow.postMessage({ language: choice }, location.origin);
-  React.useEffect(() => { sendLanguage(); }, [choice]);
+  const sendPreferences = () => frame.current.contentWindow.postMessage({ language: choice, accent }, location.origin);
+  React.useEffect(sendPreferences, [choice, accent]);
   return (
     <section id="demo" className="preview" aria-label="BetterAnki">
       <div className="study-tools">
         <span>{c.demo}</span>
         <a href={src}>{c.full} <ArrowUpRight /></a>
       </div>
-      <iframe ref={frame} className="window" title={c.demo} onLoad={sendLanguage} src={src} />
+      <iframe ref={frame} className="window" title={c.demo} onLoad={sendPreferences} src={src} />
+      <div className="accent-picker" role="radiogroup" aria-label={c.mainColor}>
+        {Object.entries(palettes).map(([name, palette]) => (
+          <label key={name} title={c.colors[name]} style={{ "--swatch": palette.hot[theme === "dark" ? 1 : 0] }}>
+            <input type="radio" name="accent" value={name} aria-label={c.colors[name]}
+              checked={accent === name} onChange={() => selectAccent(name)} />
+            <span>{accent === name && <Check aria-hidden="true" />}</span>
+          </label>
+        ))}
+      </div>
       <button className="preview-theme" onClick={toggleTheme}>
         {theme === "dark" ? c.light : c.dark}
       </button>
@@ -135,6 +147,20 @@ function Preview({ theme, toggleTheme, c, choice }) {
 function App() {
   const root = document.documentElement;
   const [theme, setTheme] = useState(root.dataset.theme);
+  const [accent, setAccent] = useState(() => savedAccent(palettes));
+  const palette = palettes[accent];
+  const icon = "data:image/svg+xml," + encodeURIComponent(brandIcon.replace(palettes.orange.icon[0], palette.icon[0]));
+  React.useLayoutEffect(() => {
+    const mode = theme === "dark" ? 1 : 0;
+    root.dataset.accent = accent;
+    root.style.setProperty("--accent", palette.hot[mode]);
+    root.style.setProperty("--accent-text", palette["accent-text"][mode]);
+    document.querySelector('link[rel="icon"]').href = icon;
+  }, [root, accent, theme, palette, icon]);
+  function selectAccent(name) {
+    saveAccent(name);
+    setAccent(name);
+  }
   React.useEffect(() => {
     const system = window.matchMedia?.("(prefers-color-scheme: dark)");
     const sync = () => setTheme(root.dataset.theme);
@@ -165,10 +191,12 @@ function App() {
   React.useEffect(() => {
     const refresh = event => {
       if (event.key === languageKey || event.type === "pageshow") setChoice(savedLanguage());
+      if (event.key === accentKey || event.persisted) setAccent(savedAccent(palettes));
     };
     const receive = event => {
-      if (event.origin === location.origin && event.source === document.querySelector(".window")?.contentWindow &&
-          (event.data?.language === "auto" || Object.hasOwn(languages, event.data?.language))) setChoice(event.data.language);
+      if (event.origin !== location.origin || event.source !== document.querySelector(".window")?.contentWindow) return;
+      if (event.data?.language === "auto" || Object.hasOwn(languages, event.data?.language)) setChoice(event.data.language);
+      if (Object.hasOwn(palettes, event.data?.accent)) setAccent(event.data.accent);
     };
     window.addEventListener("message", receive);
     window.addEventListener("pageshow", refresh);
@@ -194,7 +222,7 @@ function App() {
     <>
       <header>
         <Link to="/" className="brand">
-          <img src="/icon.svg" alt="" />
+          <img src={icon} alt="" />
           BetterAnki
         </Link>
         <nav>
@@ -250,7 +278,8 @@ function App() {
             <CopyCode c={c} />
           </div>
         </section>
-        <Preview theme={theme} toggleTheme={toggleTheme} c={c} choice={choice} />
+        <Preview theme={theme} toggleTheme={toggleTheme} accent={accent} selectAccent={selectAccent}
+          c={c} choice={choice} />
         <Features c={c} />
         <section id="install">
           <h2>

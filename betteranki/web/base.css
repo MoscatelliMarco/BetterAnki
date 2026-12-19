@@ -69,11 +69,9 @@ h3 {
   --tint: #eaeae2;
   --sub: #61625c;
   --rule: #d3d4ca;
-  --hot: #ff4529;
-  --red: #cd3017;
+  --red: var(--accent-text);
   --art: var(--fg);
   --paper: var(--bg);
-  --paint: var(--hot);
   --edge2: var(--fg);
   --f: "Space Grotesk", sans-serif;
   --radius2: 5px;
@@ -93,7 +91,6 @@ h3 {
   --sub: #b1b2ac;
   --rule: #40413e;
   --cardbg: #222320;
-  --red: #ff7059;
   --nav: #10110f;
 }
 .app :is(h1, h2, h3, .num, .metric b, .deckname, .brand, .qnum) {
@@ -432,7 +429,6 @@ h3 {
   --press: #20211f;
   --pressTxt: #faf9f2;
   --btn: #eaeae4;
-  --mark: #ed4428;
   --art: #232421;
   --a: #c53626;
   --b: #a46719;
@@ -453,9 +449,6 @@ h3 {
   --line: #454641;
   --ink: #dddcd4;
   --art: #bcbdb3;
-  --red: #ff8263;
-  --hot: #ff603d;
-  --paint: #f96947;
   --press: #393a36;
   --pressTxt: #e5e5dd;
   --btn: #292a27;
@@ -541,14 +534,11 @@ h3 {
   filter: brightness(1.12);
 }
 .b .primary,
-.d .primary {
-  background: var(--hot);
-  color: #1b1916;
-}
+.d .primary,
 .b.dark .primary,
 .d.dark .primary {
-  background: #71372c;
-  color: #f2c5b7;
+  background: var(--primary-bg);
+  color: var(--primary-fg);
 }
 .e .primary {
   border: 1px solid var(--line);

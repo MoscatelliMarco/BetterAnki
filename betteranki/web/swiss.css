@@ -71,7 +71,7 @@
 }
 .nav .tabs .on:after {
   inset-inline: 0;
-  background: #ff603d;
+  background: var(--nav-line);
   height: 1.5px;
 }
 .app .page {
@@ -107,7 +107,7 @@
   flex-shrink: 0;
 }
 .dark .today .primary svg {
-  color: #fb8266;
+  color: var(--accent-text);
 }
 .today h1 {
   margin-bottom: 8px;

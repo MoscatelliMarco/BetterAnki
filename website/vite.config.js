@@ -10,8 +10,12 @@ const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 
 function studyAssets() {
   const desktop = file => read("../betteranki/web/" + file);
-  const icons = Object.fromEntries(["light", "dark"].map(theme => [
-    theme, "data:image/svg+xml;base64," + Buffer.from(desktop(theme === "dark" ? "icon-dark.svg" : "icon.svg")).toString("base64")
+  const palettes = JSON.parse(desktop("palettes.json"));
+  const icons = Object.fromEntries(Object.entries(palettes).map(([name, palette]) => [
+    name, Object.fromEntries(["light", "dark"].map((theme, i) => {
+      const svg = desktop(i ? "icon-dark.svg" : "icon.svg").replace(palettes.orange.icon[i], palette.icon[i]);
+      return [theme, "data:image/svg+xml;base64," + Buffer.from(svg).toString("base64")];
+    }))
   ]));
   const tools = [...read("../betteranki/mcp_tools.py").matchAll(/"(\w+)": tool\(\s*"([^"]+)"([\s\S]*?)(?=\n    "\w+": tool|\n})/g)]
     .map(([, name, description, args]) => ({ name, description, read: !args.includes("write=True") }));
@@ -51,8 +55,10 @@ function studyAssets() {
     "study.css": [...styles.map(name => desktop(name + ".css")), read("study.css")].join("\n"),
     "study.js": [
       '(() => { "use strict";',
+      "const palettes = " + JSON.stringify(palettes) + ";",
       "const catalog = " + JSON.stringify(config) + ";",
       read("languages.js").replaceAll("export ", ""),
+      read("accents.js").replaceAll("export ", ""),
       read("collection.js"),
       ...scripts.map(studyScript),
       read("demo-i18n.js"),

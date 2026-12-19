@@ -5,7 +5,6 @@ html[data-ba] {
   --ba-fg: #191a18;
   --ba-line: #cacbc3;
   --ba-muted: #61625c;
-  --ba-accent: #dc491f;
   --ba-button: #373834;
   color-scheme: light;
   scrollbar-color: var(--ba-line) var(--ba-bg);
@@ -17,7 +16,6 @@ html[data-ba="dark"] {
   --ba-fg: #d9dad2;
   --ba-line: #454641;
   --ba-muted: #a1a39b;
-  --ba-accent: #ff603d;
   --ba-button: #40413e;
   color-scheme: dark;
 }

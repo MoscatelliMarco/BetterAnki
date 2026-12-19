@@ -1,6 +1,7 @@
 {
   "language": "auto",
   "theme": "system",
+  "accent": "orange",
   "icon": "default",
   "showXP": false,
   "showFacts": false,

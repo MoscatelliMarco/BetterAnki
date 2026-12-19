@@ -84,6 +84,7 @@ if (!collection.sampleVersion) {
   collection.sampleVersion = sample.sampleVersion;
 }
 let languageChoice = savedLanguage();
+let accentChoice = savedAccent(palettes);
 const systemTheme = matchMedia("(prefers-color-scheme: dark)");
 const demoEngines = ["Google", "Bing", "DuckDuckGo", "Ecosia", "Yandex", "Brave Search", "Qwant"];
 const demoAssistants = ["ChatGPT", "Claude", "Gemini", "Grok", "DeepSeek"];
@@ -119,6 +120,7 @@ function demoBindings(settings) {
 function browserPrefs() {
   const settings = { ...catalog.defaults, webSearch: true, engine: "Google", askAI: true,
     alsoChatGPT: true, ...collection.settings };
+  settings.accent = accentChoice;
   settings.keys = demoBindings(settings);
   settings.keyChanges = [...(collection.settings.keyChanges || [])];
   settings.language = languageChoice;
@@ -131,7 +133,7 @@ function browserPrefs() {
   });
   const tools = catalog.tools.map(tool => ({ ...tool, enabled: settings.permissions[tool.name] ?? tool.read }));
   return { ...settings, saveDeckState: true, engines: demoEngines, providerIcons: catalog.providerIcons, browser: true, lang, theme, dark, facts, it: lang === "it", mac: navigator.platform.includes("Mac"),
-    github: true, icons: { ...catalog.icons, default: "/icon.svg" },
+    github: true, icons: { ...catalog.icons[settings.accent], default: catalog.icons[settings.accent].light },
     mcp: { tools, counts: {}, enabled: false, url: "Requires Anki Desktop" } };
 }
 let prefs = browserPrefs();

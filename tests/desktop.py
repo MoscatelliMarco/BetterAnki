@@ -39,6 +39,13 @@ def install(manager):
     result = manager.install(str(src / "dist" / "BetterAnki.ankiaddon"))
     assert isinstance(result, InstallOk) and result.compatible, result
     print("Package installed", result)
+    defaults = manager.getConfig("betteranki")
+    assert defaults["accent"] == "orange"
+    manager.writeConfig("betteranki", {**defaults, "accent": "blue"})
+    updated = manager.install(str(src / "dist" / "BetterAnki.ankiaddon"))
+    assert isinstance(updated, InstallOk) and updated.compatible, updated
+    assert manager.getConfig("betteranki")["accent"] == "blue"
+    manager.writeConfig("betteranki", defaults)
     load_addons(manager)
 
 
@@ -1102,6 +1109,31 @@ def check():
     from aqt.progress import ProgressDialog
     from aqt.qt import QMessageBox, QTimer, QWebEngineScript
 
+    from betteranki.desktop import PALETTES
+
+    assert js("document.querySelector('[data-pref=accent][aria-pressed=true]').dataset.value") == "orange"
+    progress = ProgressDialog(mw)
+    progress.show()
+    for mode in ("light", "dark"):
+        click(f"[data-value={mode}][data-pref=theme]", wait=100)
+        dark = mode == "dark"
+        for color in ("blue", "green", "yellow", "purple", "orange"):
+            click(f"[data-pref=accent][data-value={color}]", wait=100)
+            assert mw.addonManager.getConfig("betteranki")["accent"] == color
+            palette = PALETTES[color]
+            assert js("document.querySelector('[data-pref=accent][aria-pressed=true]').dataset.value") == color
+            assert js("""document.querySelector('.brandMark img').src ===
+                document.querySelector('[data-pref=icon][data-value=match] img').src""")
+            for role in ("hot", "accent-text", "paint", "count-mature"):
+                style = "getComputedStyle(document.querySelector('#swiss'))"
+                assert js(f"{style}.getPropertyValue('--{role}').trim()") == palette[role][dark]
+            assert palette["native"][dark] in progress.styleSheet()
+            assert palette["progress"][dark] in progress.styleSheet()
+            if color == "blue":
+                shot("accent-" + mode)
+    progress.hide()
+    progress.deleteLater()
+
     for cls, parent in [(AddonsDialog, mw.addonManager), (Preferences, mw), (ProgressDialog, mw)]:
         dialog = cls(parent)
         if cls is ProgressDialog:
@@ -1155,6 +1187,9 @@ def check():
         assert js("getComputedStyle(document.querySelector('.deck-options-page li.active > button')).borderBottomColor", options.web) == accent
         if folder := os.environ.get("BETTERANKI_SHOTS"):
             options.grab().save(str(Path(folder) / f"DeckOptions-{tone}.png"))
+    click("[data-pref=accent][data-value=green]")
+    assert js("getComputedStyle(document.documentElement).getPropertyValue('--ba-accent').trim()", options.web) == PALETTES["green"]["native"][1]
+    click("[data-pref=accent][data-value=orange]")
     options.require_close()
     pump(150)
     confirmations = []
@@ -1640,6 +1675,7 @@ def check():
         assert picked == path, (trigger, picked, path)
         click(".tabs [data-view=Decks]")
     click(".brand")
+    click("[data-pref=accent][data-value=purple]")
     assert js("document.querySelector('[data-toggle-pref=showDeckOverview]').checked")
     click("[data-toggle-pref=showDeckOverview]")
     assert mw.addonManager.getConfig("betteranki")["showDeckOverview"] is False
@@ -1663,6 +1699,9 @@ def check():
             with patch.object(addon, "reveal_review", side_effect=capture_review) as reveal:
                 click(".row .name", wait=650)
                 reveal.assert_any_call(addon.transition)
+                for web in (mw.web, mw.bottomWeb):
+                    accent = js("getComputedStyle(document.documentElement).getPropertyValue('--ba-accent').trim()", web)
+                    assert accent == PALETTES["purple"]["review"][1]
                 assert addon.pages.currentWidget() is view
                 assert js("""document.fonts.status === 'loaded' &&
                     !!document.querySelector('#qa mjx-mfrac') &&
@@ -1690,6 +1729,7 @@ def check():
     from anki.sync import SyncOutput, SyncAuth, SyncStatus
 
     click(".brand")
+    click("[data-pref=accent][data-value=orange]")
     click("[data-toggle-pref=hideStudyNav]")
     click("[data-toggle-pref=showDeckOverview]")
     click('[data-pref=autoSyncMinutes][data-value="5"]')

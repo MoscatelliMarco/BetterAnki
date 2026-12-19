@@ -14,7 +14,7 @@ Requires **Anki Desktop 26.05 or later** (Qt 6).
 2. In Anki, choose **Tools → Add-ons → Install from file** and open `dist/BetterAnki.ankiaddon`.
 3. Restart Anki and open **Anki → Settings** in the upper-left corner.
 
-Choose **Light** or **Dark**, or select **System** to follow your desktop. You can also change the language and app icon here.
+Choose **Light** or **Dark**, or select **System** to follow your desktop. In **Settings → General → Main color**, choose **Orange** (default), **Blue**, **Green**, **Yellow**, or **Purple**. Your choice applies to both modes and is saved with the add-on settings. You can also change the language and app icon here.
 
 Click a deck in All decks or Recent to see its overview, including subdecks. Press **Space** or **Enter**, or click **Study now**, to begin. Turn off **Show deck overview before studying** in Settings to start immediately. The dashboard’s **Study now** button always starts directly.
 

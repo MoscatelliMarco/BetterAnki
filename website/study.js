@@ -146,6 +146,13 @@ function webAction(action, p) {
       settings.permissions[p.name] = p.value;
       return refreshPreferences();
     case "pref":
+      if (p.name === "accent") {
+        if (!Object.hasOwn(palettes, p.value)) return;
+        accentChoice = p.value;
+        saveAccent(accentChoice);
+        if (parent !== window) parent.postMessage({ accent: accentChoice }, location.origin);
+        return applyBrowserPreferences();
+      }
       if (p.name === "language") {
         languageChoice = p.value;
         saveLanguage(languageChoice);
@@ -310,6 +317,11 @@ function applyBrowserPreferences() {
 }
 window.addEventListener("message", event => {
   if (event.origin !== location.origin || event.source !== parent) return;
+  const accent = event.data?.accent;
+  if (accent !== accentChoice && Object.hasOwn(palettes, accent)) {
+    accentChoice = accent;
+    applyBrowserPreferences();
+  }
   const choice = event.data?.language;
   if (choice !== languageChoice && (choice === "auto" || Object.hasOwn(languages, choice))) {
     languageChoice = choice;
@@ -319,6 +331,13 @@ window.addEventListener("message", event => {
 });
 systemTheme.addEventListener("change", applyBrowserPreferences);
 window.addEventListener("storage", event => {
+  if (event.key === accentKey) {
+    const next = savedAccent(palettes);
+    if (next !== accentChoice) {
+      accentChoice = next;
+      applyBrowserPreferences();
+    }
+  }
   if (event.key === languageKey) {
     languageChoice = savedLanguage();
     applyBrowserPreferences();

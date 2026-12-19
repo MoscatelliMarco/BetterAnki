@@ -6,7 +6,7 @@
   font-display: swap;
 }
 :root {
-  --red: #ff492c;
+  --accent: #ff492c;
   --ink: #191917;
   --paper: #f6f5ee;
   --scroll-thumb: #89887f;
@@ -108,7 +108,7 @@ nav a:last-child {
 nav a:first-child:hover,
 footer a:hover,
 #install a:hover {
-  color: #d82c10;
+  color: var(--accent-text);
 }
 .hero {
   text-align: center;
@@ -126,7 +126,7 @@ h1 {
 }
 em,
 #install h2 span {
-  color: var(--red);
+  color: var(--accent);
   font-style: normal;
 }
 .hero p,
@@ -153,9 +153,9 @@ em,
   font-weight: 750;
 }
 .primary {
-  background: var(--red);
+  background: var(--accent);
   color: #161511;
-  box-shadow: inset 0 -2px #ac230b33;
+  box-shadow: inset 0 -2px #0002;
 }
 .copy {
   border: 1.5px solid #d6d5cd;
@@ -171,7 +171,7 @@ nav a:last-child:hover {
   transform: translateY(-3px);
 }
 .primary:hover {
-  background: #ff6045;
+  background: color-mix(in srgb, var(--accent) 86%, white);
 }
 .copy:hover {
   border-color: #9c9b95;
@@ -214,11 +214,11 @@ nav a:last-child:hover {
   transform: translate(-5%, 10%) rotate(-12deg);
 }
 .middle {
-  background: var(--red);
+  background: var(--accent);
   transform: translate(-3%, 5%) rotate(-6deg);
 }
 .right .back {
-  background: var(--red);
+  background: var(--accent);
   transform: translate(6%, 10%) rotate(13deg);
 }
 .right .middle {
@@ -468,10 +468,58 @@ footer a {
   justify-content: center;
   gap: 8px;
   min-height: 44px;
-  margin: 22px auto 0;
+  margin: 0 auto;
   font-size: 15px;
   font-weight: 500;
   letter-spacing: -0.02em;
+}
+.accent-picker {
+  display: flex;
+  justify-content: center;
+  gap: 2px;
+  margin-top: 22px;
+}
+.accent-picker label {
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 44px;
+  height: 44px;
+  cursor: pointer;
+}
+.accent-picker input {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.accent-picker span {
+  pointer-events: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--swatch);
+  color: var(--ink);
+  transition: transform 150ms ease;
+}
+.accent-picker svg { width: 15px; height: 15px; stroke-width: 3; }
+.accent-picker label:hover span { transform: scale(1.1); }
+.accent-picker input:checked + span {
+  outline: 2px solid var(--swatch);
+  outline-offset: 3px;
+}
+.accent-picker input:focus-visible + span {
+  outline: 2px solid currentColor;
+  outline-offset: 4px;
+}
+[data-theme="dark"] .accent-picker input:focus-visible + span { outline-color: #f6f5ee; }
+:root[data-theme="light"][data-accent="yellow"] :is(em, .features article svg, .language:hover, .theme-toggle:hover) {
+  color: var(--accent-text);
 }
 .preview-theme:hover {
   text-decoration: underline;
@@ -503,9 +551,6 @@ footer a {
 [data-theme="dark"] .window {
   box-shadow: 0 28px 60px #0005, 0 0 0 1px #ffffff26;
 }
-[data-theme="dark"] :is(nav a:first-child, footer a, #install a):hover {
-  color: #ff735d;
-}
 .theme-toggle {
   display: grid;
   place-items: center;
@@ -523,11 +568,11 @@ footer a {
   outline: none;
 }
 .theme-toggle:focus-visible {
-  outline: 2px solid var(--red);
+  outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
 .theme-toggle:hover {
-  color: var(--red);
+  color: var(--accent);
 }
 @media (max-width: 480px) {
   nav {
@@ -582,8 +627,8 @@ footer a {
 .language svg:last-of-type { width: 14px; }
 .language b { display: none; }
 .language select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
-.language:focus-within { outline: 2px solid var(--red); outline-offset: 3px; }
-.language:hover, .features h2 span { color: var(--red); }
+.language:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }
+.language:hover, .features h2 span { color: var(--accent); }
 .hero p { text-wrap: balance; }
 .actions { flex-wrap: wrap; padding-inline: 12px; }
 .features { margin: clamp(72px, 8vw, 120px) auto 0; width: min(82%, 1120px); }
@@ -607,7 +652,7 @@ footer a {
   border: 1px solid #19191712;
 }
 [data-theme="dark"] .features article { background: #222320; border-color: #ffffff10; }
-.features article svg { color: var(--red); width: 27px; height: 27px; stroke-width: 1.8; }
+.features article svg { color: var(--accent); width: 27px; height: 27px; stroke-width: 1.8; }
 .features h3 { margin: 20px 0 8px; font-size: 21px; line-height: 1.25; letter-spacing: -.04em; }
 .features p { margin: 0; font-size: 15px; line-height: 1.6; opacity: .76; }
 .features, #install { overflow-wrap: anywhere; }

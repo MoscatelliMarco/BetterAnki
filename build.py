@@ -32,7 +32,7 @@ def build():
     files.extend(
         p
         for p in (SOURCE / "web").iterdir()
-        if p.match("provider-*.png") or p.suffix in {".js", ".css", ".qss", ".svg", ".txt"}
+        if p.match("provider-*.png") or p.suffix in {".js", ".css", ".qss", ".json", ".svg", ".txt"}
     )
     with ZipFile(OUTPUT, "w", ZIP_DEFLATED, compresslevel=9) as package:
         for path in sorted(files):

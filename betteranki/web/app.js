@@ -150,6 +150,7 @@ function settings() {
         ["light", "Light"]
       ]
     ],
+    ["accent", "Main color", Object.keys(palettes).map(key => [key, key[0].toUpperCase() + key.slice(1)])],
     [
       "icon",
       "App icon",
@@ -177,7 +178,8 @@ function settings() {
        `<section><h3>${t(label)} ${k === "icon" ? infoButton(prefs.browser ? "Changes the study tab icon." : "The app icon changes only while Anki is open.") : ""}</h3><div class="choices">${options
          .map(
            ([v, name]) =>
-             `<button data-pref="${k}" data-value="${v}" aria-pressed="${v === prefs[k]}">${
+             `<button data-pref="${k}" data-value="${v}" aria-pressed="${v === prefs[k]}"
+               ${k === "accent" ? `style="--swatch:${palettes[v].hot[Number(prefs.dark)]}"` : ""}>${
                k === "icon" && prefs.icons[v === "match" ? (prefs.dark ? "dark" : "light") : v]
                  ? `<img src="${prefs.icons[v === "match" ? (prefs.dark ? "dark" : "light") : v]}" alt="">`
                  : ""
@@ -186,8 +188,8 @@ function settings() {
          .join("")}</div>
          ${prefs.browser && k === "autoSyncMinutes" ? '<p class="muted">AnkiWeb sync requires Anki Desktop. This choice is saved locally.</p>' : ""}</section>`
    );
-  return `<div ${hidden("General")}>${sections.slice(0, 3).join("")}</div>
- <div ${hidden("Study")}>${sections.slice(3).join("")}
+  return `<div ${hidden("General")}>${sections.slice(0, 4).join("")}</div>
+ <div ${hidden("Study")}>${sections.slice(4).join("")}
  ${[
    ["showXP", "Show XP and daily challenges"],
    ["showFacts", "Show fun facts"],
@@ -671,8 +673,8 @@ window.BA = {
       currentFact = null;
       loadFact();
     }
+    theme();
     if ($("#preferences")?.open) {
-      theme();
       drawSettings();
       if (changed) $(".shortcutNotice")?.scrollIntoView({block:"nearest", container:"nearest"});
     } else if (!dirty && !saving) render(true);

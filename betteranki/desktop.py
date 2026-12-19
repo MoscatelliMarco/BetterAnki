@@ -56,6 +56,8 @@ from .xp import history as challenge_history
 from .mcp_server import MCPServer
 
 WEB = Path(__file__).parent / "web"
+# Each role has a light and a dark shade, in that order.
+PALETTES = json.loads((WEB / "palettes.json").read_text(encoding="utf-8"))
 CSS = ("fonts.css", "base.css", "swiss.css", "nav.css")
 COMMON = ("art.js", "locales.js", "shared.js")
 KEYS = {
@@ -77,6 +79,7 @@ DEFAULTS = {
     "hideStudyNav": (False, True),
     "autoSyncMinutes": ("never", "5", "15", "60"),
     "theme": ("system", "dark", "light"),
+    "accent": tuple(PALETTES),
     "icon": ("default", "match", "light", "dark"),
 }
 
@@ -121,6 +124,12 @@ def asset(name):
     return (WEB / name).read_text(encoding="utf-8")
 
 
+@cache
+def icon_svg(accent, dark):
+    source = asset("icon-dark.svg" if dark else "icon.svg")
+    return source.replace(PALETTES["orange"]["icon"][dark], PALETTES[accent]["icon"][dark]).encode()
+
+
 def style(*files):
     return "<style>" + "\n".join(map(asset, files)) + "</style>"
 
@@ -133,6 +142,7 @@ def script(settings, files, extra=""):
     return (
         "<script>(()=>{let prefs="
         + js(settings)
+        + ";const palettes=" + js(PALETTES)
         + ";\n"
         + "\n".join(map(asset, files))
         + "\n"
@@ -476,33 +486,43 @@ class BetterAnki(QObject):
             place(bounds.y(), bounds.height(), anchor.y(), menu.height()),
         )
 
+    def web_css(self, file, role):
+        light, dark = PALETTES[self.prefs()["accent"]][role]
+        return (asset("fonts.css") + asset(file)
+                + f':root[data-ba="light"] {{ --ba-accent: {light}; }}'
+                + f':root[data-ba="dark"] {{ --ba-accent: {dark}; }}')
+
     def style_deck_options(self, dialog):
-        css = asset("fonts.css") + asset("deck-options.css")
+        dialog.setProperty("betterAnkiOptions", True)
+        css = self.web_css("deck-options.css", "native")
         dialog.web.eval(f"""
             (() => {{
                 document.documentElement.dataset.ba = {js(self.tone())};
-                const style = document.createElement("style");
+                const style = document.getElementById("ba-options") || document.createElement("style");
+                style.id = "ba-options";
                 style.textContent = {js(css)};
                 document.head.append(style);
             }})();
         """)
 
     def style_dialog(self, dialog):
-        dark = self.tone() == "dark"
+        dialog.setProperty("betterAnkiDialog", True)
+        prefs = self.prefs()
+        palette = PALETTES[prefs["accent"]]
         colors = {
-            "bg": ("#181917", "#fafaf7"),
-            "fg": ("#d9dad2", "#191a18"),
-            "panel": ("#20211f", "#ffffff"),
-            "line": ("#454641", "#d9dad2"),
-            "muted": ("#91938b", "#72746d"),
-            "rule": ("#343632", "#d3d4ca"),
-            "accent": ("#ff603d", "#dc491f"),
-            "hover": ("#343632", "#edeee9"),
-            "progress": ("#ff922e", "#ff741a"),
+            "bg": ("#fafaf7", "#181917"),
+            "fg": ("#191a18", "#d9dad2"),
+            "panel": ("#ffffff", "#20211f"),
+            "line": ("#d9dad2", "#454641"),
+            "muted": ("#72746d", "#91938b"),
+            "rule": ("#d3d4ca", "#343632"),
+            "accent": palette["native"],
+            "hover": ("#edeee9", "#343632"),
+            "progress": palette["progress"],
         }
         sheet = asset("dialogs.qss")
         for key, pair in colors.items():
-            sheet = sheet.replace("@" + key, pair[0 if dark else 1])
+            sheet = sheet.replace("@" + key, pair[prefs["dark"]])
         if dialog.styleSheet() != sheet:
             dialog.setStyleSheet(sheet)
 
@@ -598,8 +618,8 @@ class BetterAnki(QObject):
         p["factHistory"] = (mw.pm.profile or {}).get("betterankiFacts", [])
         p["icons"] = {
             key: "data:image/svg+xml;base64,"
-            + base64.b64encode(asset(file).encode()).decode()
-            for key, file in (("dark", "icon-dark.svg"), ("light", "icon.svg"))
+            + base64.b64encode(icon_svg(p["accent"], key == "dark")).decode()
+            for key in ("dark", "light")
         }
         p["icons"]["default"] = self.anki_icon
         return p
@@ -712,34 +732,43 @@ class BetterAnki(QObject):
         if self.lookup_panel:
             self.lookup_panel.engine = p["engine"] if p["webSearch"] else None
         self.style_titlebar(p["dark"])
+        for widget in mw.app.topLevelWidgets():
+            if not widget.isVisible():
+                continue
+            if widget.property("betterAnkiDialog"):
+                self.style_dialog(widget)
+            elif widget.property("betterAnkiOptions"):
+                self.style_deck_options(widget)
         if p["icon"] == "default":
             app, window = self.original
         else:
             dark = p["dark"] if p["icon"] == "match" else p["icon"] == "dark"
-            source = QIcon(str(WEB / ("icon-dark.svg" if dark else "icon.svg")))
+            from PyQt6.QtSvg import QSvgRenderer
+
+            source = QSvgRenderer(icon_svg(p["accent"], dark))
             app = window = QIcon()
             for size in (16, 32, 64, 128, 256, 512, 1024):
+                canvas = QPixmap(size, size)
+                canvas.fill(Qt.GlobalColor.transparent)
+                painter = QPainter(canvas)
                 if sys.platform == "darwin":
                     # Match the inset of the neighboring Dock tiles at every resolution.
-                    canvas = QPixmap(size, size)
-                    canvas.fill(Qt.GlobalColor.transparent)
                     inset = round(size * 0.095)
-                    side = size - 2 * inset
-                    painter = QPainter(canvas)
-                    painter.drawPixmap(
-                        inset, inset, side, side, source.pixmap(side, side)
-                    )
-                    painter.end()
-                    app.addPixmap(canvas)
-                else:
-                    app.addPixmap(source.pixmap(size, size))
+                    painter.setViewport(inset, inset, size - 2 * inset, size - 2 * inset)
+                source.render(painter)
+                painter.end()
+                app.addPixmap(canvas)
         mw.app.setWindowIcon(app)
         mw.setWindowIcon(window)
         self.send("settings", self.dashboard_prefs(p))
         self.toolbar()
         if mw.state == "review":
+            review_color = PALETTES[p["accent"]]["review"][p["dark"]]
             for web in (mw.web, mw.bottomWeb):
-                web.eval(f"document.documentElement.dataset.ba='{self.tone()}'")
+                web.eval(f"""
+                    document.documentElement.dataset.ba = {js(self.tone())};
+                    document.documentElement.style.setProperty("--ba-accent", {js(review_color)});
+                """)
             mw.bottomWeb.eval(
                 f"document.body.dataset.remaining = {js(p['showRemaining'])}"
             )
@@ -1260,7 +1289,7 @@ class BetterAnki(QObject):
         finished.setName("betteranki-finished")
         finished.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
         finished.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
-        css = asset("fonts.css") + asset("finished.css")
+        css = self.web_css("finished.css", "finished")
         finished.setSourceCode(f"""
             (() => {{
                 if (location.pathname !== "/congrats") return;
@@ -1317,10 +1346,10 @@ class BetterAnki(QObject):
         elif context is getattr(mw, "overview", None) and context is not None:
             content.body += f'<script>window.addEventListener("load",()=>requestAnimationFrame(()=>pycmd("better-overview:{self.transition}")))</script>'
         elif isinstance(context, OverviewBottomBar):
-            content.head += style("fonts.css", "finished.css")
+            content.head += "<style>" + self.web_css("finished.css", "finished") + "</style>"
             content.head += f'<script>document.documentElement.dataset.ba="{self.tone()}"</script>'
         elif context is mw.reviewer or isinstance(context, ReviewerBottomBar):
-            content.head += style("fonts.css", "review.css")
+            content.head += "<style>" + self.web_css("review.css", "review") + "</style>"
             content.head += (
                 f"<script>document.documentElement.dataset.ba='{self.tone()}'</script>"
             )
