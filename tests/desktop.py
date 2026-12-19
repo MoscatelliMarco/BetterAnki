@@ -513,6 +513,7 @@ def check():
         })()""")
         pump(80)
         js("document.querySelector('.heat .cell:last-child').dispatchEvent(new PointerEvent('pointerover', {bubbles:true}))")
+        pump(150)
         assert js("""(() => {
             const tip = document.querySelector('#dayTooltip');
             const box = tip.getBoundingClientRect();
@@ -526,6 +527,7 @@ def check():
             assert js("document.querySelector('.heat .cell').dataset.details") == expected
         pump(250)
         js("document.querySelector('.heat .cell').dispatchEvent(new PointerEvent('pointerover', {bubbles:true}))")
+        pump(150)
         assert js("document.querySelector('#dayTooltip').textContent.includes('1 due · ≈ 9s')")
         shot("schedule-" + str(js("document.querySelectorAll('.heat .cell').length")))
         assert js("document.querySelector('[data-history=\"1\"]').disabled")
@@ -810,7 +812,8 @@ def check():
     native_sync.tooltip(parent=mw, msg=tr.sync_collection_complete())
     pump(80)
     assert js("document.querySelector('#message')?.textContent.length > 0")
-    js("document.querySelector('[data-info]').dispatchEvent(new PointerEvent('pointerover',{bubbles:true}))")
+    js("document.querySelector('#preferences .infoButton').dispatchEvent(new PointerEvent('pointerover',{bubbles:true}))")
+    pump(150)
     assert js("!!document.querySelector('#dayTooltip.infoTip')")
     click("[data-value=match]")
     assert not mw.app.windowIcon().pixmap(128, 128).isNull()
@@ -1098,7 +1101,9 @@ def check():
         deck.querySelector('span').dispatchEvent(new PointerEvent('pointerover', {bubbles:true}));
         return !document.querySelector('#dayTooltip.deckTip');
     })()""")
-    pump(100)
+    pump(150)
+    assert js("!document.querySelector('#dayTooltip.deckTip')")
+    pump(150)
     assert js("""(() => {
         const deck = document.querySelector('.recent .go');
         const tip = document.querySelector('#dayTooltip.deckTip');
@@ -1207,7 +1212,7 @@ def check():
         const interval = button.querySelector('.nobold').getBoundingClientRect();
         const box = button.getBoundingClientRect();
         const centered = rect => Math.abs(rect.left + rect.right - box.left - box.right) <= 2;
-        return button.title.split(' / ')[0] === String(index + 1)
+        return button.dataset.info.split(' / ')[0] === String(index + 1)
             && getComputedStyle(button, '::after').content === 'none'
             && centered(label) && centered(interval)
             && Math.abs(label.top + interval.bottom - box.top - box.bottom) <= 2;

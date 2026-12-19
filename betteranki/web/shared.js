@@ -296,7 +296,7 @@ function nav(active) {
  <div class="tabs">${actions
    .map(
      (name, i) =>
-       `<button data-view="${name}" aria-label="${t(name)}" class="${name === active ? "on" : ""}" title="${t(name)}">${ic(["stack", "plus", "search", "stats", "sync"][i])}<span>${t(
+       `<button data-view="${name}" aria-label="${t(name)}" class="${name === active ? "on" : ""}" data-info="${t(name)}">${ic(["stack", "plus", "search", "stats", "sync"][i])}<span>${t(
          name
        )}</span></button>`
    )
@@ -319,7 +319,7 @@ function updateNav(active, streak, busy) {
     button.classList.toggle("on", button.dataset.view === active)
   );
   $(".streak span").textContent = fmt(streak);
-  $(".streak").title = t("Current streak") + " · " + dayCount(streak);
+  $(".streak").dataset.info = t("Current streak") + " · " + dayCount(streak);
   showSync(busy);
 }
 let syncColorUntil = 0, syncColorTimer, syncActive = false;
@@ -357,3 +357,51 @@ function keyLabel(key) {
     ? ({Ctrl:"⌘", Meta:"⌃", Alt:"⌥", Shift:"⇧"}[part] || t(part))
     : t(part)).join(prefs.mac ? "" : "+");
 }
+
+let tooltipTimer;
+function hideDay() {
+  clearTimeout(tooltipTimer);
+  $("#dayTooltip")?.remove();
+}
+const tooltipTarget = ".cell[data-date], [data-info], [data-deck-tip]";
+function showDay(event) {
+  const cell = event.target.closest(tooltipTarget);
+  if (!cell || cell.dataset.deckTip === "" || cell.dataset.info === "" || cell.contains(event.relatedTarget)) return;
+  if (event.type === "focusin" && !cell.matches(":focus-visible")) return;
+  hideDay();
+  tooltipTimer = setTimeout(() => {
+    if (cell.isConnected && cell.getClientRects().length) showDayTooltip(cell);
+  }, cell.dataset.deckTip ? 250 : 100);
+}
+function showDayTooltip(cell) {
+  const tip = document.createElement("div");
+  tip.id = "dayTooltip";
+  tip.role = "tooltip";
+  const heading = document.createElement("strong");
+  if (cell.dataset.deckTip) {
+    tip.classList.add("deckTip");
+    tip.textContent = cell.dataset.deckTip;
+  } else if (cell.dataset.info) {
+    tip.classList.add("infoTip");
+    tip.textContent = cell.dataset.info;
+  } else {
+    heading.textContent = cell.dataset.date;
+    tip.append(heading, cell.dataset.details);
+  }
+  (cell.closest("dialog") || $("#swiss") || document.body).append(tip);
+  const box = cell.getBoundingClientRect();
+  const left = box.left + (box.width - tip.offsetWidth) / 2;
+  tip.style.left = Math.max(8, Math.min(left, innerWidth - tip.offsetWidth - 8)) + "px";
+  const above = box.top - tip.offsetHeight - 8;
+  const top = above >= 8 ? above : box.bottom + 8;
+  tip.style.top = Math.max(8, Math.min(top, innerHeight - tip.offsetHeight - 8)) + "px";
+}
+document.addEventListener("pointerover", showDay);
+document.addEventListener("focusin", showDay);
+document.addEventListener("focusout", hideDay);
+document.addEventListener("pointerout", event => {
+  const cell = event.target.closest(tooltipTarget);
+  if (cell && !cell.contains(event.relatedTarget)) hideDay();
+});
+document.addEventListener("scroll", hideDay, true);
+window.addEventListener("resize", hideDay);

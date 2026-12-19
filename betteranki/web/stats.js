@@ -59,58 +59,6 @@ function dayAttributes(n, row) {
     : reviewCount(row[0]) + (row[1] > 0 ? " · " + timeStr(row[1]) : "");
   return `data-date="${esc(date)}" data-details="${esc(details)}" aria-label="${esc(date + " · " + details)}"`;
 }
-let tooltipTimer;
-function hideDay() {
-  clearTimeout(tooltipTimer);
-  $("#dayTooltip")?.remove();
-}
-const tooltipTarget = ".cell[data-date], [data-info], [data-deck-tip]";
-function showDay(event) {
-  const cell = event.target.closest(tooltipTarget);
-  if (!cell || cell.dataset.deckTip === "" || cell.contains(event.relatedTarget)) return;
-  const hoverDelay = cell.dataset.deckTip ? 50 : cell.matches("[data-next-fact]") ? 600 : 0;
-  if (hoverDelay && event.type === "focusin" && !cell.matches(":focus-visible")) return;
-  hideDay();
-  if (hoverDelay && event.type === "pointerover") {
-    tooltipTimer = setTimeout(() => {
-      if (cell.isConnected) showDayTooltip(cell);
-    }, hoverDelay);
-    return;
-  }
-  showDayTooltip(cell);
-}
-function showDayTooltip(cell) {
-  const tip = document.createElement("div");
-  tip.id = "dayTooltip";
-  tip.role = "tooltip";
-  const heading = document.createElement("strong");
-  if (cell.dataset.deckTip) {
-    tip.classList.add("deckTip");
-    tip.textContent = cell.dataset.deckTip;
-  } else if (cell.dataset.info) {
-    tip.classList.add("infoTip");
-    tip.textContent = cell.dataset.info;
-  } else {
-    heading.textContent = cell.dataset.date;
-    tip.append(heading, cell.dataset.details);
-  }
-  (cell.closest("dialog") || $("#swiss")).append(tip);
-  const box = cell.getBoundingClientRect();
-  const left = box.left + (box.width - tip.offsetWidth) / 2;
-  tip.style.left = Math.max(8, Math.min(left, innerWidth - tip.offsetWidth - 8)) + "px";
-  const above = box.top - tip.offsetHeight - 8;
-  const top = above >= 8 ? above : box.bottom + 8;
-  tip.style.top = Math.max(8, Math.min(top, innerHeight - tip.offsetHeight - 8)) + "px";
-}
-document.addEventListener("pointerover", showDay);
-document.addEventListener("focusin", showDay);
-document.addEventListener("focusout", hideDay);
-document.addEventListener("pointerout", event => {
-  const cell = event.target.closest(tooltipTarget);
-  if (cell && !cell.contains(event.relatedTarget)) hideDay();
-});
-document.addEventListener("scroll", hideDay, true);
-window.addEventListener("resize", hideDay);
 const historyEnd = { Decks: 0, Deck: 0, Stats: 0 };
 function activeHistory() {
   if (screen === "Deck") return overview.history;

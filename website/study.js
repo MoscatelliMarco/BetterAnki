@@ -188,7 +188,12 @@ function drawReview(reveal = false) {
   session.revealed = reveal;
   surface.innerHTML = '<section class="webReview"><div class="webTrail"><button data-exit></button><span></span></div><article></article><div class="webAnswers"></div></section>';
   $("[data-exit]").innerHTML = ic("left") + t("Decks");
-  $(".webTrail span").textContent = pathOf(card?.deck || session.id);
+  const trail = $(".webTrail span");
+  const deckName = pathOf(card?.deck || session.id);
+  const leafName = deckName.split(" › ").at(-1);
+  trail.textContent = leafName.length > 20 ? leafName.slice(0, 20) + "…" : leafName;
+  trail.dataset.deckTip = deckName;
+  trail.tabIndex = 0;
   const article = $(".webReview article");
   const controls = $(".webAnswers");
   if (!card) {
@@ -209,7 +214,7 @@ function drawReview(reveal = false) {
     const interval = ms >= dayMs ? ms / dayMs + "d" : ms / 60000 + "m";
     const button = document.createElement("button");
     button.dataset.rating = index;
-    button.title = prefs.keys[answerActions[index]].map(keyLabel).join(" / ");
+    button.dataset.info = prefs.keys[answerActions[index]].map(keyLabel).join(" / ");
     button.innerHTML = ratings()[index] + "<small>" + interval + "</small>";
     controls.append(button);
   });

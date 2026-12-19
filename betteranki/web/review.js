@@ -29,7 +29,8 @@ function updateButtons() {
     if (labels[i]) button.firstChild.nodeValue = labels[i];
     const action = ["again", "hard", "good", "easy"][Number(button.dataset.ease)-1];
     const keys = prefs.keys[action] || [];
-    button.title = keys.map(keyLabel).join(" / ");
+    button.removeAttribute("title");
+    button.dataset.info = keys.map(keyLabel).join(" / ");
   });
 }
 new MutationObserver(updateButtons).observe(middle, { childList: true, subtree: true });

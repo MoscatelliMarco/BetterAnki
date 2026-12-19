@@ -278,7 +278,7 @@ body.ba-bottom #outer {
 .ba-path:is(:hover, :focus-visible) + #ba-deck-tip {
   visibility: visible;
   opacity: 1;
-  transition: opacity 120ms ease-out 370ms;
+  transition: opacity 120ms ease-out 250ms;
 }
 .ba-path {
   justify-self: end;
@@ -308,4 +308,16 @@ body.ba-bottom #outer {
 }
 :root[data-ba="dark"] {
   --ba-accent: #ff8969;
+}
+
+.ba-bottom #dayTooltip {
+  position: fixed;
+  z-index: 100;
+  pointer-events: none;
+  padding: 5px 9px;
+  color: var(--ba-fg);
+  background: var(--ba-bg);
+  border: 1px solid var(--ba-line);
+  border-radius: 5px;
+  font: 500 13px/1.45 "DM Sans", sans-serif;
 }

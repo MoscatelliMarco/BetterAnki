@@ -117,7 +117,7 @@ function pinnedSetting(label) {
   const rows = prefs.pins.map(id => {
     const name = esc(pathOf(id) || t("Missing deck"));
     const action = esc(t("Unpin")) + " · " + name;
-    return `<div class="pinRow"><span>${name}</span><button data-unpin="${esc(id)}" aria-label="${action}" title="${action}">${ic("unpin")}</button></div>`;
+    return `<div class="pinRow"><span>${name}</span><button data-unpin="${esc(id)}" aria-label="${action}" data-info="${action}">${ic("unpin")}</button></div>`;
   }).join("");
   return `<div class="prefToggle"><span><label for="showPinned">${t(label)}</label> ${hint}</span>
     <div class="pinActions">${hasPins ? `<button data-pin-list aria-controls="pinList" aria-expanded="${expanded}" aria-label="${t("Pinned")}">${prefs.pins.length} / 4 ${ic("down")}</button>` : ""}
