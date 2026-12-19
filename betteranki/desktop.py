@@ -1478,6 +1478,7 @@ class BetterAnki(QObject):
         self.send("invalidateBrowse", None)
         self.indicator()
         if not active:
+            mw.toolbar.update_sync_status()
             self.request_refresh()
 
     def configure_sync_timer(self):

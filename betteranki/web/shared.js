@@ -322,19 +322,13 @@ function updateNav(active, streak, busy) {
   $(".streak").dataset.info = t("Current streak") + " · " + dayCount(streak);
   showSync(busy);
 }
-let syncColorUntil = 0, syncColorTimer, syncActive = false;
+let syncActive = false;
 function showSync(active) {
   const button = $('.tabs [data-view="Sync"]');
   if (!button) return;
   button.classList.toggle("pending", !!prefs.syncPending);
-  // Only extend the visual state. Never delay collection access or the next sync.
-  if (active && !syncActive) syncColorUntil = performance.now() + 250;
   syncActive = active;
-  clearTimeout(syncColorTimer);
-  const remaining = syncColorUntil - performance.now();
-  button.classList.toggle("syncing", active || remaining > 0);
-  if (!active && remaining > 0)
-    syncColorTimer = setTimeout(() => button.classList.remove("syncing"), Math.ceil(remaining));
+  button.classList.toggle("syncing", active);
   const icon = button.querySelector("svg");
   if (active) button.classList.add("spinning");
   const spin = icon.getAnimations().find(a => a.animationName === "rotate");

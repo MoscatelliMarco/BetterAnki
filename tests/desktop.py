@@ -1680,9 +1680,9 @@ def check():
         patch.object(mw.col, "sync_status", return_value=SyncStatus()),
     ):
         click("[data-view=Sync]", wait=60)
-        assert js("!!document.querySelector('.spinning.syncing svg')")
+        assert js("!!document.querySelector('.spinning svg')")
         pump(100)
-        assert js("!!document.querySelector('.syncing')")
+        assert js("!!document.querySelector('.syncing')") == addon.busy()
         pump(220)
         assert js("""(()=>{
           const spin = document.querySelector('.spinning svg').getAnimations()[0];

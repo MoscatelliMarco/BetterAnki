@@ -35,7 +35,7 @@
   color: color-mix(in srgb, var(--navfg) 75%, var(--hot));
 }
 #swiss .tabs .syncing {
-  color: #ff7352;
+  color: #ff741a;
   opacity: 1;
 }
 .nav .tabs .spinning svg {
@@ -138,7 +138,7 @@
 }
 
 .nav .tabs [data-view="Sync"] {
-  transition: color 220ms ease, opacity 220ms ease;
+  transition: color 180ms ease, opacity 180ms ease;
 }
 .nav .tabs button {
   font-weight: 500;
