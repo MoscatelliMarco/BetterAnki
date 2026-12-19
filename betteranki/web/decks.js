@@ -142,7 +142,7 @@ function pickDeck(kind) {
   drawPicker();
   dlg.showModal();
   $("#lookup").focus();
-  $(".options .chosen")?.scrollIntoView({ block: "nearest" });
+  $(".options .chosen")?.scrollIntoView({ container: "nearest", block: "nearest" });
 }
 function drawPicker() {
   const q = $("#lookup").value;

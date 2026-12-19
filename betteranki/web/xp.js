@@ -156,7 +156,7 @@ function setupRankSlider(dialog) {
     stopSlide();
     observer.disconnect();
   }, { once: true });
-  track.querySelector('[aria-current="true"]').scrollIntoView({ block: "nearest", inline: "center" });
+  track.querySelector('[aria-current="true"]').scrollIntoView({ container: "nearest", block: "nearest", inline: "center" });
   updateArrows();
 }
 

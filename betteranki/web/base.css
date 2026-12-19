@@ -704,6 +704,9 @@ h3 {
   font: 400 13px "Space Mono";
   text-align: center;
 }
+.rows > .child:not(:has(+ .child)) {
+  border-bottom: 0;
+}
 .child .name {
   padding-left: 36px;
 }

@@ -69,10 +69,11 @@ body .congrats p {
   text-wrap: pretty;
 }
 html[data-ba] body .congrats a {
-  color: var(--muted) !important;
+  color: var(--accent) !important;
+  text-decoration: none !important;
 }
-html[data-ba] body .congrats a:hover {
-  color: #ff603d !important;
+html[data-ba] body .congrats a:is(:hover, :focus-visible) {
+  filter: brightness(1.12);
   text-decoration: underline !important;
   text-underline-offset: 3px;
 }

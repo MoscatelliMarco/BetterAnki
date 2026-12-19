@@ -735,6 +735,22 @@ def check_lookup(addon):
     print("Lookup checks passed")
 
 
+def check_field_styles():
+    assert js("""(() => {
+        const fields = [...document.querySelectorAll('.editor [data-field]')];
+        const tags = getComputedStyle(document.querySelector('.tagBox'));
+        return fields.length >= 2 && fields.every(field => {
+            const bar = field.parentElement.querySelector('.format:not([hidden])');
+            const input = getComputedStyle(field);
+            return tags.padding === input.padding && (bar
+              ? getComputedStyle(bar).borderRadius === '5px 5px 0px 0px' &&
+                input.borderRadius === '0px 0px 5px 5px' &&
+                Math.abs(bar.getBoundingClientRect().bottom - field.getBoundingClientRect().top) < 1
+              : input.borderRadius === '5px');
+        });
+    })()""")
+
+
 def check():
     global view
     pump(1500)
@@ -1314,6 +1330,14 @@ def check():
         """let tags=document.querySelector('#tags');tags.value='Course::Math tmp COURSE::Math final';tags.dispatchEvent(new Event('input',{bubbles:true}))"""
     )
     assert js("document.querySelectorAll('.tagChip').length") == 2
+    check_field_styles()
+    assert js("""(() => {
+        const chip = getComputedStyle(document.querySelector('.tagChip'));
+        return getComputedStyle(document.querySelector('.tagBox')).alignItems === 'baseline' &&
+            chip.fontSize === getComputedStyle(document.querySelector('#tags')).fontSize &&
+            chip.borderWidth === '0px' && chip.padding === '3px 6px 3px 9px' &&
+            chip.backgroundColor !== getComputedStyle(document.querySelector('.tagBox')).backgroundColor;
+    })()""")
     click("[data-remove-tag=tmp]")
     js("""tags.value='final extra ';tags.dispatchEvent(new Event('input',{bubbles:true}));
         tags.dispatchEvent(new KeyboardEvent('keydown',{key:'Backspace',bubbles:true}))""")
@@ -1334,7 +1358,8 @@ def check():
         return panel.offsetWidth>w;
     })()""")
     shot("browse")
-    assert js("""['.browseSearch', '.fieldPreview', '.editor [data-field]', '.tagBox'].every(
+    check_field_styles()
+    assert js("""['.browseSearch', '.fieldPreview', '.tagBox'].every(
         selector => getComputedStyle(document.querySelector(selector)).borderRadius === '5px')""")
     assert js("getComputedStyle(document.querySelector('.headers button')).fontWeight === '500'")
     assert js("""(()=>{

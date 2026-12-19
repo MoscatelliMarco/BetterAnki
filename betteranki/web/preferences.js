@@ -187,7 +187,7 @@ function drawSettings(reset = false) {
   if (dialog.open) revealCategory(dialog);
 }
 function revealCategory(dialog) {
-  dialog.querySelector(".prefNav [aria-pressed=true]").scrollIntoView({block:"nearest", inline:"nearest"});
+  dialog.querySelector(".prefNav [aria-pressed=true]").scrollIntoView({ container: "nearest", block:"nearest", inline:"nearest"});
 }
 function openSettings() {
   pinsExpanded = false;

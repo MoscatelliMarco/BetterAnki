@@ -773,8 +773,8 @@ button:disabled {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  align-items: center;
-  padding: 11px 15px;
+  align-items: baseline;
+  padding: 12px;
   border: 1px solid var(--line);
   background: var(--cardbg);
 }
@@ -790,10 +790,11 @@ button:disabled {
   gap: 5px;
   overflow-wrap: anywhere;
   max-width: 100%;
-  padding: 3px 6px;
-  border: 1px solid var(--line);
+  padding: 3px 6px 3px 9px;
+  border: 0;
+  background: var(--tint);
   color: var(--fg);
-  font-size: 13px;
+  font-size: 14px;
 }
 .tagChip span {
   color: var(--sub);
@@ -1251,11 +1252,11 @@ button:disabled {
   font-size: 15px;
   padding: 10px;
 }
+#swiss .inspector .tagBox { padding: 10px; }
 #swiss .tagChip {
   font-weight: 500;
 }
 #swiss .tagChip:hover {
-  border-color: var(--red);
   color: var(--red);
 }
 .tagBox #tags {
@@ -1471,7 +1472,12 @@ button:disabled {
 .forecastLegend { color: var(--fg); font-size: 13px; }
 .bulk .muted { font-weight: 300; }
 .name mark { background: transparent; color: var(--red); }
-#swiss .home .today { margin-block: 6px 12px; }
+#swiss .details > .title { margin-top: -4px; }
+#swiss .home .today { margin-block: 2px 12px; }
+@media (min-width: 1100px) {
+  /* Compensate for the dashboard's 0.82 zoom. */
+  #swiss .home .today { margin-block-start: calc(6px - 4px / 0.82); }
+}
 #swiss .home .today:has(+ .recent) { margin-block-end: 0; }
 .forecastPlot { display: flex; height: clamp(150px, 24cqw, 240px); gap: 10px; margin: 0 0 30px; }
 .forecastScale { display: flex; flex-direction: column; justify-content: space-between; text-align: right; line-height: 0; }
@@ -1743,7 +1749,7 @@ button:disabled {
   flex-direction: column;
   scroll-padding-bottom: var(--study-height);
 }
-.app .page.deckOverview { flex: none; margin-block: 0 auto; padding-block: 32px 28px; }
+.app .page.deckOverview { flex: none; margin-block: 0 auto; padding-block: 36px 28px; }
 .deckStudy {
   position: sticky;
   bottom: 0;
@@ -1789,6 +1795,13 @@ button:disabled {
 #swiss :is(.rich, .editor [contenteditable]) :is(img, svg, pre, blockquote, code):not(mjx-container *, math *) {
   border-radius: var(--radius2);
   corner-shape: superellipse(1.35);
+}
+#swiss .editor .format {
+  border-radius: var(--radius2) var(--radius2) 0 0;
+  corner-shape: superellipse(1.35);
+}
+#swiss .editor .format:not([hidden]) ~ [data-field] {
+  border-radius: 0 0 var(--radius2) var(--radius2);
 }
 #preferences, #popup { border-radius: var(--dialog-radius); }
 #swiss :is(.dropmenu, .pick, .search, .lookup, .branch, .tagChip, .access, #dayTooltip, #message, .details .xpPanel) {
@@ -1837,6 +1850,9 @@ button:disabled {
   padding: 0 var(--inset) 40px;
   overflow: auto;
   font-size: 15px;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-anchor: none;
   scrollbar-gutter: stable;
   scroll-padding-block: 12px;
 }
