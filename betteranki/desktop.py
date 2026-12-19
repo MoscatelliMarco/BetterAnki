@@ -16,6 +16,7 @@ from aqt.operations.deck import add_deck, set_current_deck, set_deck_collapsed
 from aqt.qt import (
     QCursor,
     QEvent,
+    QGraphicsOpacityEffect,
     QMenu,
     QPoint,
     QDesktopServices,
@@ -27,7 +28,9 @@ from aqt.qt import (
     QIcon,
     QObject,
     QPainter,
+    QParallelAnimationGroup,
     QPixmap,
+    QPropertyAnimation,
     QRect,
     QShortcut,
     QKeySequence,
@@ -1058,8 +1061,21 @@ class BetterAnki(QObject):
         notice.setWordWrap(True)
         notice.adjustSize()
         notice.move((mw.width() - notice.width()) // 2, mw.height() - notice.height() - 21)
+        effect = QGraphicsOpacityEffect(notice)
+        notice.setGraphicsEffect(effect)
+        animation = QParallelAnimationGroup(notice)
+        fade = QPropertyAnimation(effect, b"opacity")
+        fade.setDuration(4000)
+        fade.setKeyValues([(0, 0.0), (0.03, 1.0), (0.95, 1.0), (1, 0.0)])
+        slide = QPropertyAnimation(notice, b"pos")
+        slide.setDuration(4000)
+        origin = notice.pos()
+        slide.setKeyValues([(0, origin), (0.95, origin), (1, origin + QPoint(0, 8))])
+        animation.addAnimation(fade)
+        animation.addAnimation(slide)
+        animation.finished.connect(notice.deleteLater)
         notice.show()
-        QTimer.singleShot(4000, notice.deleteLater)
+        animation.start()
 
     def changed(self, changes, initiator):
         if changes.note:

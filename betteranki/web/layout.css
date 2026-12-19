@@ -1773,7 +1773,6 @@ button:disabled {
   border-bottom-width: 2px;
   border-radius: 5px;
 }
-#swiss:has(.deckStudy) #message { bottom: var(--study-height); }
 @container (max-width: 550px) {
   .deckSummary { gap: 14px; }
   .deckMix small { width: 100%; }

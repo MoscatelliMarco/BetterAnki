@@ -1453,6 +1453,9 @@ def check():
     })()"""
     assert js("!document.querySelector('.nav [data-info], [data-start][data-info]')")
     home_colors = js(study_colors)
+    addon.message("Sync complete")
+    pump(180)
+    assert js("getComputedStyle(document.querySelector('#message')).bottom") == "21px"
     selected = js("document.querySelector('.row .name').dataset.deck")
 
     def with_history(col, deck):
@@ -1465,6 +1468,22 @@ def check():
     assert mw.state == "deckBrowser"
     assert js("document.querySelector('.deckStudy [data-start]').dataset.start") == selected
     assert js("document.querySelectorAll('.deckMix strong').length") == 3
+    assert js("""(() => {
+        const msg = document.querySelector('#message');
+        if (getComputedStyle(msg).bottom !== '21px') return false;
+        if (matchMedia('(prefers-reduced-motion: reduce)').matches) return true;
+        const animation = msg.getAnimations()[0];
+        animation.pause();
+        animation.currentTime = 120;
+        const top = msg.getBoundingClientRect().top;
+        animation.currentTime = 60;
+        if (msg.getBoundingClientRect().top !== top || getComputedStyle(msg).opacity >= 1) return false;
+        animation.currentTime = 3900;
+        const shift = msg.getBoundingClientRect().top - top;
+        const opacity = Number(getComputedStyle(msg).opacity);
+        animation.play();
+        return shift > 0 && shift < 8 && opacity > 0 && opacity < 1;
+    })()""")
     assert js("document.querySelectorAll('.deckMetrics strong').length") == 3
     assert js("document.querySelectorAll('.deckOverview .heat .cell').length") == 365
     assert js(study_colors) == home_colors

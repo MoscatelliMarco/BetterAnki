@@ -21,7 +21,16 @@ function toast(text, error = false) {
   msg.setAttribute("role", error ? "alert" : "status");
   $("#swiss").append(msg);
   clearTimeout(timer);
-  timer = setTimeout(() => msg.remove(), error ? 7500 : 4000);
+  const duration = error ? 7500 : 4000;
+  if (matchMedia("(prefers-reduced-motion: no-preference)").matches) {
+    msg.animate([
+      { opacity: 0 },
+      { opacity: 1, offset: 120 / duration },
+      { opacity: 1, translate: "0 0", offset: 1 - 200 / duration, easing: "ease-in" },
+      { opacity: 0, translate: "0 8px" }
+    ], { duration, fill: "forwards" });
+  }
+  timer = setTimeout(() => msg.remove(), duration);
 }
 const errors = {
   empty: "The first field is empty.",
