@@ -1573,8 +1573,6 @@ class BetterAnki(QObject):
             return
         # The collection worker serializes normal sync with Anki's other operations.
         # Leave navigation, cached charts, settings and drafts usable throughout.
-        if not automatic and mw.state != "deckBrowser":
-            mw.moveToState("deckBrowser")
         self.manual = True
         self.menu_enabled = mw.menuBar().isEnabled()
         mw.menuBar().setEnabled(False)
@@ -1599,9 +1597,9 @@ class BetterAnki(QObject):
                 # and exclusive close/reopen sequence.
                 if automatic:
                     self.message("Manual sync required")
-                    self.finish_sync(automatic)
+                    self.finish_sync()
                     return
-                full_sync(mw, out, self.finish_sync)
+                full_sync(mw, out, lambda: self.finish_sync(full=True))
                 return
             mw.media_syncer.start_monitoring()
             if not automatic:
@@ -1610,16 +1608,19 @@ class BetterAnki(QObject):
             if isinstance(exc, SyncError) and exc.kind is SyncErrorKind.AUTH:
                 mw.pm.clear_sync_auth()
             if not isinstance(exc, Interrupted):
-                self.send("syncError", str(exc))
-        self.finish_sync(automatic)
+                if mw.state in ("review", "overview"):
+                    self.show_notice(str(exc))
+                else:
+                    self.send("syncError", str(exc))
+        self.finish_sync()
 
-    def finish_sync(self, automatic=False):
+    def finish_sync(self, *, full=False):
         self.manual = False
         mw.menuBar().setEnabled(self.menu_enabled)
         mw.col.models._clear_cache()
         gui_hooks.sync_did_finish()
         # Resetting mid-review would replace the question or hide its answer.
-        if automatic and mw.state == "review":
+        if not full and mw.state == "review":
             mw.flags.require_refresh()
         else:
             mw.reset()

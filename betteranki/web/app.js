@@ -534,10 +534,18 @@ document.addEventListener("input", e => {
 document.addEventListener("keydown", e => {
   if (recording) return captureKey(e);
   const menu = $(".dropmenu:not([hidden])");
-  if (prefs.keys.back.includes(chord(e)) && !e.isComposing &&
-      (e.metaKey || e.ctrlKey || !e.target.closest("input,textarea,select,[contenteditable=true]"))) {
+  const key = chord(e);
+  const editing = e.target.closest("input,textarea,select,[contenteditable=true]");
+  const shortcut = !e.isComposing && !e.defaultPrevented && (e.metaKey || e.ctrlKey || !editing);
+  if (shortcut && prefs.keys.back.includes(key)) {
     e.preventDefault();
     if (!e.repeat) menu ? closeMenus() : goBack();
+    return;
+  }
+  if (shortcut && prefs.keys.sync.includes(key) &&
+      !(["Space", "Enter"].includes(key) && e.target.closest("button"))) {
+    e.preventDefault();
+    if (!e.repeat) navigate("Sync");
     return;
   }
   if (menu || $("#popup")?.open) {
@@ -564,8 +572,7 @@ document.addEventListener("keydown", e => {
     return;
   }
   if ($("#preferences")?.open || e.isComposing || e.defaultPrevented) return;
-  if (!e.target.closest("input,textarea,select,[contenteditable=true]")) {
-    const key = chord(e);
+  if (!editing) {
     if (screen === "Decks" && prefs.keys.home.includes("Tab+Enter") &&
         key === "Tab" && e.target === document.body && !Object.values(prefs.keys).some(keys => keys.includes("Tab"))) {
       e.preventDefault();
@@ -573,7 +580,7 @@ document.addEventListener("keydown", e => {
       return;
     }
     const action = Object.keys(prefs.keys).find(name =>
-      (name.startsWith("deck:") || ["sync","find"].includes(name) ||
+      (name.startsWith("deck:") || name === "find" ||
        (name === "deck" && screen === "Deck") || (name === "home" && screen === "Decks")) &&
       prefs.keys[name].includes(key));
     if (action && !(["Space","Enter"].includes(key) && e.target.closest("button:not([data-start])"))) {
@@ -587,7 +594,7 @@ document.addEventListener("keydown", e => {
         if (canLeave()) return study(id);
         return;
       }
-      return navigate({sync:"Sync", find:"Find"}[action]);
+      return navigate("Find");
     }
   }
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && edit) {

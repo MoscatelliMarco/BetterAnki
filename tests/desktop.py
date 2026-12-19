@@ -1620,6 +1620,23 @@ def check():
     assert reveal_box == button_box("[data-ease]"), (reveal_box, button_box("[data-ease]"))
     check_center()
     shot("answer")
+    if endpoint:
+        card_id = mw.reviewer.card.id
+        with (
+            patch.object(mw.pm, "sync_auth", return_value=auth),
+            patch.object(mw.pm, "media_syncing_enabled", return_value=False),
+            patch.object(mw.col, "sync_collection", wraps=mw.col.sync_collection) as review_sync,
+        ):
+            click(".tabs [data-view=Sync]", mw.toolbarWeb)
+            for _ in range(100):
+                if not addon.busy():
+                    break
+                pump(50)
+            review_sync.assert_called_once()
+            assert not addon.busy() and not mw.col.sync_status(auth).required
+            assert mw.state == "review" and mw.reviewer.state == "answer"
+            assert mw.reviewer.card.id == card_id
+            print("Verified local sync from the reviewer toolbar")
     current = mcp_call(addon, "get_current_card")
     assert current["side"] == "answer" and current["answer"]
     addon.mcp.stop()
@@ -1763,6 +1780,13 @@ def check():
         pump(500)
         sync.assert_called_once()
         assert not addon.busy() and mw.state == "review" and mw.reviewer.state == "answer"
+        card_id = mw.reviewer.card.id
+        addon.go("Sync")
+        assert mw.state == "review" and addon.syncing
+        pump(500)
+        assert sync.call_count == 2 and not addon.busy()
+        assert mw.state == "review" and mw.reviewer.state == "answer"
+        assert mw.reviewer.card.id == card_id
     click("#ba-trail button", mw.web, 450)
     assert js("!!document.querySelector('.nav') && !!document.querySelector('.home')")
     click(".brand")
