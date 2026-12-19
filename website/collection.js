@@ -49,19 +49,22 @@ function sampleCollection() {
   }
   // Sample activity gives the charts and rank history a starting point.
   const learned = cards.filter(card => card.state === "Review");
-  for (let day = 90; day > 0; day--) {
-    if (day % 9 === 0) continue;
+  for (let day = 365; day > 0; day--) {
+    // Scatter rest days and longer sessions across the year deterministically.
+    const seed = day * 151 % 365;
+    if (seed < 45) continue;
+    const count = seed < 100 ? 50 + seed * 7 % 95 : 4 + seed % 12;
     const date = new Date();
     date.setDate(date.getDate() - day);
     date.setHours(8 + day % 12);
-    for (let i = 0; i < 4 + day % 8; i++) {
+    for (let i = 0; i < count; i++) {
       const card = learned[(day + i) % learned.length];
-      reviews.push({ id: card.id, day: localDay(+date), hour: date.getHours(), ms: 5000 + 500 * i,
+      reviews.push({ id: card.id, day: localDay(+date), hour: date.getHours(), ms: 5000 + 500 * (i % 12),
         kind: "reviews", rating: (day + i) % 7 === 0 ? 0 : 2, interval: 4 });
     }
   }
-  return { cards, tree, reviews, recent: ["2", "4", "5", "6"], current: "2", revision: 0,
-    settings: { showXP: true, showPinned: true, pins: ["1", "5"], permissions: {}, factHistory: [],
+  return { sampleVersion: 2, cards, tree, reviews, recent: ["2", "4", "5", "6"], current: "2", revision: 0,
+    settings: { showXP: true, showPinned: true, pins: ["1", "4", "5", "6"], permissions: {}, factHistory: [],
       keys: { deck: ["Space","Enter"], home: ["Tab+Enter"], back: ["Ctrl+["], find: ["Ctrl+D"],
         sync: ["Ctrl+S"], show: ["Space","Enter"], again: ["1"], hard: ["2"], good: ["3","Space"], easy: ["4"] } } };
 }
@@ -69,6 +72,17 @@ function readLocal(key) {
   try { return localStorage.getItem(key); } catch { return null; }
 }
 let collection = JSON.parse(readLocal(storageKey)) || sampleCollection();
+if (!collection.sampleVersion) {
+  // The original demo preloaded 600 reviews before any browser activity.
+  const sample = sampleCollection();
+  const original = collection.reviews.slice(0, 600);
+  const hasSeed = original.length === 600 && original.every(row =>
+    row.kind === "reviews" && row.interval === 4 && row.ms >= 5000 && row.ms <= 10000 && row.ms % 500 === 0);
+  const activity = hasSeed ? collection.reviews.slice(600) : collection.reviews;
+  collection.reviews = sample.reviews.concat(activity).sort((a, b) => a.day.localeCompare(b.day));
+  if (collection.settings.pins.join() === "1,5") collection.settings.pins = sample.settings.pins;
+  collection.sampleVersion = sample.sampleVersion;
+}
 let languageChoice = savedLanguage();
 const systemTheme = matchMedia("(prefers-color-scheme: dark)");
 function browserPrefs() {
