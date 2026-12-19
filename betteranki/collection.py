@@ -139,6 +139,7 @@ def snapshot(col, recent, *, pins=(), show_xp=False):
             id=str(node.deck_id),
             name=name,
             filtered=node.filtered,
+            collapsed=node.collapsed,
             size=node.total_including_children,
             counts=[node.review_count, node.new_count, node.learn_count],
         )

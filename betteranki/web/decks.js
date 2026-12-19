@@ -22,7 +22,9 @@ function indexTree() {
     );
     (d.parent?.children ?? roots).push(d);
   }
-  if (!initialized) {
+  if (!prefs.browser) {
+    opened = new Set(data.tree.filter(d => !d.collapsed).map(d => d.id));
+  } else if (!initialized) {
     opened = new Set(roots.map(d => d.id));
     initialized = true;
   }
@@ -169,7 +171,27 @@ function toggleTree(el) {
   else set.add(id);
   if (dialog) drawPicker();
   else if (side) drawSidebar();
-  else $(".rows").innerHTML = treeRows("home", opened);
+  else {
+    $(".rows").innerHTML = treeRows("home", opened);
+    if (!prefs.browser) {
+      // Clearing a filter can also expand the ancestors of the clicked deck.
+      for (let deck = decks.get(id); deck; deck = deck.parent) {
+        const collapsed = !opened.has(deck.id);
+        if (deck.collapsed === collapsed) continue;
+        deck.collapsed = collapsed;
+        const current = deck;
+        rpc("collapseDeck", { id: deck.id, collapsed }).catch(error => {
+          if (decks.get(current.id) === current && current.collapsed === collapsed) {
+            current.collapsed = !collapsed;
+            if (collapsed) opened.add(current.id);
+            else opened.delete(current.id);
+            if ($(".home .rows")) $(".home .rows").innerHTML = treeRows("home", opened, query);
+          }
+          toast(t(errors[error.message] ?? error.message), true);
+        });
+      }
+    }
+  }
 }
 
 function newDeckDialog() {

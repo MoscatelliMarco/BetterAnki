@@ -7,11 +7,12 @@ import sys
 from urllib.parse import urlparse
 
 import anki.lang
+from anki.decks import DeckCollapseScope
 from anki.errors import Interrupted, SyncError, SyncErrorKind
 import aqt
 from aqt import gui_hooks, mw
 from aqt.operations import CollectionOp, QueryOp
-from aqt.operations.deck import add_deck, set_current_deck
+from aqt.operations.deck import add_deck, set_current_deck, set_deck_collapsed
 from aqt.qt import (
     QCursor,
     QEvent,
@@ -1159,6 +1160,16 @@ class BetterAnki(QObject):
                 self.native(p)
             elif action == "study":
                 return self.study(p["id"], reply)
+            elif action == "collapseDeck":
+                def saved_collapse(_):
+                    mw.toolbar.update_sync_status()
+                    reply()
+
+                set_deck_collapsed(
+                    parent=mw, deck_id=int(p["id"]), collapsed=p["collapsed"],
+                    scope=DeckCollapseScope.REVIEWER,
+                ).success(saved_collapse).failure(fail).run_in_background()
+                return
             elif action == "createDeck":
                 name = p["name"].strip()
                 if not name:

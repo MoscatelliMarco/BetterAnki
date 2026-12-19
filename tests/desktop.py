@@ -751,6 +751,49 @@ def check():
     pump(600)
     assert js("document.querySelectorAll('.row.parent').length") == 2, js("document.body.innerText")
     assert js("!!document.querySelector('.brand')", mw.toolbarWeb)
+    if os.getenv("BA_TEST_DECK_SYNC"):
+        assert endpoint
+        mw.pm.profile.update(syncKey=auth.hkey, customSyncUrl=endpoint, syncMedia=False)
+        mw.col.sync_collection(auth, False)
+        mw.toolbar.update_sync_status()
+        pump(500)
+        assert not addon.sync_pending
+        for _ in range(2):
+            js("""window.syncFade = false;
+                document.querySelector('.tabs [data-view=Sync]').addEventListener('transitionrun', e => {
+                    if (e.propertyName === 'color') window.syncFade = true;
+                }, {once:true})""")
+            before = mw.col.decks.by_name("Knowledge Base")["collapsed"]
+            click(".row.parent [data-expand]", wait=700)
+            assert mw.col.decks.by_name("Knowledge Base")["collapsed"] != before
+            assert mw.col.sync_status(auth).required
+            assert addon.sync_pending
+            assert js("window.syncFade")
+            def check_color(active=False):
+                for surface in (view, mw.toolbarWeb):
+                    # The hidden reviewer toolbar pauses its transitions offscreen.
+                    js("document.querySelector('.tabs .pending').getAnimations().forEach(a => a.finish())", surface)
+                    expected = "rgb(255, 116, 26)" if active else js("""(() => {
+                        const probe = document.createElement('span');
+                        probe.style.color = 'color-mix(in srgb, var(--navfg) 75%, var(--hot))';
+                        document.querySelector('.nav').append(probe);
+                        const color = getComputedStyle(probe).color;
+                        probe.remove();
+                        return color;
+                    })()""", surface)
+                    for tag in ("svg", "span"):
+                        color = js(f"getComputedStyle(document.querySelector('.tabs .pending {tag}')).color", surface)
+                        assert color == expected, (tag, color, expected)
+            check_color()
+            addon.sync_status(True)
+            pump(80)
+            check_color(active=True)
+            mw.col.sync_collection(auth, False)
+            addon.sync_status(False)
+            pump(500)
+            assert not addon.sync_pending
+        print("Deck sync checks passed")
+        return
     if os.getenv("BA_TEST_LOOKUP"):
         return check_lookup(addon)
     from aqt.toolbar import SyncStatus
@@ -1548,6 +1591,8 @@ def check():
     assert js("document.querySelector('.deckStudy [data-start]').dataset.start") == selected
     for trigger in (".deckOverview [data-view=Stats]", ".tabs [data-view=Stats]"):
         if trigger.startswith(".tabs"):
+            if not js("!!document.querySelector('.row.child')"):
+                click(".row.parent [data-expand]")
             click(".row.child .name")
         path = js("document.querySelector('.deckHeading h1').textContent")
         click(trigger, wait=450)
