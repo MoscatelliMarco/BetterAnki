@@ -59,7 +59,7 @@ CSS = ("fonts.css", "base.css", "swiss.css", "nav.css")
 COMMON = ("art.js", "locales.js", "shared.js")
 KEYS = {
     **lookup.KEYS,
-    "deck": ["Space", "Enter"], "home": ["Shift+Tab"], "back": ["Ctrl+["],
+    "deck": ["Space", "Enter"], "home": ["Tab+Enter"], "back": ["Ctrl+["],
     "find": ["Ctrl+D"], "sync": ["Ctrl+S"], "show": ["Space", "Enter"],
     "again": ["1"], "hard": ["2"], "good": ["3", "Space"], "easy": ["4"],
 }

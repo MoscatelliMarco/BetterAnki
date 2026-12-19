@@ -62,7 +62,7 @@ function sampleCollection() {
   }
   return { cards, tree, reviews, recent: ["2", "4", "5", "6"], current: "2", revision: 0,
     settings: { showXP: true, showPinned: true, pins: ["1", "5"], permissions: {}, factHistory: [],
-      keys: { deck: ["Space","Enter"], home: ["Shift+Tab"], back: ["Ctrl+["], find: ["Ctrl+D"],
+      keys: { deck: ["Space","Enter"], home: ["Tab+Enter"], back: ["Ctrl+["], find: ["Ctrl+D"],
         sync: ["Ctrl+S"], show: ["Space","Enter"], again: ["1"], hard: ["2"], good: ["3","Space"], easy: ["4"] } } };
 }
 function readLocal(key) {

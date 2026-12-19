@@ -561,6 +561,12 @@ document.addEventListener("keydown", e => {
   if ($("#preferences")?.open || e.isComposing || e.defaultPrevented) return;
   if (!e.target.closest("input,textarea,select,[contenteditable=true]")) {
     const key = chord(e);
+    if (screen === "Decks" && prefs.keys.home.includes("Tab+Enter") &&
+        key === "Tab" && e.target === document.body && !Object.values(prefs.keys).some(keys => keys.includes("Tab"))) {
+      e.preventDefault();
+      if (!e.repeat) $('.home [data-start="auto"]')?.focus();
+      return;
+    }
     const action = Object.keys(prefs.keys).find(name =>
       (name.startsWith("deck:") || ["sync","find"].includes(name) ||
        (name === "deck" && screen === "Deck") || (name === "home" && screen === "Decks")) &&

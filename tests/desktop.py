@@ -424,7 +424,13 @@ def check_preferences(addon):
     click("[data-category=General]")
     click("[data-close-settings]")
     with patch.object(addon, "study", side_effect=lambda did, reply: reply()) as start:
-        js("document.body.dispatchEvent(new KeyboardEvent('keydown', {key:'Tab', shiftKey:true, bubbles:true}))")
+        assert addon.bindings()["home"] == ["Tab+Enter"]
+        js("document.body.dispatchEvent(new KeyboardEvent('keydown', {key:'Tab', bubbles:true}))")
+        assert js("document.activeElement.dataset.start === 'auto'")
+        start.assert_not_called()
+        from aqt.qt import Qt
+        from PyQt6.QtTest import QTest
+        QTest.keyClick(view.focusProxy(), Qt.Key.Key_Return)
         pump(150)
         start.assert_called_once()
     primary = "metaKey" if sys.platform == "darwin" else "ctrlKey"
