@@ -144,10 +144,16 @@
   padding: 9px 4px;
 }
 .xpBreakdown .xpLine:last-child {
-  border-top: 1px solid var(--rule);
+  position: relative;
   font: 500 22px "DM Sans", sans-serif;
-  margin-block-start: 2px;
-  padding-block: 14px 4px;
+  margin-block-start: 6px;
+  padding-block: 19px 4px;
+}
+.xpBreakdown .xpLine:last-child::before {
+  content: "";
+  position: absolute;
+  inset: 0 1% auto;
+  border-top: 1px solid var(--rule);
 }
 @container (max-width: 800px) {
   .xpPanel { grid-template-columns: 1fr; gap: 20px; }
@@ -182,7 +188,7 @@
   #popup:has(.challengeList, .xpBreakdown) { padding: 14px; }
   .xpPanel [data-xp], .xpPanel .xpDaily { padding-inline: 6px; }
   .xpBreakdown .xpLine { padding-block: 7px; }
-  .xpBreakdown .xpLine:last-child { padding-top: 16px; }
+  .xpBreakdown .xpLine:last-child { padding-top: 21px; }
 }
 
 .xpBreakdown .xpLine b { font-weight: 600; }
