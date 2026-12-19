@@ -199,6 +199,7 @@ function settings() {
    pinnedSetting(label) :
    `<label class="prefToggle"><span>${t(label)}</span><input type="checkbox" role="switch" data-toggle-pref="${key}" ${prefs[key] ? "checked" : ""}></label>`
  ).join("")}
+ ${lookupSettings()}
  </div><div ${hidden("MCP server")}>${mcpSettings()}</div>
  <div ${hidden("Shortcuts")}>${category === "Shortcuts" ? keySettings() : ""}</div>
  <div ${hidden("General")}>
@@ -364,12 +365,21 @@ async function click(e) {
     return;
   }
   if ("closeSettings" in d) return $("#preferences").close();
+  if ("checkShortcuts" in d) return checkShortcuts();
   if (d.category) {
     category = d.category;
     return drawSettings(true);
   }
   if (d.record) return listen(el);
   if (d.removeKey) return saveKeys(d.removeKey, null);
+  if (d.providers) {
+    const open = !expandedProviders.has(d.providers);
+    if (open) expandedProviders.add(d.providers);
+    else expandedProviders.delete(d.providers);
+    el.setAttribute("aria-expanded", String(open));
+    document.getElementById(el.getAttribute("aria-controls")).inert = !open;
+    return;
+  }
   if ("pinList" in d) {
     pinsExpanded = !pinsExpanded;
     el.setAttribute("aria-expanded", String(pinsExpanded));
@@ -414,6 +424,7 @@ async function click(e) {
       search: result?.search,
       selectAll: selectAll && !!result?.total
     });
+  if (d.extra) return rpc("pref", { name: "also"+d.extra, value: !prefs["also"+d.extra] });
   if (d.pref) return rpc("pref", { name: d.pref, value: d.value });
   if (d.start) return study(d.start);
   if (d.opts) return rpc("native", { name: "options", deck: d.opts });
@@ -641,6 +652,9 @@ window.BA = {
     }
   },
   settings(p) {
+    const previous = prefs.keyChanges?.length || 0;
+    const changed = category === "Study" && $("#preferences")?.open && p.keyChanges?.length > previous;
+    if (changed) shortcutNotice = p.keyChanges;
     const reload = prefs.lang !== p.lang || prefs.showFacts !== p.showFacts;
     prefs = p;
     if (reload) {
@@ -651,6 +665,7 @@ window.BA = {
     if ($("#preferences")?.open) {
       theme();
       drawSettings();
+      if (changed) $(".shortcutNotice")?.scrollIntoView({block:"nearest", container:"nearest"});
     } else if (!dirty && !saving) render(true);
   },
   navigate: name => navigate(name),

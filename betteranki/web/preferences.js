@@ -6,7 +6,64 @@ const keyActions = {
 };
 const categories = ["General", "Study", "Shortcuts", "MCP server"];
 let category = "General", recording;
-const actionName = name => keyActions[name] ? t(keyActions[name][0]) : pathOf(name.slice(5)) || t("Missing deck");
+const assistants = ["ChatGPT", "Claude", "Gemini", "Grok", "DeepSeek"];
+const pairHelp = "You can use the same shortcut for both actions. Selected text takes priority. With no selection, the whole card is used.";
+const expandedProviders = new Set();
+let shortcutNotice = [];
+function checkShortcuts() {
+  const changed = new Set(shortcutNotice.map(([name]) => name.split(":")[1]));
+  category = "Shortcuts";
+  drawSettings(true);
+  const target = [...document.querySelectorAll("[data-shortcut-group]")]
+    .find(el => changed.has(el.dataset.shortcutGroup));
+  if (target) {
+    target.scrollIntoView({block:"start", container:"nearest"});
+    target.focus({preventScroll:true});
+  }
+}
+function lookupSettings() {
+  if (prefs.browser) return "";
+  function group(key, label, hint, summary, contents) {
+    if (!prefs[key]) expandedProviders.delete(key);
+    const open = expandedProviders.has(key);
+    return `<div class="prefToggle"><span><label for="${key}">${label}</label> ${infoButton(hint)}</span>
+      <div class="pinActions">${prefs[key] ? `<button data-providers="${key}" aria-controls="${key}List" aria-expanded="${open}">${summary} ${ic("down")}</button>` : ""}
+        <input id="${key}" type="checkbox" role="switch" data-toggle-pref="${key}" ${prefs[key] ? "checked" : ""}>
+      </div></div>
+      ${prefs[key] ? `<div class="providerList" id="${key}List" ${open ? "" : "inert"}><div>${contents}</div></div>` : ""}`;
+  }
+  const badge = name => `<img alt="" src="${prefs.providerIcons[name]}">`;
+  const choices = (key, values) => `<div class="choices">${values.map(value =>
+    `<button data-pref="${key}" data-value="${value}" aria-pressed="${prefs[key] === value}">${badge(value)}${value}</button>`).join("")}</div>`;
+  const selected = assistants.filter(name => prefs["also"+name]);
+  const summary = selected.length === 1 ? selected[0] : selected.length + " selected";
+  const notice = category === "Study" && shortcutNotice.length
+    ? `<div class="shortcutNotice" role="status">${shortcutNotice.length === 1
+        ? "A conflicting shortcut was cleared." : shortcutNotice.length + " conflicting shortcuts were cleared."}
+       <button type="button" data-check-shortcuts>Check shortcuts</button></div>` : "";
+  return group("webSearch", "Allow web searches", "Search selected text or just the question.", prefs.engine,
+    choices("engine", prefs.engines)) +
+    group("askAI", "Ask an LLM", "Choose which assistants appear in the menu. Drafts include the question, supported images and the answer once revealed. Images can upload before you send.",
+      summary, `<div class="choices">${assistants.map(name =>
+        `<button data-extra="${name}" aria-pressed="${!!prefs["also"+name]}">${badge(name)}${name}</button>`).join("")}</div>`) + notice;
+}
+function lookupKeys() {
+  if (prefs.browser) return "";
+  const groups = [];
+  if (prefs.webSearch) groups.push(["web", "Search the web"]);
+  if (prefs.askAI) {
+    for (const name of assistants)
+      if (prefs["also"+name]) groups.push([name, "Ask " + name]);
+  }
+  return groups.map(([id, label]) => `<div class="line" data-shortcut-group="${id}" tabindex="-1"><h3>${label} ${infoButton(pairHelp)}</h3></div>
+    ${bindingRow("lookup:"+id+":selection")}${bindingRow("lookup:"+id+":card")}`).join("");
+}
+function lookupLabel(name) {
+  const [, target, scope] = name.split(":");
+  const label = target === "web" ? "Search" : target;
+  return label + " · " + (scope === "selection" ? "Selected text" : "Whole card");
+}
+const actionName = name => name.startsWith("lookup:") ? lookupLabel(name) : keyActions[name] ? t(keyActions[name][0]) : pathOf(name.slice(5)) || t("Missing deck");
 function keyCaps(binding) {
   if (!binding) return "";
   // A literal plus can itself be the final key of a combination.
@@ -22,6 +79,7 @@ function bindingRow(name) {
 }
 function keySettings() {
   return `${Object.keys(keyActions).map(bindingRow).join("")}
+    ${lookupKeys()}
     <div class="line"><h3>${t("Study a specific deck")}</h3>
     <button data-picker="binding">${ic("plus")}${t("Choose deck")}</button></div>
     ${Object.keys(prefs.keys).filter(k => k.startsWith("deck:")).map(bindingRow).join("")}`;
@@ -81,6 +139,7 @@ function captureKey(e) {
   else {
     const context = keyActions[name]?.[1];
     for (const [other, values] of Object.entries(prefs.keys)) {
+      if (other !== name && name.startsWith("lookup:") && other.startsWith(name.slice(0, name.lastIndexOf(":")+1))) continue;
       const scope = keyActions[other]?.[1];
       if (context && scope && context !== scope) continue;
       if (values.some((v,i) => v === key && (other !== name || i !== slot))) {
@@ -96,6 +155,7 @@ function captureKey(e) {
   saveKeys(name, keys.filter(Boolean));
 }
 function drawSettings(reset = false) {
+  if (category !== "Study") shortcutNotice = [];
   const dialog = $("#preferences");
   const y = reset ? 0 : dialog.querySelector(".settings")?.scrollTop;
   stopRecording();
@@ -109,6 +169,20 @@ function drawSettings(reset = false) {
       </div>` : ""}
       <div class="settings">${settings()}</div>
     </div></div>`;
+  if (category === "Shortcuts" && prefs.keyChanges?.length) {
+    const changes = prefs.keyChanges;
+    const status = dialog.querySelector("#keyStatus");
+    status.textContent = changes.length === 1
+      ? "One shortcut was cleared because of a conflict."
+      : "These shortcuts were cleared because of conflicts.";
+    for (const [name, key, owner] of changes) {
+      const row = document.createElement("div");
+      row.textContent = keyLabel(key) + " · " + actionName(name) + " → kept for " + actionName(owner);
+      status.append(row);
+    }
+    prefs.keyChanges = [];
+    rpc("seenKeyChanges", {changes});
+  }
   dialog.querySelector(".settings").scrollTop = y || 0;
   if (dialog.open) revealCategory(dialog);
 }
@@ -124,6 +198,7 @@ function openSettings() {
     dialog.setAttribute("aria-label", t("Settings"));
     $("#swiss").prepend(dialog);
     dialog.onclose = () => {
+      shortcutNotice = [];
       stopRecording();
       dialog.remove();
       if (!dirty && !saving) render(true);

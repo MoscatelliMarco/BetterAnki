@@ -1637,15 +1637,14 @@ button:disabled {
 }
 .mcpSettings .mcpSummary { color: var(--fg); font-weight: 500; justify-content: start; }
 .mcpSettings .mcpSummary[aria-expanded=true],
-.settings .prefToggle:has([data-pin-list][aria-expanded=true]) { padding-bottom: 12px; }
-.mcpTool:first-child { padding-top: 0; }
+.mcpTool:first-child { padding-top: 4px; }
 .mcpSummary[aria-expanded=true] svg { transform: rotate(90deg); }
 .mcpSummary span { margin-inline: auto 2px; color: var(--sub); font-weight: 400; }
 #swiss .settings :is(section, .mcpSetup) > * {
   margin-inline: 2px;
 }
 .settings :is(.prefToggle, .mcpTool) { padding-inline: 4px; }
-.prefToggle > span:has(label[for="showPinned"]) {
+.prefToggle > span:has(label[for]) {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -1865,7 +1864,7 @@ button:disabled {
 }
 .keyGuide > * { grid-area: 1/1; margin: 0; }
 .keyGuide:has(#keyStatus:not(:empty)) .keyHelp { visibility: hidden; }
-#keyStatus { color: var(--red); }
+#keyStatus { color: var(--red); max-height: 22vh; overflow-y: auto; }
 #preferences [role=switch] {
   -webkit-appearance: none;
   appearance: none;
@@ -1897,7 +1896,7 @@ button:disabled {
 .binding { grid-template-columns: minmax(0,1fr) repeat(2, 100px) 20px; }
 #preferences .binding + .line { margin: 24px 0 14px; flex-wrap: wrap; }
 #preferences [data-picker="binding"] {
-  margin-right: 8px;
+  margin-right: 16px;
   min-height: 32px;
   font-size: 14px;
   color: var(--sub);
@@ -1905,14 +1904,36 @@ button:disabled {
 }
 #preferences [data-picker="binding"] svg { width: 16px; height: 16px; }
 #preferences [data-picker="binding"]:hover { color: var(--fg); opacity: 1; }
+#preferences .providerList .choices {
+  flex-wrap: wrap;
+  padding-top: 2px;
+  margin: 0 8px 20px 4px;
+  gap: 8px;
+}
+#preferences .providerList button img {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+  pointer-events: none;
+}
+#preferences .providerList .choices button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  justify-content: center;
+}
+.pinActions [data-providers] { flex-wrap: wrap; gap: 5px; font-size: 14px; }
+.pinActions [data-providers] svg { flex-shrink: 0; }
 .pinActions { display: flex; align-items: center; gap: 10px; }
 .pinActions button, .pinRow button { color: var(--sub); padding: 5px; }
 .pinActions svg, .pinRow svg { width: 16px; height: 16px; }
+.pinActions [aria-expanded] svg { transition: transform 200ms ease; }
 .pinActions [aria-expanded=true] svg { transform: rotate(180deg); }
-#pinList { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 160ms ease-out; }
-#pinList[inert] { grid-template-rows: 0fr; }
-#pinList > div { min-height: 0; overflow: hidden; }
-@media (prefers-reduced-motion: reduce) { #pinList { transition: none; } }
+:is(#pinList, .providerList) { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 200ms cubic-bezier(.25,.1,.25,1); }
+:is(#pinList, .providerList)[inert] { grid-template-rows: 0fr; }
+:is(#pinList, .providerList) > div { min-height: 0; overflow: hidden; }
+@media (prefers-reduced-motion: reduce) { .pinActions [aria-expanded] svg, :is(#pinList, .providerList) { transition: none; } }
 .pinRow { grid-template-columns: minmax(0,1fr) auto; padding-inline: 8px; }
 .pinRow > span { font-size: 14px; color: var(--sub); }
 .pinRow:first-child { border-top: 0; padding-top: 0; }
@@ -1969,4 +1990,28 @@ button:disabled {
 @media (prefers-reduced-motion: no-preference) {
   #popup[open], #preferences[open] { animation: popupIn 145ms cubic-bezier(.2,.8,.2,1); }
   @keyframes popupIn { from { opacity: 0; transform: translateY(5px) scale(.99); } }
+}
+
+#preferences .shortcutNotice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: -6px 8px 16px 4px;
+  color: var(--sub);
+  font-size: 14px;
+  line-height: 1.5;
+}
+#preferences .shortcutNotice button {
+  padding: 0;
+  color: #b94b00;
+  font: inherit;
+  font-weight: 400;
+  text-decoration: none;
+  text-underline-offset: 3px;
+}
+#swiss.dark #preferences .shortcutNotice button { color: #ff741a; }
+#preferences .shortcutNotice button:hover {
+  opacity: 1;
+  text-decoration: underline;
 }

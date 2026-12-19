@@ -49,7 +49,7 @@ from aqt.toolbar import TopToolbar
 from aqt.utils import GetTextDialog, no_bundled_libs, showText, tr
 from aqt.webview import AnkiWebView
 
-from . import collection as db
+from . import collection as db, lookup
 from .forecast import forecast
 from .xp import history as challenge_history
 from .mcp_server import MCPServer
@@ -58,12 +58,14 @@ WEB = Path(__file__).parent / "web"
 CSS = ("fonts.css", "base.css", "swiss.css", "nav.css")
 COMMON = ("art.js", "locales.js", "shared.js")
 KEYS = {
+    **lookup.KEYS,
     "deck": ["Space", "Enter"], "home": ["Shift+Tab"], "back": ["Ctrl+["],
     "find": ["Ctrl+D"], "sync": ["Ctrl+S"], "show": ["Space", "Enter"],
     "again": ["1"], "hard": ["2"], "good": ["3", "Space"], "easy": ["4"],
 }
 RATINGS = ("again", "hard", "good", "easy")
 DEFAULTS = {
+    **lookup.OPTIONS,
     "showPinned": (False, True),
     "language": ("auto", "en", "it", "es", "fr", "pt", "de", "hu", "pl"),
     "showXP": (False, True),
@@ -76,6 +78,41 @@ DEFAULTS = {
     "theme": ("system", "dark", "light"),
     "icon": ("default", "match", "light", "dark"),
 }
+
+
+@cache
+def provider_art(name, dark):
+    from PyQt6.QtGui import QColor, QImage
+
+    png = WEB / f"provider-{name}.png"
+    if not png.exists():
+        return "svg+xml", (WEB / f"provider-{name}.svg").read_bytes()
+    if name == "DeepSeek":
+        # The supplied whale is blue on white. Use its red channel as coverage.
+        image = QImage(str(png)).convertToFormat(QImage.Format.Format_ARGB32)
+        ink = QColor("#8196ff" if dark else "#4d6bfe")
+        for y in range(image.height()):
+            for x in range(image.width()):
+                ink.setAlpha(min(255, round((255 - image.pixelColor(x, y).red()) * 255 / 178)))
+                image.setPixelColor(x, y, ink)
+    elif dark and name in ("ChatGPT", "Grok"):
+        image = QImage(str(png))
+        image.invertPixels()
+    else:
+        return "png", png.read_bytes()
+    buffer = QBuffer()
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    image.save(buffer, "PNG")
+    return "png", bytes(buffer.data())
+
+
+@cache
+def provider_icons(dark):
+    icons = {}
+    for name in (*lookup.ENGINES, *lookup.CHATS):
+        kind, data = provider_art(name, dark)
+        icons[name] = f"data:image/{kind};base64," + base64.b64encode(data).decode()
+    return icons
 
 
 @cache
@@ -138,6 +175,11 @@ class BetterAnki(QObject):
         self.fact_cache = {}
         self.audit_cache = {}
         self.conf = mw.addonManager.getConfig(__package__) or {}
+        former = self.conf.pop("mainAI", None)
+        if former in lookup.CHATS:
+            self.conf["legacyShortcutProvider"] = former
+            self.conf["also" + former] = True
+            self.conf.setdefault("alsoChatGPT", False)
         if isinstance(self.conf.get("showRemaining"), bool):
             self.conf["showRemaining"] = "always" if self.conf["showRemaining"] else "never"
         self.sync_pending = False
@@ -155,6 +197,7 @@ class BetterAnki(QObject):
         self.generation = self.run = 0
         self.target = "Decks"
         self.syncing = self.manual = False
+        self.lookup_panel = None
         self.native_host = QWidget(mw)
         layout = QVBoxLayout(self.native_host)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -220,6 +263,7 @@ class BetterAnki(QObject):
         gui_hooks.webview_will_set_content.append(self.decorate)
         gui_hooks.webview_did_receive_js_message.append(self.nav_command)
         gui_hooks.reviewer_did_show_question.append(self.question)
+        gui_hooks.webview_will_show_context_menu.append(self.lookup_menu)
         gui_hooks.card_will_show.append(self.card_html)
         gui_hooks.deck_browser_did_render.append(self.deck_rendered)
         gui_hooks.deck_browser_will_show_options_menu.append(self.style_deck_menu)
@@ -263,8 +307,92 @@ class BetterAnki(QObject):
         self.send("settings", self.dashboard_prefs(self.prefs()))
         self.request_refresh()
 
+    def lookup_menu(self, web, menu):
+        if not self.open or web is not mw.web or mw.state != "review":
+            return
+        menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.style_dialog(menu)
+        anchor = QCursor.pos()
+        web.page().runJavaScript("""(() => {
+            const selection = getSelection();
+            if (!selection.rangeCount || !selection.toString().trim()) return null;
+            const r = selection.getRangeAt(0).getBoundingClientRect();
+            return [r.left, r.top, r.width, r.height, innerWidth];
+        })()""", lambda rect: self.position_lookup(menu, anchor, rect))
+        selected = web.selectedText().strip()
+        card = mw.reviewer.card
+        prefs = self.prefs()
+        logos = {}
+        bindings = [(action, "Ctrl+C") for action in menu.actions()
+                    if action.text().replace("&", "") in ("Copy", tr.actions_copy())]
+        for provider in dict.fromkeys(name for _, name in lookup.targets(prefs)):
+            label = ("Search with " if provider in lookup.ENGINES else "Ask ") + provider
+            if label in [a.text() for a in menu.actions()]:
+                continue
+            action = menu.addAction(label)
+            logo = QPixmap()
+            logo.loadFromData(provider_art(provider, prefs["dark"])[1])
+            logos[action] = logo
+            bindings.append((action, lookup.menu_binding(prefs, provider, selected)))
+            action.triggered.connect(
+                lambda checked=False, name=provider: self.lookup(name, selected, card))
+        lookup.keycaps(menu, bindings, prefs, logos)
+
+    def position_lookup(self, menu, anchor, rect):
+        from PyQt6 import sip
+        if sip.isdeleted(menu) or not menu.isVisible():
+            return
+        if rect:
+            x, y, width, height, viewport = rect
+            scale = mw.web.width() / max(viewport, 1)
+            top = mw.web.mapToGlobal(QPoint(round((x + width / 2) * scale), round(y * scale)))
+            bottom = top.y() + round(height * scale)
+        else:
+            top = anchor
+            bottom = anchor.y()
+        screen = mw.app.screenAt(top) or mw.screen()
+        bounds = QRect(mw.web.mapToGlobal(QPoint()), mw.web.size())
+        bounds = bounds.intersected(screen.availableGeometry()).adjusted(8, 8, -8, -8)
+        if bounds.isEmpty():
+            return
+        menu.setMaximumSize(bounds.size())
+        x = top.x() - menu.width() // 2
+        y = bottom + 7
+        if y + menu.height() > bounds.bottom():
+            y = top.y() - menu.height() - 7
+        menu.move(max(bounds.left(), min(x, bounds.right() - menu.width())),
+                  max(bounds.top(), min(y, bounds.bottom() - menu.height())))
+
+    def lookup(self, provider, selected, card):
+        if not self.open or mw.state != "review" or not card or mw.reviewer.card is not card:
+            return
+        if not self.lookup_panel:
+            self.lookup_profile = lookup.profile(self)
+            self.lookup_panel = lookup.Panel(self.native_host, self.lookup_profile, asset("draft.js"), self.tone(), self.style_dialog)
+        args = lookup.request(provider, selected, card, revealed=mw.reviewer.state == "answer")
+        # Never leave the dashboard compositor visible behind a live divider drag.
+        self.view.hide()
+        prefs = self.prefs()
+        self.lookup_panel.engine = prefs["engine"] if prefs["webSearch"] else None
+        self.lookup_panel.open_request(*args)
+
     def bindings(self):
         return {**KEYS, **(mw.pm.profile or {}).get("betterankiKeys", {})}
+
+    def reconcile_shortcuts(self):
+        profile = mw.pm.profile
+        saved = profile.setdefault("betterankiKeys", {})
+        migrate = not profile.get("betterankiIndividualAI")
+        if migrate:
+            former = self.conf.get("legacyShortcutProvider", "ChatGPT")
+            if former != "ChatGPT" or any(k.startswith(("lookup:main:", "lookup:ChatGPT:")) for k in saved):
+                lookup.migrate_keys(saved, former)
+            profile["betterankiIndividualAI"] = True
+        changes = lookup.resolve_conflicts(self.prefs(), saved)
+        if changes:
+            profile.setdefault("betterankiKeyChanges", []).extend(changes)
+        if migrate or changes:
+            mw.pm.save()
 
     def handle_key(self, event):
         # Qt maps Command to Control on macOS, matching portable sequences on Windows.
@@ -276,7 +404,7 @@ class BetterAnki(QObject):
         if mw.state == "deckBrowser":
             # Let Chromium receive configured combinations before Anki's QShortcuts.
             if event.type() == QEvent.Type.ShortcutOverride and (
-                self.recording or any(key in keys for keys in bindings.values())
+                self.recording or any(key in keys for name, keys in bindings.items() if name not in lookup.KEYS)
             ):
                 event.accept()
                 return True
@@ -292,6 +420,13 @@ class BetterAnki(QObject):
         answer = review and mw.reviewer.state == "answer"
         actions = ["back", "sync", "find"] + [a for a in bindings if a.startswith("deck:")]
         if review:
+            if any(key in bindings[name] for name in lookup.KEYS):
+                match = lookup.shortcut(self.prefs(), key, mw.web.selectedText().strip())
+                if match:
+                    event.accept()
+                    if event.type() == QEvent.Type.KeyPress and not event.isAutoRepeat():
+                        self.lookup(*match, mw.reviewer.card)
+                    return True
             actions.extend(RATINGS if answer else ("show",))
         action = next((a for a in actions if key in bindings[a]), None)
         # Suppress the built-in grading keys after the user reassigns them.
@@ -376,6 +511,17 @@ class BetterAnki(QObject):
         return accepted
 
     def eventFilter(self, obj, event):
+        if (self.lookup_panel and isinstance(obj, QWidget)
+                and event.type() in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress)
+                and (obj is self.lookup_panel or self.lookup_panel.isAncestorOf(obj))):
+            # Keep Anki's global shortcuts out of login fields and chat editors.
+            if event.type() == QEvent.Type.ShortcutOverride:
+                event.accept()
+                return True
+            browser = self.lookup_panel.browser
+            if obj is browser or browser.isAncestorOf(obj):
+                return lookup.browser_edit(browser, event)
+            return False
         if (event.type() in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress)
                 and self.open and isinstance(obj, QWidget) and obj.window() is mw
                 and not mw.app.activeModalWidget() and not mw.app.activePopupWidget()
@@ -383,6 +529,8 @@ class BetterAnki(QObject):
             return True
         if event.type() == QEvent.Type.Show:
             # Qt has measured all actions by Show, including other add-ons' entries.
+            if isinstance(obj, QMenu) and hasattr(obj, "place_lookup_items"):
+                obj.place_lookup_items()
             if isinstance(obj, QMenu) and obj.property("betterAnkiDeckMenu"):
                 self.position_deck_menu(obj, QCursor.pos())
             # The legacy export module was removed in 26.9.5. Match both
@@ -425,7 +573,9 @@ class BetterAnki(QObject):
         if lang == "auto":
             lang = anki.lang.current_lang[:2]
         p["lang"] = lang if lang in DEFAULTS["language"] else "en"
-        p["keys"] = self.bindings()
+        active = {target for target, _ in lookup.targets(p)}
+        p["keys"] = {name: keys for name, keys in self.bindings().items()
+                     if not name.startswith("lookup:") or name.split(":")[1] in active}
         p["pins"] = self.pins()
         p["mac"] = sys.platform == "darwin"
         p["syncPending"] = self.sync_pending
@@ -443,6 +593,9 @@ class BetterAnki(QObject):
         return p
 
     def dashboard_prefs(self, prefs):
+        prefs["keyChanges"] = mw.pm.profile.get("betterankiKeyChanges", [])
+        prefs["engines"] = list(lookup.ENGINES)
+        prefs["providerIcons"] = provider_icons(prefs["dark"])
         prefs["mcp"] = self.mcp.settings()
         if prefs["showFacts"]:
             from .facts import localized_facts
@@ -544,6 +697,8 @@ class BetterAnki(QObject):
 
     def appearance(self):
         p = self.prefs()
+        if self.lookup_panel:
+            self.lookup_panel.engine = p["engine"] if p["webSearch"] else None
         self.style_titlebar(p["dark"])
         if p["icon"] == "default":
             app, window = self.original
@@ -589,6 +744,7 @@ class BetterAnki(QObject):
         self.audit_cache = {}
         self.fact_cache = {}
         self.recording = False
+        self.reconcile_shortcuts()
         self.open = True
         try:
             self.mcp.load()
@@ -617,7 +773,15 @@ class BetterAnki(QObject):
         mw.toolbar.update_sync_status()
         self.configure_sync_timer()
 
+    def close_lookup(self):
+        if self.lookup_panel:
+            self.lookup_panel.dismiss()
+            self.lookup_panel.deleteLater()
+            self.lookup_profile.deleteLater()
+            self.lookup_panel = self.lookup_profile = None
+
     def stop(self):
+        self.close_lookup()
         self.mcp.stop()
         self.drop_cover()
         self.closing = True
@@ -768,6 +932,8 @@ class BetterAnki(QObject):
             self.refresh(review=True)
 
     def state(self, new, old):
+        if new != "review" and self.lookup_panel and not self.lookup_panel.isHidden():
+            self.lookup_panel.dismiss()
         if not self.open:
             return
         dashboard = mw.state == "deckBrowser"
@@ -806,6 +972,10 @@ class BetterAnki(QObject):
             self.transition += 1
             token = self.transition
             self.pending_page = target
+            # A hidden WebEngine page cannot acknowledge animation frames.
+            if self.view.isHidden():
+                self.view.stackUnder(self.native_host)
+                self.view.show()
             self.send("prepare", dict(target=target, token=token))
 
     def show_page(self, token):
@@ -943,6 +1113,11 @@ class BetterAnki(QObject):
                     self.send("settings", self.dashboard_prefs(self.prefs()))
             elif action == "copyMCP":
                 mw.app.clipboard().setText(self.mcp.prompt())
+            elif action == "seenKeyChanges":
+                pending = mw.pm.profile.get("betterankiKeyChanges", [])
+                if pending and pending == p["changes"]:
+                    mw.pm.profile.pop("betterankiKeyChanges")
+                    mw.pm.save()
             elif action == "recording":
                 self.recording = bool(p["active"])
             elif action == "keys":
@@ -959,6 +1134,8 @@ class BetterAnki(QObject):
             elif action == "pref":
                 if p["value"] in DEFAULTS[p["name"]]:
                     self.conf[p["name"]] = p["value"]
+                    if p["name"] in lookup.OPTIONS:
+                        self.reconcile_shortcuts()
                     mw.addonManager.writeConfig(__package__, self.conf)
                     self.appearance()
                     if p["name"] in ("showXP", "showPinned"):
@@ -1126,6 +1303,24 @@ class BetterAnki(QObject):
                 f"<script>document.documentElement.dataset.ba='{self.tone()}'</script>"
             )
             if context is mw.reviewer:
+                content.body += """<script>
+                (() => {
+                let pending;
+                const cancel = () => clearTimeout(pending);
+                for (const event of ["pointerdown", "keydown", "scroll", "contextmenu", "blur"])
+                  window.addEventListener(event, cancel, true);
+                document.addEventListener("mouseup", e => {
+                  if (!e.isTrusted || e.button !== 0 || e.target.isContentEditable ||
+                      e.target.closest("#ba-trail,button,a,input,textarea,select,[role=button],.replay-button")) return;
+                  const text = getSelection().toString().trim();
+                  if (e.detail !== 2 && !text) return;
+                  pending = setTimeout(() => {
+                    if (text === getSelection().toString().trim() && e.target.isConnected)
+                      pycmd("better-lookup-menu");
+                  }, 350);
+                });
+                })();
+                </script>"""
                 label = self.decks_label()
                 content.body = f"""<div id="ba-trail"><button onclick="pycmd('better-decks')">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>{label}</button>
@@ -1164,6 +1359,18 @@ class BetterAnki(QObject):
                     self.wait_for_paint(surfaces, self.reveal_review)
                 else:
                     self.pending_review.remove(part)
+            return True, None
+        if context is mw.reviewer and msg == "better-lookup-menu":
+            menu = QMenu(mw.web)
+            menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            if mw.web.selectedText().strip():
+                selected = mw.web.selectedText()
+                menu.addAction("Copy").triggered.connect(lambda: mw.app.clipboard().setText(selected))
+            self.lookup_menu(mw.web, menu)
+            if menu.actions():
+                menu.popup(QCursor.pos())
+            else:
+                menu.deleteLater()
             return True, None
         if context is mw.reviewer and msg == "better-decks":
             self.go("Decks")

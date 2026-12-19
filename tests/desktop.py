@@ -399,7 +399,7 @@ def check_preferences(addon):
     click(".brand")
     click("[data-remove-key]")
     click("[data-category=Study]")
-    assert js("document.querySelectorAll('.prefToggle [role=switch][data-toggle-pref]').length === 6")
+    assert js("document.querySelectorAll('.prefToggle [role=switch][data-toggle-pref]').length === 8")
     shot("study-settings")
     click("[data-toggle-pref=showPinned]")
     click("[data-close-settings]")
@@ -436,6 +436,299 @@ def check_preferences(addon):
     print("Preferences OK")
 
 
+def check_lookup(addon):
+    from betteranki import lookup
+    from aqt.qt import QMenu, QUrl
+    from unittest.mock import patch, Mock
+
+    click(".brand")
+    click("[data-category=Study]")
+    assert dict(lookup.targets(addon.prefs())) == {"web": "Google", "ChatGPT": "ChatGPT"}
+    for feature in ["webSearch", "askAI"]:
+        click(f"[data-toggle-pref={feature}]")
+    assert not list(lookup.targets(addon.prefs()))
+    for feature in ["webSearch", "askAI"]:
+        click(f"[data-toggle-pref={feature}]")
+    for key in ("webSearch", "askAI"):
+        js(f"document.querySelector('label[for={key}] + [data-info]').dispatchEvent(new PointerEvent('pointerover', {{bubbles:true}}))")
+        pump(50)
+        assert js("!document.querySelector('#dayTooltip')")
+        pump(100)
+        assert js("!!document.querySelector('#dayTooltip.infoTip')")
+        js(f"document.querySelector('label[for={key}] + [data-info]').dispatchEvent(new PointerEvent('pointerout', {{bubbles:true}}))")
+        assert js(f"document.getElementById('{key}List').inert")
+        js(f"""(() => {{
+            const row = document.querySelector('[data-providers={key}]').closest('.prefToggle');
+            window.positions = [];
+            const sample = () => {{
+                const r = row.getBoundingClientRect();
+                positions.push([r.top, r.width, r.height].join(','));
+                if (positions.length < 14) requestAnimationFrame(sample);
+            }};
+            sample();
+        }})()""")
+        click(f"[data-providers={key}]")
+        assert js("new Set(positions).size") == 1, js("positions")
+        assert js(f"document.getElementById('{key}List').offsetHeight > 0")
+    assert js("document.querySelectorAll('[data-pref=engine]').length") == 7
+    assert js("Array.from(document.querySelectorAll('.providerList img')).filter(i => i.naturalWidth).length") == 12
+    assert js("getComputedStyle(document.querySelector('[data-pref=engine][aria-pressed=true]')).transform") == "matrix(1, 0, 0, 1, 0, -2)"
+    click("[data-pref=engine][data-value=Bing]")
+    legacy = {"lookup:main:card": ["F10"], "lookup:Claude:card": ["F8"]}
+    lookup.migrate_keys(legacy, "Claude")
+    assert legacy["lookup:Claude:card"] == ["F8", "F10"]
+    assert legacy["lookup:ChatGPT:card"] == [] and "lookup:main:card" not in legacy
+    priority = ["ChatGPT", "Claude", "Gemini", "Grok", "DeepSeek"]
+    for index, winner in enumerate(priority[:-1]):
+        enabled = priority[index:]
+        prefs = addon.prefs()
+        prefs.update({"also" + name: name in enabled for name in priority})
+        for name in enabled:
+            for scope in ("card", "selection"):
+                prefs["keys"][f"lookup:{name}:{scope}"] = ["F8", name + "-key"]
+        saved = {}
+        changes = lookup.resolve_conflicts(prefs, saved)
+        assert len(changes) == 2 * (len(enabled) - 1)
+        for action, key, owner in changes:
+            assert owner == f"lookup:{winner}:selection" and key == "F8"
+            assert saved[action] == [action.split(":")[1] + "-key"]
+    click("[data-extra=ChatGPT]")
+    click("[data-extra=Claude]")
+    click("[data-category=Shortcuts]")
+    assert js("!document.querySelector('[data-record*=ChatGPT], [data-record*=main]')")
+    for scope in ("card", "selection"):
+        click(f'[data-record="lookup:Claude:{scope}"]')
+        modifier = "metaKey" if sys.platform == "darwin" else "ctrlKey"
+        js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',"
+           "{key:'L'," + modifier + ":true,shiftKey:true,bubbles:true}))")
+        pump(100)
+        assert addon.bindings()["lookup:Claude:" + scope] == ["Ctrl+Shift+L"]
+    click("[data-category=Study]")
+    click("[data-extra=ChatGPT]")
+    assert len(mw.pm.profile["betterankiKeyChanges"]) == 2
+    assert js("!!document.querySelector('.shortcutNotice')")
+    pump(5200)
+    assert js("""(() => {
+        const link = getComputedStyle(document.querySelector('[data-check-shortcuts]'));
+        return link.fontWeight === '400' && link.textDecorationLine === 'none';
+    })()""")
+    click("[data-category=General]")
+    click("[data-category=Study]")
+    assert js("!document.querySelector('.shortcutNotice')")
+    assert len(mw.pm.profile["betterankiKeyChanges"]) == 2
+    # Another conflict should restart the notice and link to the first affected group.
+    mw.pm.profile["betterankiKeys"]["lookup:Gemini:selection"] = ["Ctrl+Shift+L"]
+    click("[data-extra=Gemini]")
+    click("[data-check-shortcuts]")
+    assert js("document.activeElement.dataset.shortcutGroup") == "Claude"
+    assert js("document.querySelector('#preferences .settings').scrollTop > 0")
+    assert js("document.querySelectorAll('#keyStatus div').length") == 3
+    assert "Claude" in js("document.querySelector('#keyStatus').textContent")
+    assert "betterankiKeyChanges" not in mw.pm.profile
+    assert not addon.bindings()["lookup:Claude:card"]
+    assert not addon.bindings()["lookup:Claude:selection"]
+    click("[data-category=Study]")
+    click("[data-extra=Gemini]")
+    click("[data-category=Shortcuts]")
+    assert js("document.querySelector('#keyStatus').textContent") == ""
+    assert js("!!document.querySelector('[data-record=\"lookup:Claude:card\"]')")
+    for scope in ("card", "selection"):
+        click(f'[data-record="lookup:Claude:{scope}"]')
+        js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'F7',bubbles:true}))")
+        pump(100)
+    assert lookup.shortcut(addon.prefs(), "F7", "word") == ("Claude", "word")
+    assert lookup.shortcut(addon.prefs(), "F7", "") == ("Claude", "")
+    click("[data-close-settings]")
+    card = Mock()
+    card.question.return_value = "<p>A question?</p>"
+    card.answer.return_value = "An answer"
+    assert lookup.request("Bing", "", card)[0].endswith("A+question%3F")
+    card.answer.assert_not_called()
+    for selected in ("", "keyword"):
+        draft = lookup.request("ChatGPT", selected, card)[1]
+        assert "**Question:**\nA question?" in draft and "An answer" not in draft
+        assert selected in draft
+    card.answer.assert_not_called()
+    draft = lookup.request("ChatGPT", "keyword", card, revealed=True)[1]
+    assert all(text in draft for text in ("**Selected text:**\nkeyword", "**Question:**\nA question?", "**Answer:**\nAn answer"))
+    addon.study(str(mw.col.decks.by_name("Knowledge Base")["id"]), lambda: None)
+    pump(1300)
+    from aqt.qt import QPoint
+    js("getSelection().selectAllChildren(document.querySelector('#qa'))", mw.web)
+    pump(100)
+    addon.nav_command((False, None), "better-lookup-menu", mw.reviewer)
+    pump(150)
+    popup = app.activePopupWidget()
+    assert popup.actions()[0].text() == "Copy"
+    caps = popup.findChildren(lookup.QLabel)
+    logos = [cap for cap in caps if cap.parentWidget() is popup and cap.pixmap() and not cap.pixmap().isNull()]
+    assert len(logos) == 3
+    for logo, action in zip(logos, popup.actions()[1:]):
+        rect = popup.actionGeometry(action)
+        assert abs(2 * (logo.y() - rect.y()) + logo.height() - rect.height()) <= 1
+    assert len(caps) >= 9
+    assert all(cap.isVisible() and popup.rect().contains(cap.mapTo(popup, cap.rect().center())) for cap in caps)
+    prefs = addon.prefs()
+    assert lookup.menu_binding(prefs, "ChatGPT", True) == "Ctrl+Shift+L"
+    prefs["keys"] = {**prefs["keys"], "lookup:ChatGPT:selection": ["F9"]}
+    assert lookup.menu_binding(prefs, "ChatGPT", True) == "F9"
+    center = mw.web.mapToGlobal(QPoint(mw.web.width() // 2, 0))
+    assert abs(popup.geometry().center().x() - center.x()) < 4
+    addon.position_lookup(popup, center, [200, mw.web.height()-30, 80, 20, mw.web.width()])
+    assert popup.geometry().bottom() < center.y() + mw.web.height()-30
+    popup.close()
+    js("getSelection().removeAllRanges()", mw.web)
+    pump(100)
+    menu = QMenu(mw)
+    addon.lookup_menu(mw.web, menu)
+    assert [a.text() for a in menu.actions()] == ["Search with Bing", "Ask ChatGPT", "Ask Claude"], (mw.state, [a.text() for a in menu.actions()])
+    with patch.object(lookup, "request", return_value=("about:blank", "", [])):
+        menu.actions()[0].trigger()
+    panel = addon.lookup_panel
+    assert panel.x() == addon.native_host.width() - panel.width()
+    pump(100)
+    assert panel.x() == mw.web.width()
+    assert view.isHidden()
+    assert panel.browser.x() == 0 and not panel.browser.mask().isEmpty()
+    assert panel.site.x() > 34
+    for width in (400, 710, 385, 600, 490):
+        panel.preferred = width
+        panel.arrange()
+        pump(15)
+        assert panel.x() == mw.web.width() and view.isHidden()
+    assert panel.autoFillBackground() and addon.native_host.autoFillBackground()
+    mask = panel.browser.mask()
+    assert mask.contains(QPoint(panel.browser.width()-1, 0))
+    assert not mask.contains(QPoint(0, panel.browser.height()-1))
+    assert not mask.contains(QPoint(0, 0))
+    assert not mask.contains(QPoint(panel.browser.width()-1, panel.browser.height()-1))
+    buttons = {b.accessibleName(): b for b in panel.findChildren(lookup.BrowserButton)}
+    assert all(b.height() == panel.site.height() == 34 and b.y() == panel.site.y() for b in buttons.values())
+    assert all(not widget.toolTip() and widget.accessibleName() for widget in [panel.site, *buttons.values()])
+    assert buttons["Close browser"].x() == 6
+    assert panel.site.x() < buttons["Back"].x() < buttons["Forward"].x() < buttons["Reload"].x()
+    panel.location(QUrl("https://example.org/" + "long-path/" * 16))
+    assert not panel.site.toolTip()
+    assert panel.site.text().endswith("…"), panel.site.text()
+    assert panel.grip.y() == panel.browser.y() and panel.grip.height() == panel.browser.height()
+    for prompt in ("Explain this", ""):
+        panel.dismiss()
+        panel.open_request("data:text/html,<title>first</title>", prompt, [])
+        pump(350)
+        assert not buttons["Back"].isEnabled() and not panel.browser.history().canGoBack()
+        panel.browser.back()
+        pump(100)
+        assert panel.browser.title() == "first"
+    for title in ("one", "two"):
+        panel.browser.setUrl(QUrl("data:text/html,<title>" + title + "</title>"))
+        pump(350)
+        assert panel.browser.title() == title
+    for action, title in (("Back", "one"), ("Forward", "two"), ("Reload", "two")):
+        assert buttons[action].isEnabled()
+        js("window.beforeNavigation = true", panel.browser)
+        buttons[action].click()
+        pump(350)
+        assert panel.browser.title() == title and not js("!!window.beforeNavigation", panel.browser)
+    panel.location(QUrl("https://example.org/first"))
+    from aqt.qt import QEvent, QMouseEvent, QPointF, Qt
+    point = QPointF(panel.site.rect().center())
+    for kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease):
+        app.sendEvent(panel.site, QMouseEvent(kind, point, point, Qt.MouseButton.LeftButton,
+                      Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+    pump(80)
+    assert panel.site.selectedText() == "https://example.org/first"
+    assert panel.site.text() == "https://example.org/first", panel.site.text()
+    with patch.object(panel, "open_request") as navigate:
+        panel.site.setText("example.org/next")
+        panel.site.returnPressed.emit()
+        navigate.assert_called_once_with("https://example.org/next", "", [])
+        assert panel.engine == "Bing"
+        for panel.engine, prefix in lookup.ENGINES.items():
+            panel.site.setText("vector spaces")
+            panel.site.returnPressed.emit()
+            assert navigate.call_args.args[0] == prefix + "vector+spaces"
+        panel.site.setText("file:///private/example")
+        panel.site.returnPressed.emit()
+        assert navigate.call_count == 1 + len(lookup.ENGINES)
+    panel.site_menu()
+    pump(100)
+    assert "Copy URL" in [a.text() for a in app.activePopupWidget().actions()]
+    app.activePopupWidget().close()
+    assert not panel.browser.page().profile().isOffTheRecord()
+    assert mw.web.width() >= 440 and panel.width() >= 380
+    from aqt.qt import QEvent, QKeyEvent, Qt
+    event = QKeyEvent(QEvent.Type.ShortcutOverride, Qt.Key.Key_Space, Qt.KeyboardModifier.NoModifier)
+    assert addon.eventFilter(panel.browser, event) and event.isAccepted()
+    with patch.object(panel.browser, "triggerPageAction") as edit:
+        for key, action in [("A", "SelectAll"), ("C", "Copy"), ("V", "Paste"), ("X", "Cut"), ("Z", "Undo")]:
+            event = QKeyEvent(QEvent.Type.KeyPress, getattr(Qt.Key, "Key_" + key), Qt.KeyboardModifier.ControlModifier)
+            assert addon.eventFilter(panel.browser, event)
+            edit.assert_called_with(getattr(lookup.QWebEnginePage.WebAction, action))
+        event = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Left, Qt.KeyboardModifier.ShiftModifier)
+        assert not addon.eventFilter(panel.browser, event)
+    page = QUrl("https://chatgpt.com/")
+    panel.browser.setHtml('<textarea></textarea>', page)
+    pump(500)
+    panel.origin = "chatgpt.com"
+    js("localStorage.setItem('test','persisted'); document.cookie='session=test; Secure'; "
+       "document.addEventListener('paste', e => window.files=e.clipboardData.files.length)", panel.browser)
+    image = Path(mw.col.media.dir()) / "test image.png"
+    image.write_bytes(b"fixture")
+    panel.images = lookup.attachments('<img src="test%20image.png"><img src="../private.png">', image.parent)
+    assert len(panel.images) == 1
+    panel.prompt = "Test draft"
+    panel.start_fill()
+    pump(900)
+    assert js("document.querySelector('textarea').value", panel.browser) == "Test draft"
+    assert js("window.files", panel.browser) == 1
+    panel.images = []
+    panel.browser.setHtml('<div id="prompt-textarea" contenteditable="true"><p>Explain this selection:</p><p>different word</p></div>', page)
+    pump(250)
+    panel.prompt = "Explain this.\n\nFocus on: obtained\n\nQuestion: Are these vectors independent?"
+    panel.start_fill()
+    pump(800)
+    editor = "document.querySelector('#prompt-textarea')"
+    assert js(editor + ".innerText", panel.browser).split() == panel.prompt.split()
+    js(editor + ".innerText = 'Explain this selection: restored later'", panel.browser)
+    pump(600)
+    assert js(editor + ".innerText", panel.browser).split() == panel.prompt.split()
+    with patch.object(panel.browser, "setUrl") as reload_page:
+        panel.open_request(page.toString(), draft, [])
+        reload_page.assert_not_called()
+    pump(800)
+    assert js(editor + ".innerText", panel.browser).split() == panel.prompt.split()
+    js(editor + ".innerText = 'My own draft'", panel.browser)
+    panel.start_fill()
+    pump(800)
+    assert js(editor + ".innerText", panel.browser) == "My own draft"
+    panel.preferred = 9999
+    panel.arrange()
+    pump(100)
+    assert mw.web.width() >= 440
+    mw.resize(700, 700)
+    pump(200)
+    assert panel.width() == addon.native_host.width() and panel.grip.isHidden()
+    assert panel.testAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+    assert panel.grab().toImage().pixelColor(2, 45) == panel.background
+    panel.dismiss()
+    pump(200)
+    assert mw.web.width() == addon.native_host.width()
+    addon.close_lookup()
+    app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    pump(700)
+    with patch.object(lookup, "request", return_value=("about:blank", "", [])):
+        addon.lookup("Claude", "", mw.reviewer.card)
+    browser = addon.lookup_panel.browser
+    browser.setHtml("<p>Reopened</p>", page)
+    pump(600)
+    assert js("localStorage.getItem('test')", browser) == "persisted"
+    assert js("document.cookie", browser) == "session=test"
+    addon.close_lookup()
+    app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    pump(300)
+    print("Lookup checks passed")
+
+
 def check():
     global view
     pump(1500)
@@ -452,6 +745,8 @@ def check():
     pump(600)
     assert js("document.querySelectorAll('.row.parent').length") == 2, js("document.body.innerText")
     assert js("!!document.querySelector('.brand')", mw.toolbarWeb)
+    if os.getenv("BA_TEST_LOOKUP"):
+        return check_lookup(addon)
     from aqt.toolbar import SyncStatus
     for state in [SyncStatus.NORMAL_SYNC, SyncStatus.NO_CHANGES]:
         mw.toolbar.set_sync_status(SyncStatus(required=state))

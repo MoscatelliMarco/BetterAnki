@@ -1,0 +1,12 @@
+Project-supplied PNGs: ChatGPT, Grok, DeepSeek, Brave Search and DuckDuckGo.
+Brand names and marks identify their respective services.
+
+Provider artwork from Wikimedia Commons. Files listed as public domain or CC0.
+
+Google https://commons.wikimedia.org/wiki/File:Google_Favicon_2025.svg
+Bing https://commons.wikimedia.org/wiki/File:Bing_Fluent_Logo.svg
+Ecosia https://commons.wikimedia.org/wiki/File:Logo_Ecosia_2022.svg
+Yandex https://commons.wikimedia.org/wiki/File:Yandex_icon.svg
+Qwant https://commons.wikimedia.org/wiki/File:Qwant-Icone-2022.svg
+Claude https://commons.wikimedia.org/wiki/File:Claude_AI_symbol.svg
+Gemini https://commons.wikimedia.org/wiki/File:Google-gemini-icon.svg
