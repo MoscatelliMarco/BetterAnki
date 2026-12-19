@@ -203,8 +203,14 @@ class BetterAnki(QObject):
         layout = QVBoxLayout(self.native_host)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        for web in (mw.toolbarWeb, mw.web, mw.bottomWeb):
-            layout.addWidget(web)
+        layout.addWidget(mw.toolbarWeb)
+        self.study_host = QWidget(self.native_host)
+        layout.addWidget(self.study_host, 1)
+        study = QVBoxLayout(self.study_host)
+        study.setContentsMargins(0, 0, 0, 0)
+        study.setSpacing(0)
+        study.addWidget(mw.web, 1)
+        study.addWidget(mw.bottomWeb)
         # Keep both pages at full size while the reviewer paints behind Decks.
         self.pages = QStackedLayout()
         self.pages.setStackingMode(QStackedLayout.StackingMode.StackAll)
@@ -369,7 +375,7 @@ class BetterAnki(QObject):
             return
         if not self.lookup_panel:
             self.lookup_profile = lookup.profile(self)
-            self.lookup_panel = lookup.Panel(self.native_host, self.lookup_profile, asset("draft.js"), self.tone(), self.style_dialog)
+            self.lookup_panel = lookup.Panel(self.study_host, self.lookup_profile, asset("draft.js"), self.tone(), self.style_dialog)
         args = lookup.request(provider, selected, card, revealed=mw.reviewer.state == "answer")
         # Never leave the dashboard compositor visible behind a live divider drag.
         self.view.hide()
@@ -525,9 +531,14 @@ class BetterAnki(QObject):
             return False
         if (event.type() in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress)
                 and self.open and isinstance(obj, QWidget) and obj.window() is mw
-                and not mw.app.activeModalWidget() and not mw.app.activePopupWidget()
-                and self.handle_key(event)):
-            return True
+                and not mw.app.activeModalWidget() and not mw.app.activePopupWidget()):
+            # Chromium can forward unhandled keys to the main window.
+            focus = mw.focusWidget()
+            if self.lookup_panel and focus and self.lookup_panel.isAncestorOf(focus):
+                event.accept()
+                return True
+            if self.handle_key(event):
+                return True
         if event.type() == QEvent.Type.Show:
             # Qt has measured all actions by Show, including other add-ons' entries.
             if isinstance(obj, QMenu) and hasattr(obj, "place_lookup_items"):

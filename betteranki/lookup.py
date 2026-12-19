@@ -548,6 +548,7 @@ class Panel(QWidget):
         current = self.browser.url()
         if (prompt and same_images and self.isVisible() and current.scheme() == "https"
                 and current.authority() == self.origin):
+            self.browser.setFocus()
             self.start_fill()
             self.fill()
             return
@@ -555,6 +556,7 @@ class Panel(QWidget):
         if self.isHidden():
             self.arrange()
             self.show()
+        self.browser.setFocus()
         self.browser.setUrl(self.destination)
 
     def loaded(self, ok):

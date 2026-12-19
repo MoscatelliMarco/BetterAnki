@@ -79,7 +79,7 @@ function prepareLookups(surface) {
   wrapper.className = "reviewWorkspace";
   surface.replaceChildren(wrapper);
   wrapper.append(review);
-  if (session.lookup) drawLookup();
+  if (session.lookup) drawLookup(false);
   if (!lookupTargets().length) return;
   const trigger = document.createElement("button");
   trigger.className = "lookupTrigger";
@@ -191,12 +191,13 @@ function searchPreview(query) {
     }).join("")}
     </div>`;
 }
-function drawLookup() {
+function drawLookup(focusPane = true) {
   const {pages, index} = session.lookup;
   const entry = pages[index];
   const workspace = $(".reviewWorkspace");
   const pane = $(".lookupPane") || document.createElement("aside");
   pane.className = "lookupPane";
+  pane.tabIndex = -1;
   pane.setAttribute("aria-label", demoText("Look up"));
   const control = (name, icon, disabled = false) =>
     `<button aria-label="${demoText(name)}" data-control="${name}" ${disabled ? "disabled" : ""}>${ic(icon)}</button>`;
@@ -244,6 +245,7 @@ function drawLookup() {
     if (["ArrowLeft","ArrowRight"].includes(e.key)) resize(pane.offsetWidth + (e.key === "ArrowLeft" ? 16 : -16));
   };
   syncLookupLayout();
+  if (focusPane || $(".webReview").inert) pane.focus({preventScroll: true});
 }
 function syncLookupLayout() {
   if (!session?.lookup || !$(".lookupPane")) return;

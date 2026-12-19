@@ -602,7 +602,14 @@ def check_lookup(addon):
         panel.arrange()
         pump(15)
         assert panel.x() == mw.web.width() and view.isHidden()
-    assert panel.autoFillBackground() and addon.native_host.autoFillBackground()
+        assert mw.toolbarWeb.width() == addon.native_host.width()
+        assert panel.mapTo(addon.native_host, QPoint(0, 0)).y() == mw.toolbarWeb.height()
+    mw.toolbarWeb.setVisible(False)
+    pump(50)
+    assert panel.height() == addon.native_host.height()
+    mw.toolbarWeb.setVisible(True)
+    pump(50)
+    assert panel.autoFillBackground() and addon.study_host.autoFillBackground()
     mask = panel.browser.mask()
     assert mask.contains(QPoint(panel.browser.width()-1, 0))
     assert not mask.contains(QPoint(0, panel.browser.height()-1))
@@ -665,6 +672,14 @@ def check_lookup(addon):
     from aqt.qt import QEvent, QKeyEvent, Qt
     event = QKeyEvent(QEvent.Type.ShortcutOverride, Qt.Key.Key_Space, Qt.KeyboardModifier.NoModifier)
     assert addon.eventFilter(panel.browser, event) and event.isAccepted()
+    for widget in (panel.site, panel.browser):
+        widget.setFocus()
+        assert panel.isAncestorOf(mw.focusWidget()), mw.focusWidget()
+        with patch.object(addon, "handle_key") as handle:
+            for key in (Qt.Key.Key_Space, Qt.Key.Key_1, Qt.Key.Key_4):
+                event = QKeyEvent(QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier)
+                assert addon.eventFilter(mw, event) and event.isAccepted()
+            handle.assert_not_called()
     with patch.object(panel.browser, "triggerPageAction") as edit:
         for key, action in [("A", "SelectAll"), ("C", "Copy"), ("V", "Paste"), ("X", "Cut"), ("Z", "Undo")]:
             event = QKeyEvent(QEvent.Type.KeyPress, getattr(Qt.Key, "Key_" + key), Qt.KeyboardModifier.ControlModifier)
