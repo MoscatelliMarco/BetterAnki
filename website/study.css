@@ -1,5 +1,6 @@
 [data-native="browser"], [data-native="add"], [data-native="import"], [data-copy-mcp] { display: none; }
-.webPin { margin-top: 20px; padding: 12px; background: var(--tint); }
+.row .gear[aria-expanded="true"] { opacity: 1; }
+@media (hover: none) { .row .gear { opacity: 1; } }
 #swiss .returnDemo {
   position: fixed;
   bottom: max(14px, env(safe-area-inset-bottom));

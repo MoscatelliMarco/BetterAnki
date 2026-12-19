@@ -6,13 +6,18 @@ function saveCollection() {
     toast(demoText("Browser storage unavailable. Changes are temporary."), true);
   }
 }
-function refreshCollection() {
+function markDemoChange() {
+  collection.settings.syncPending = true;
+  window.BA.syncPending(true);
   saveCollection();
+}
+function refreshCollection() {
+  markDemoChange();
   window.BA.update(snapshot());
 }
 function refreshPreferences() {
-  saveCollection();
   const next = browserPrefs();
+  saveCollection();
   window.BA.settings(next);
   updateIcon();
 }
@@ -90,29 +95,24 @@ function setPin(id, pinned) {
   const settings = collection.settings;
   settings.pins = settings.pins.filter(value => value !== id);
   if (pinned) {
-    if (settings.pins.length >= 4) return toast(t("Pin up to four decks from the ··· menu in All decks."));
+    if (settings.pins.length >= 4) return toast(t("Four decks are pinned. Unpin one in its menu or Settings first."));
     settings.pins.push(id);
     settings.showPinned = true;
   }
   refreshPreferences();
 }
-function deckMenu(id) {
-  const dialog = $("#popup");
-  const pinned = prefs.pins.includes(id);
-  dialog.innerHTML = '<div class="line"><h3></h3><button data-dismiss></button></div><button class="webPin"></button>';
-  dialog.querySelector("h3").textContent = pathOf(id);
-  dialog.querySelector("[data-dismiss]").innerHTML = ic("close");
-  const button = dialog.querySelector(".webPin");
-  button.innerHTML = ic(pinned ? "unpin" : "pin") + t(pinned ? "Unpin" : "Pin");
-  button.disabled = !pinned && prefs.pins.length >= 4;
-  if (button.disabled) button.textContent = t("Pin up to four decks from the ··· menu in All decks.");
-  button.onclick = () => { dialog.close(); setPin(id, !pinned); };
-  dialog.showModal();
-}
 function webAction(action, p) {
   const settings = collection.settings;
   switch (action) {
     case "study": return beginReview(p.id);
+    case "collapseDeck": {
+      const deck = collection.tree.find(item => item.id === p.id);
+      if (deck) {
+        deck.collapsed = p.collapsed;
+        markDemoChange();
+      }
+      return;
+    }
     case "browse": return browseCards(p);
     case "editor": return editorCard(collection.cards.find(card => card.id === p.id));
     case "write": return writeCard(p);
@@ -132,6 +132,7 @@ function webAction(action, p) {
     case "factShown":
       settings.factHistory = [...settings.factHistory, p.id].slice(-50);
       return saveCollection();
+    case "pin": return setPin(p.id, true);
     case "unpin": return setPin(p.id, false);
     case "keys":
       settings.keys = structuredClone(prefs.keys);
@@ -154,10 +155,16 @@ function webAction(action, p) {
       if (p.name === "showXP") window.BA.update(snapshot());
       return;
     case "native":
-      if (p.name === "options") return deckMenu(p.deck);
       if (p.name === "github") window.open("https://github.com/MoscatelliMarco/BetterAnki", "_blank", "noopener");
       return;
-    case "sync": return toast("Reviews are saved in this browser. AnkiWeb sync requires Anki Desktop.");
+    case "sync":
+      if (syncActive) return;
+      settings.syncPending = false;
+      window.BA.syncPending(false);
+      saveCollection();
+      window.BA.sync(true);
+      setTimeout(() => window.BA.sync(false), 850);
+      return toast(demoText("Demo only · Changes stay in this browser. AnkiWeb sync requires Anki Desktop."));
     default: throw Error("Requires Anki Desktop");
   }
 }
@@ -244,7 +251,7 @@ function rateCard(rating) {
   card.state = card.interval ? "Review" : "Learning";
   card.last = localDay();
   card.revision++;
-  saveCollection();
+  markDemoChange();
   drawReview();
 }
 function exitReview() {

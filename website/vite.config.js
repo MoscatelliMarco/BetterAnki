@@ -18,6 +18,7 @@ function studyAssets() {
   const facts = read("../betteranki/facts.txt").split("\n").filter(line => line && !line.startsWith("#")).map(line => line.split("|").slice(1));
   function studyScript(name) {
     const source = desktop(name + ".js");
+    if (name === "decks") return source.replaceAll("if (!prefs.browser) {", "if (prefs.saveDeckState) {");
     if (name === "app") return source
       .replace(/"(Tool preferences are saved[^"]+|Changes the study tab icon.)"/g, 'demoText($&)')
       .replace(/'<p class="muted">(AnkiWeb sync requires[^<]+)<\/p>'/, '`<p class="muted">${demoText("$1")}</p>`');

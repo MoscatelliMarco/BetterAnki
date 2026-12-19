@@ -82,7 +82,7 @@ function browserPrefs() {
     return { id, alpha: 1, text, preview: text };
   });
   const tools = catalog.tools.map(tool => ({ ...tool, enabled: settings.permissions[tool.name] ?? tool.read }));
-  return { ...settings, browser: true, lang, theme, dark, facts, it: lang === "it", mac: navigator.platform.includes("Mac"),
+  return { ...settings, saveDeckState: true, browser: true, lang, theme, dark, facts, it: lang === "it", mac: navigator.platform.includes("Mac"),
     github: true, icons: { ...catalog.icons, default: "/icon.svg" },
     mcp: { tools, counts: {}, enabled: false, url: "Requires Anki Desktop" } };
 }

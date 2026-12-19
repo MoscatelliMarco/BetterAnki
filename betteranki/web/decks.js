@@ -59,6 +59,17 @@ function deckGroup(ids, title, icon) {
     )
     .join("")}</div></section>`;
 }
+function deckOptions(id) {
+  const button = `<button class="gear" data-info="${t("Deck options")}"`;
+  if (!prefs.browser) return `${button} data-opts="${id}">···</button>`;
+  if (!prefs.showPinned) return "";
+  const pinned = prefs.pins.includes(id);
+  const action = pinned ? "unpin" : "pin";
+  return `<div class="dropdown">${button} data-drop="pin" aria-expanded="false">···</button>
+    <div class="dropmenu" popover="manual" hidden>
+      <button data-${action}="${id}">${ic(action)}${t(pinned ? "Unpin" : "Pin")}</button>
+    </div></div>`;
+}
 function treeRows(kind, expanded, filter = "", selected = "") {
   const term = filter.trim().toLowerCase(),
     visible = new Set();
@@ -95,7 +106,7 @@ function treeRows(kind, expanded, filter = "", selected = "") {
     const counts = main
       ? `<span class="total">${fmt(d.size)}</span>${d.counts
           .map((x, k) => `<span class="${!x ? "zero" : k ? "" : "due"}">${fmt(x)}</span>`)
-          .join("")}<button class="gear" title="${t("Deck options")}" data-opts="${id}">···</button>`
+          .join("")}${deckOptions(id)}`
       : "";
     return (
       `<div class="${main ? "row " + (depth ? "child" : "parent") : "branch"} ${

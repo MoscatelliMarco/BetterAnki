@@ -386,7 +386,10 @@ async function click(e) {
     $("#pinList").inert = !pinsExpanded;
     return;
   }
-  if (d.unpin) return rpc("unpin", {id:d.unpin});
+  if (d.pin || d.unpin) {
+    closeMenus();
+    return rpc(d.pin ? "pin" : "unpin", { id: d.pin || d.unpin });
+  }
   if ("challenges" in d) return showChallenges();
   if ("xp" in d) return showXP();
   if ("copyMcp" in d) {
@@ -461,7 +464,7 @@ async function click(e) {
       menu.hidden = false;
       menu.showPopover();
       positionMenu(menu);
-      menu.querySelector(".selected")?.focus({ preventScroll: true });
+      menu.querySelector(".selected, [data-pin], [data-unpin]")?.focus({ preventScroll: true });
     }
     return;
   }
