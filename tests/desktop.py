@@ -1562,9 +1562,21 @@ def check():
     def check_center():
         assert js("""['#qa','#ba-trail'].every(selector => {
             const box = document.querySelector(selector).getBoundingClientRect();
-            return box.width <= (selector === "#qa" ? 840 : 936) && Math.abs(box.left + box.right - document.documentElement.clientWidth) <= 1;
+            return box.width <= (selector === "#qa" ? 840 : 936) && Math.abs(box.left + box.right - innerWidth) <= 1;
         })""", mw.web)
     check_center()
+    assert js("""(() => {
+        const root = document.documentElement;
+        const qa = document.querySelector('#qa');
+        const before = qa.getBoundingClientRect();
+        const spacer = document.createElement('div');
+        spacer.style.height = '110vh';
+        document.body.append(spacer);
+        const after = qa.getBoundingClientRect();
+        spacer.remove();
+        return getComputedStyle(root).scrollbarWidth === 'thin' &&
+            before.left === after.left && before.width === after.width;
+    })()""", mw.web)
     assert js("document.querySelectorAll('#ba-counts .current').length === 1", mw.bottomWeb)
     assert js("getComputedStyle(document.querySelector('#ba-counts')).opacity === '0'", mw.bottomWeb)
     shot("question")

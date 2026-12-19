@@ -18,6 +18,13 @@ body {
   padding: 0 !important;
   background-color: var(--ba-bg) !important;
 }
+/* Keep the card centered on the full viewport when Qt adds a scrollbar. */
+html:has(#ba-trail) {
+  width: 100vw;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ba-line) transparent;
+}
 body.card {
   margin: 0 auto !important;
   box-sizing: border-box;
