@@ -264,6 +264,7 @@ nav a:last-child:hover {
 }
 .preview {
   animation-delay: 0.22s;
+  scroll-margin-top: 32px;
   width: min(82%, 1120px);
   margin: auto;
   container-type: inline-size;
@@ -277,6 +278,7 @@ nav a:last-child:hover {
   box-shadow: 0 32px 72px -24px #35250938, 0 0 0 1px #17171122;
 }
 .study-tools {
+  padding-inline: 16px;
   display: flex;
   justify-content: space-between;
   flex-wrap: wrap;
@@ -288,7 +290,7 @@ nav a:last-child:hover {
 .study-tools a { display: inline-flex; align-items: center; gap: 4px; font-weight: 700; }
 #install {
   width: min(90%, 650px);
-  margin: 5vw auto 95px;
+  margin: 5vw auto 105px;
   text-align: center;
   padding-top: 68px;
 }
@@ -336,7 +338,7 @@ li .copy {
 }
 #install a {
   justify-content: center;
-  font-weight: 800;
+  font-weight: 600;
 }
 footer {
   color: #565651;
@@ -356,12 +358,12 @@ footer a {
     width: 92%;
   }
   .art {
-    left: 3.8%;
+    left: 4.8%;
     top: 32%;
   }
   .right {
     left: auto;
-    right: 3.8%;
+    right: 4.8%;
   }
   .card {
     border-width: 1px;
@@ -430,7 +432,7 @@ footer a {
   .study-tools { padding: 0 12px; }
   .window { border-radius: 0; }
   #install {
-    margin-bottom: 50px;
+    margin-bottom: 60px;
   }
   li .copy {
     display: flex;
@@ -560,4 +562,82 @@ footer a {
 @media (max-width: 360px) {
   nav a:first-child { display: none; }
   .actions { flex-wrap: wrap; }
+}
+
+@font-face {
+  font-family: "Manrope Variable";
+  src: url("@fontsource-variable/manrope/files/manrope-latin-ext-wght-normal.woff2") format("woff2");
+  font-weight: 200 800;
+  font-display: swap;
+  unicode-range: U+0100-024F, U+1E00-1EFF;
+}
+.language {
+  display: inline-flex;
+  align-items: center;
+  position: relative;
+  gap: 6px;
+  min-height: 40px;
+  border-radius: 6px;
+}
+.language svg:last-of-type { width: 14px; }
+.language b { display: none; }
+.language select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.language:focus-within { outline: 2px solid var(--red); outline-offset: 3px; }
+.language:hover, .features h2 span { color: var(--red); }
+.hero p { text-wrap: balance; }
+.actions { flex-wrap: wrap; padding-inline: 12px; }
+.features { margin: clamp(72px, 8vw, 120px) auto 0; width: min(82%, 1120px); }
+.features h2 {
+  text-align: center;
+  font-size: clamp(34px, 4vw, 60px);
+  letter-spacing: -.065em;
+  line-height: 1.12;
+  text-wrap: balance;
+  margin-bottom: 36px;
+}
+.features > div {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+.features article {
+  padding: clamp(22px, 2.4vw, 34px);
+  border-radius: 18px;
+  background: white;
+  border: 1px solid #19191712;
+}
+[data-theme="dark"] .features article { background: #222320; border-color: #ffffff10; }
+.features article svg { color: var(--red); width: 27px; height: 27px; stroke-width: 1.8; }
+.features h3 { margin: 20px 0 8px; font-size: 21px; line-height: 1.25; letter-spacing: -.04em; }
+.features p { margin: 0; font-size: 15px; line-height: 1.6; opacity: .76; }
+.features, #install { overflow-wrap: anywhere; }
+@media (min-width: 721px) {
+  .hero p { max-width: min(55%, 620px); }
+  :lang(pl) h1 { font-size: min(5.5vw, 82px); }
+}
+@media (max-width: 950px) {
+  nav { gap: 16px; }
+  .features > div { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .language span, .language svg:first-child { display: none; }
+  .language b { display: inline; }
+  nav a:first-child { font-size: 0; gap: 0; }
+
+  .features { width: 92%; }
+}
+@media (max-width: 720px) {
+  :lang(pl) h1 { font-size: 10vw; }
+}
+@media (max-width: 570px) {
+  nav { gap: 10px; }
+  nav a:first-child { display: none; }
+  .features > div { grid-template-columns: 1fr; gap: 12px; }
+  .features article { padding: 21px; }
+  .features h3 { margin: 0 0 9px 36px; }
+  .features article svg { float: left; width: 24px; height: 24px; }
+}
+@media (max-width: 460px) {
+  nav a:last-child { font-size: 0; gap: 0; padding: 9px; }
+  nav a:last-child svg { display: block; width: 17px; height: 17px; }
 }

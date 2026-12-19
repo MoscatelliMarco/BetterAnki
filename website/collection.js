@@ -69,16 +69,16 @@ function readLocal(key) {
   try { return localStorage.getItem(key); } catch { return null; }
 }
 let collection = JSON.parse(readLocal(storageKey)) || sampleCollection();
+let languageChoice = savedLanguage();
 const systemTheme = matchMedia("(prefers-color-scheme: dark)");
 function browserPrefs() {
   const settings = { ...catalog.defaults, ...collection.settings };
-  const languages = ["en", "it", "es", "fr", "pt", "de", "hu", "pl"];
-  const language = settings.language === "auto" ? navigator.language.slice(0, 2) : settings.language;
-  const lang = languages.includes(language) ? language : "en";
+  settings.language = languageChoice;
+  const lang = preferredLanguage(languageChoice);
   const theme = readLocal("betteranki-theme") || "system";
   const dark = theme === "system" ? systemTheme.matches : theme === "dark";
   const facts = catalog.facts.map((translations, id) => {
-    const text = translations[languages.indexOf(lang)] || translations[0];
+    const text = translations[Object.keys(languages).indexOf(lang)] || translations[0];
     return { id, alpha: 1, text, preview: text };
   });
   const tools = catalog.tools.map(tool => ({ ...tool, enabled: settings.permissions[tool.name] ?? tool.read }));

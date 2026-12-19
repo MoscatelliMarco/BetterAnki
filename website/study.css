@@ -1,5 +1,22 @@
 [data-native="browser"], [data-native="add"], [data-native="import"], [data-copy-mcp] { display: none; }
 .webPin { margin-top: 20px; padding: 12px; background: var(--tint); }
+#swiss .returnDemo {
+  position: fixed;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  right: max(14px, env(safe-area-inset-right));
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  color: var(--fg);
+  background: var(--cardbg);
+  border: 1px solid var(--rule);
+  box-shadow: 0 3px 14px #0002;
+}
+#swiss .returnDemo:hover { color: var(--hot); }
+#swiss:has(.returnDemo) .webAnswers { padding-bottom: 64px; }
 .webReview {
   width: min(936px, 94%);
   margin: auto;

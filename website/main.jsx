@@ -8,6 +8,7 @@ import {
   useSearchParams
 } from "react-router";
 import {
+  Globe, ChevronDown, Pin, ChartColumn, Keyboard, Search, MessagesSquare, Plug,
   ArrowDown,
   ArrowUpRight,
   Check,
@@ -16,6 +17,8 @@ import {
   Moon,
   Sun
 } from "lucide-react";
+import { languages, preferredLanguage, savedLanguage, saveLanguage, languageKey } from "./languages";
+import { copy } from "./copy";
 import "./style.css";
 
 
@@ -23,12 +26,12 @@ const code = "1458682785";
 const anki = "https://ankiweb.net/shared/info/" + code;
 const github = "https://github.com/MoscatelliMarco/BetterAnki";
 
-function CopyCode() {
+function CopyCode({ c }) {
   const [status, setStatus] = useState("");
   async function copy() {
     try {
       await navigator.clipboard.writeText(code);
-      setStatus("Copied!");
+      setStatus(true);
     } catch {
       setStatus(code);
     }
@@ -36,8 +39,8 @@ function CopyCode() {
   }
   return (
     <button className="button copy" onClick={copy} aria-live="polite">
-      {status === "Copied!" ? <Check /> : <Copy />}
-      {status || "Copy add-on code"}
+      {status === true ? <Check /> : <Copy />}
+      {status === true ? c.copied : status || c.code}
     </button>
   );
 }
@@ -89,23 +92,41 @@ function Cards({ side }) {
   );
 }
 
-function Preview({ theme, toggleTheme }) {
+function Features({ c }) {
+  const icons = [Pin, ChartColumn, Keyboard, Search, MessagesSquare, Plug];
+  return <section className="features" aria-labelledby="features-title">
+    <h2 id="features-title">{c.features}<span>.</span></h2>
+    <div>{c.items.map(([title, detail], index) => {
+      const Icon = icons[index];
+      return <article key={index}><Icon aria-hidden="true" />
+        <h3>{title}</h3><p>{detail}</p>
+      </article>;
+    })}</div>
+  </section>;
+}
+
+function Preview({ theme, toggleTheme, c, choice }) {
   const [params] = useSearchParams();
   const view = params.get("view") || "decks";
   const src = "/study.html?view=" + encodeURIComponent(view);
   const frame = React.useRef(null);
+  React.useLayoutEffect(() => {
+    if (location.hash === "#demo") document.getElementById("demo").scrollIntoView();
+  }, []);
   React.useEffect(() => {
     frame.current.contentWindow.postMessage({ theme }, location.origin);
   }, [theme]);
+  const sendLanguage = () => frame.current.contentWindow.postMessage({ language: choice }, location.origin);
+  React.useEffect(() => { sendLanguage(); }, [choice]);
   return (
-    <section className="preview" aria-label="BetterAnki">
+    <section id="demo" className="preview" aria-label="BetterAnki">
       <div className="study-tools">
-        <span>Sample decks · Progress saved in this browser</span>
-        <a href={src}>Open full screen <ArrowUpRight /></a>
+        <span>{c.demo}</span>
+        <a href={src}>{c.full} <ArrowUpRight /></a>
       </div>
-      <iframe ref={frame} className="window" title="Study with BetterAnki" src={src} />
+      <iframe ref={frame} className="window" title={c.demo} onLoad={sendLanguage} src={src} />
       <button className="preview-theme" onClick={toggleTheme}>
-        Check BetterAnki in {theme === "dark" ? "light" : "dark"} mode
+        {theme === "dark" ? c.light : c.dark}
       </button>
     </section>
   );
@@ -132,7 +153,32 @@ function App() {
     };
   }, [root]);
   const nextTheme = theme === "dark" ? "light" : "dark";
-  const label = `Switch to ${nextTheme} mode`;
+  const [choice, setChoice] = useState(savedLanguage);
+  const lang = preferredLanguage(choice);
+  const c = copy[lang];
+  const label = c[nextTheme];
+  React.useLayoutEffect(() => {
+    root.lang = lang;
+    document.title = "BetterAnki — Anki, " + c.hero;
+    document.querySelector('meta[name="description"]').content = c.intro;
+  }, [lang, c]);
+  React.useEffect(() => {
+    const refresh = event => {
+      if (event.key === languageKey || event.type === "pageshow") setChoice(savedLanguage());
+    };
+    const receive = event => {
+      if (event.origin === location.origin && event.source === document.querySelector(".window")?.contentWindow &&
+          (event.data?.language === "auto" || Object.hasOwn(languages, event.data?.language))) setChoice(event.data.language);
+    };
+    window.addEventListener("message", receive);
+    window.addEventListener("pageshow", refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener("message", receive);
+      window.removeEventListener("pageshow", refresh);
+      window.removeEventListener("storage", refresh);
+    };
+  }, []);
   function toggleTheme() {
     root.dataset.preference = nextTheme;
     window.applyTheme();
@@ -158,6 +204,16 @@ function App() {
             </svg>
             GitHub
           </a>
+          <label className="language">
+            <Globe /><span>{languages[lang]}</span><b>{lang.toUpperCase()}</b><ChevronDown />
+            <select aria-label={c.language} value={lang} onChange={event => {
+              saveLanguage(event.target.value);
+              setChoice(event.target.value);
+            }}>
+              {Object.entries(languages).map(([id, name]) =>
+                <option key={id} lang={id} value={id}>{name}</option>)}
+            </select>
+          </label>
           <button
             className="theme-toggle"
             title={label}
@@ -167,7 +223,7 @@ function App() {
             {theme === "dark" ? <Sun /> : <Moon />}
           </button>
           <a href="#install">
-            How to install <ArrowDown />
+            {c.install} <ArrowDown />
           </a>
         </nav>
       </header>
@@ -176,11 +232,10 @@ function App() {
           <Cards side="left" />
           <Cards side="right" />
           <h1>
-            Anki, <em>redesigned.</em>
+            Anki, <em>{c.hero}</em>
           </h1>
           <p>
-            A fresh look for Anki Desktop. Same cards, same schedule,
-            <br className="wide" /> a cleaner way to study.
+            {c.intro}
           </p>
           <div className="actions">
             <a
@@ -190,33 +245,34 @@ function App() {
               rel="noopener noreferrer"
             >
               <Download />
-              Get on AnkiWeb
+              {c.get}
             </a>
-            <CopyCode />
+            <CopyCode c={c} />
           </div>
         </section>
-        <Preview theme={theme} toggleTheme={toggleTheme} />
+        <Preview theme={theme} toggleTheme={toggleTheme} c={c} choice={choice} />
+        <Features c={c} />
         <section id="install">
           <h2>
-            How to install<span>.</span>
+            {c.install}<span>.</span>
           </h2>
-          <p>For Anki Desktop 26.05 or later (Qt 6).</p>
+          <p>{c.requires}</p>
           <ol>
             <li>
-              In Anki, open <b>Tools → Add-ons → Get Add-ons</b>.
+              {c.open} <b>{c.menu}</b>.
             </li>
             <li>
-              Paste <b>{code}</b> and click <b>OK</b>. <CopyCode />
+              {c.paste} <b>{code}</b> {c.ok} <b>OK</b>. <CopyCode c={c} />
             </li>
-            <li>Restart Anki to use BetterAnki.</li>
+            <li>{c.restart}</li>
           </ol>
           <a href={anki} target="_blank" rel="noopener noreferrer">
-            View on AnkiWeb <ArrowUpRight />
+            {c.view} <ArrowUpRight />
           </a>
         </section>
       </main>
       <footer>
-        Made with ❤️ by{" "}
+        {c.made}{" "}
         <a
           href="https://marcomoscatelli.com/"
           target="_blank"

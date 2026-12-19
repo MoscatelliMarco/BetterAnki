@@ -3,7 +3,7 @@ function saveCollection() {
   try {
     localStorage.setItem(storageKey, JSON.stringify(collection));
   } catch {
-    toast("Browser storage unavailable. Changes are temporary.", true);
+    toast(demoText("Browser storage unavailable. Changes are temporary."), true);
   }
 }
 function refreshCollection() {
@@ -19,6 +19,9 @@ function refreshPreferences() {
 function updateIcon() {
   const name = prefs.icon === "match" ? (prefs.dark ? "dark" : "light") : prefs.icon;
   document.querySelector('link[rel="icon"]').href = prefs.icons[name];
+  document.title = "BetterAnki · " + t("Study");
+  const exit = $(".returnDemo");
+  if (exit) exit.ariaLabel = exit.dataset.info = catalog.exitLabels[prefs.lang];
 }
 function plain(html) {
   return previewTree(html).textContent.trim();
@@ -138,6 +141,11 @@ function webAction(action, p) {
       settings.permissions[p.name] = p.value;
       return refreshPreferences();
     case "pref":
+      if (p.name === "language") {
+        languageChoice = p.value;
+        saveLanguage(languageChoice);
+        if (parent !== window) parent.postMessage({ language: languageChoice }, location.origin);
+      }
       if (p.name === "theme") {
         localStorage.setItem("betteranki-theme", p.value);
         window.parent.postMessage({ preference: p.value }, location.origin);
@@ -246,10 +254,6 @@ function exitReview() {
   render();
 }
 document.addEventListener("click", event => {
-  if (window.frameElement && event.target.closest("button")) {
-    const rect = window.frameElement.getBoundingClientRect();
-    if (rect.top < 0 || rect.bottom > parent.innerHeight) window.frameElement.scrollIntoView({ block: "center" });
-  }
   if (!session) return;
   const button = event.target.closest("button");
   if (!button) return;
@@ -273,21 +277,37 @@ document.addEventListener("keydown", event => {
   else rateCard(answerActions.indexOf(action));
 }, true);
 
-function applyBrowserTheme() {
+function applyBrowserPreferences() {
   const next = browserPrefs();
   if (session) {
+    const changed = prefs.lang !== next.lang;
     prefs = next;
     theme();
+    if (changed) {
+      const start = session.start;
+      drawReview(session.revealed);
+      session.start = start;
+    }
   } else window.BA.settings(next);
   updateIcon();
 }
 window.addEventListener("message", event => {
-  if (event.origin === location.origin && event.source === parent && event.data?.theme) applyBrowserTheme();
+  if (event.origin !== location.origin || event.source !== parent) return;
+  const choice = event.data?.language;
+  if (choice !== languageChoice && (choice === "auto" || Object.hasOwn(languages, choice))) {
+    languageChoice = choice;
+    applyBrowserPreferences();
+  }
+  if (event.data?.theme) applyBrowserPreferences();
 });
-systemTheme.addEventListener("change", applyBrowserTheme);
+systemTheme.addEventListener("change", applyBrowserPreferences);
 window.addEventListener("storage", event => {
+  if (event.key === languageKey) {
+    languageChoice = savedLanguage();
+    applyBrowserPreferences();
+  }
   if (event.key === "betteranki-theme") {
-    applyBrowserTheme();
+    applyBrowserPreferences();
     if (parent !== window) parent.postMessage({ preference: prefs.theme }, location.origin);
   }
   if (event.key === storageKey && event.newValue) {
@@ -304,6 +324,12 @@ window.addEventListener("focus", updateDueCards);
 setInterval(updateDueCards, 30000);
 updateIcon();
 window.BA.update(snapshot());
+if (window === window.top) {
+  $("#swiss").insertAdjacentHTML("beforeend", `<a class="returnDemo" href="/#demo" data-info="${catalog.exitLabels[prefs.lang]}" aria-label="${catalog.exitLabels[prefs.lang]}">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M4 10h6V4m10 10h-6v6M3 3l7 7m11 11-7-7"/>
+    </svg></a>`);
+}
 const initialView = new URLSearchParams(location.search).get("view");
 if (initialView === "review") study("auto");
 else if (["stats", "browse", "add", "settings"].includes(initialView)) navigate(initialView[0].toUpperCase() + initialView.slice(1));
