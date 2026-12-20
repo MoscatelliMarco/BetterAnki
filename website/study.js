@@ -239,16 +239,18 @@ function drawReview(reveal = false) {
   controls.innerHTML = '<span class="webRemaining">' + counts.join(" · ") + '</span>';
   if (!reveal) controls.innerHTML += '<button data-reveal>' + t("Show answer") + '</button>';
   else intervals(card).forEach((ms, index) => {
+    const label = reviewRatings()[index];
+    if (!label) return;
     const interval = ms >= dayMs ? ms / dayMs + "d" : ms / 60000 + "m";
     const button = document.createElement("button");
     button.dataset.rating = index;
     button.dataset.info = prefs.keys[answerActions[index]].map(keyLabel).join(" / ");
-    button.innerHTML = ratings()[index] + "<small>" + interval + "</small>";
+    button.innerHTML = label + "<small>" + interval + "</small>";
     controls.append(button);
   });
 }
 function rateCard(rating) {
-  if (!session.revealed) return;
+  if (!session.revealed || !reviewRatings()[rating]) return;
   const card = session.queue.shift();
   const delay = intervals(card)[rating];
   const kind = card.state === "New" ? "new" : card.state === "Review" ? "reviews" : card.lapsed ? "relearning" : "learning";

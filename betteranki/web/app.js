@@ -210,6 +210,9 @@ function settings() {
    pinnedSetting(label) :
    `<label class="prefToggle"><span>${t(label)}</span><input type="checkbox" role="switch" data-toggle-pref="${key}" ${prefs[key] ? "checked" : ""}></label>`
  ).join("")}
+ <div class="prefToggle"><span><label for="passFail">${t("Pass or fail")}</label>
+   ${infoButton("Each flashcard has only two answers. Fail counts as Again and Pass counts as Good.")}</span>
+   <input id="passFail" type="checkbox" role="switch" data-toggle-pref="passFail" ${prefs.passFail ? "checked" : ""}></div>
  ${lookupSettings()}
  </div><div ${hidden("MCP server")}>${mcpSettings()}</div>
  <div ${hidden("Shortcuts")}>${category === "Shortcuts" ? keySettings() : ""}</div>

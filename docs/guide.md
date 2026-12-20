@@ -30,6 +30,8 @@ Web searches send the selection or just the question. LLM drafts focus on any se
 
 **Settings → Shortcuts** accepts two bindings per action. Select a slot and press a key combination, Backspace to clear, or Esc to cancel. Choose a deck to bind a shortcut that starts it directly. Use **Tab+Enter** to study from All decks, **⌘D** to find a deck, **⌘S** to sync and **⌘[** to go back. Windows uses Ctrl in place of ⌘. During review, Space or Enter reveals the answer. Keys 1–4 rate it from Again to Easy, and Space also rates it Good.
 
+**Settings → Study → Pass or fail** is off by default. Turn it on to hide Hard and Easy. Fail uses Again (1) and Pass uses Good (3 or Space). Both keep their original intervals and any custom shortcuts.
+
 The overview groups relearning cards with Learning. Retention covers all recorded answers with a previous interval of at least one day. Toughest cards uses the same ranking as Browse. Finished today counts distinct cards studied today whose next step falls on a later study day.
 
 Turn on **Show XP and daily challenges** in Settings to see your rank and today’s challenge on Decks and Statistics. Click your rank for lifetime XP by source. Click the daily challenge to browse past results, including missed days, back to your first recorded study day. Scrolling loads 14 days at a time. A new card earns 3 XP on its first learning answer. Scheduled reviews earn 2 XP, and further learning and relearning steps earn 1 XP each. Every rating counts equally. Scout starts at level 0. Levels 1, 2 and 3 require 100, 400 and 900 XP. Browse all 25 ranks in the XP breakdown. Your portrait and title change every five levels through level 120.

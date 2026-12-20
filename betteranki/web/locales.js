@@ -1,5 +1,9 @@
 const translations = {
   es: {
+    "Pass or fail": "Acierto o fallo",
+    "Fail": "Fallo",
+    "Pass": "Acierto",
+    "Each flashcard has only two answers. Fail counts as Again and Pass counts as Good.": "Cada tarjeta tiene solo dos respuestas. Fallo equivale a «Otra vez» y Acierto a «Bien».",
     "General": "General",
     "Shortcuts": "Atajos",
     "Show pinned decks": "Mostrar mazos fijados",
@@ -279,6 +283,10 @@ const translations = {
     Strikethrough: "Tachado"
   },
   fr: {
+    "Pass or fail": "Réussite ou échec",
+    "Fail": "Échec",
+    "Pass": "Réussite",
+    "Each flashcard has only two answers. Fail counts as Again and Pass counts as Good.": "Chaque carte a deux réponses possibles. Échec équivaut à « À revoir » et Réussite à « Correct ».",
     "General": "Général",
     "Shortcuts": "Raccourcis",
     "Show pinned decks": "Afficher les paquets épinglés",
@@ -558,6 +566,10 @@ const translations = {
     Strikethrough: "Barré"
   },
   pt: {
+    "Pass or fail": "Acerto ou erro",
+    "Fail": "Erro",
+    "Pass": "Acerto",
+    "Each flashcard has only two answers. Fail counts as Again and Pass counts as Good.": "Cada cartão tem apenas duas respostas. Erro equivale a «Outra vez» e Acerto a «Bom».",
     "General": "Geral",
     "Shortcuts": "Atalhos",
     "Show pinned decks": "Mostrar baralhos fixados",
@@ -837,6 +849,10 @@ const translations = {
     "Strikethrough": "Tachado"
   },
   de: {
+    "Pass or fail": "Bestanden oder nicht bestanden",
+    "Fail": "Nicht bestanden",
+    "Pass": "Bestanden",
+    "Each flashcard has only two answers. Fail counts as Again and Pass counts as Good.": "Jede Karte hat nur zwei Antworten. „Nicht bestanden“ entspricht „Nochmal“ und „Bestanden“ entspricht „Gut“.",
     "General": "Allgemein",
     "Shortcuts": "Tastenkürzel",
     "Show pinned decks": "Angeheftete Stapel anzeigen",
@@ -1116,6 +1132,10 @@ const translations = {
     Strikethrough: "Durchgestrichen"
   },
   hu: {
+    "Pass or fail": "Sikerült vagy nem sikerült",
+    "Fail": "Nem sikerült",
+    "Pass": "Sikerült",
+    "Each flashcard has only two answers. Fail counts as Again and Pass counts as Good.": "Minden kártyához két válasz tartozik. A „Nem sikerült” az „Újra”, a „Sikerült” a „Jó” értékelésnek felel meg.",
     "General": "Általános",
     "Shortcuts": "Gyorsbillentyűk",
     "Show pinned decks": "Rögzített paklik megjelenítése",
@@ -1395,6 +1415,10 @@ const translations = {
     "Strikethrough": "Áthúzás"
   },
   pl: {
+    "Pass or fail": "Zaliczone lub niezaliczone",
+    "Fail": "Niezaliczone",
+    "Pass": "Zaliczone",
+    "Each flashcard has only two answers. Fail counts as Again and Pass counts as Good.": "Każda karta ma tylko dwie odpowiedzi. Niezaliczone odpowiada ocenie „Jeszcze raz”, a Zaliczone ocenie „Dobra”.",
     "General": "Ogólne",
     "Shortcuts": "Skróty",
     "Show pinned decks": "Pokaż przypięte talie",

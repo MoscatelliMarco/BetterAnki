@@ -6,6 +6,10 @@ const esc = v =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 const italian = {
+  "Pass or fail": "Promossa o bocciata",
+  "Fail": "Bocciata",
+  "Pass": "Promossa",
+  "Each flashcard has only two answers. Fail counts as Again and Pass counts as Good.": "Ogni carta ha solo due risposte. Bocciata equivale a «Di nuovo» e Promossa a «Bene».",
   "General": "Generali",
   "Shortcuts": "Scorciatoie",
   "Show pinned decks": "Mostra mazzi fissati",
@@ -288,6 +292,8 @@ const t = s => (prefs.it ? italian : translations[prefs.lang])?.[s] ?? s;
 const locale = () => ({ en: "en-GB", pt: "pt-BR" }[prefs.lang] ?? prefs.lang);
 const fmt = n => n.toLocaleString(locale());
 const ratings = () => ["Again", "Hard", "Good", "Easy"].map(t);
+// Preserve the scheduler's rating indices and the four categories in statistics.
+const reviewRatings = () => prefs.passFail ? [t("Fail"), null, t("Pass"), null] : ratings();
 const singularCount = n => n === 1 || (n === 0 && prefs.lang === "fr");
 const dayCount = n => fmt(n) + " " + t(singularCount(n) ? "day" : "days");
 function nav(active) {

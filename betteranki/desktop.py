@@ -80,6 +80,7 @@ DEFAULTS = {
     "showRecents": (True, False),
     "showRemaining": ("hover", "never", "always"),
     "hideStudyNav": (False, True),
+    "passFail": (False, True),
     "autoSyncMinutes": ("never", "5", "15", "60"),
     "theme": ("system", "dark", "light"),
     "accent": tuple(PALETTES),
@@ -283,6 +284,7 @@ class BetterAnki(QObject):
         gui_hooks.webview_will_set_content.append(self.decorate)
         gui_hooks.webview_did_receive_js_message.append(self.nav_command)
         gui_hooks.reviewer_did_show_question.append(self.question)
+        gui_hooks.reviewer_will_answer_card.append(self.check_rating)
         gui_hooks.webview_will_show_context_menu.append(self.lookup_menu)
         gui_hooks.card_will_show.append(self.card_html)
         gui_hooks.deck_browser_did_render.append(self.deck_rendered)
@@ -773,7 +775,8 @@ class BetterAnki(QObject):
                     document.documentElement.style.setProperty("--ba-accent", {js(review_color)});
                 """)
             mw.bottomWeb.eval(
-                f"document.body.dataset.remaining = {js(p['showRemaining'])}"
+                f"document.body.dataset.remaining = {js(p['showRemaining'])};"
+                f"window.baPassFail?.({js(p['passFail'])})"
             )
 
     def tone(self):
@@ -1498,6 +1501,12 @@ class BetterAnki(QObject):
                 });
             });</script>"""
         return html
+
+    def check_rating(self, result, reviewer, card):
+        _, ease = result
+        if self.open and self.conf.get("passFail") and ease not in (1, 3):
+            return False, ease
+        return result
 
     def question(self, card):
         path = mw.col.decks.name(card.odid or card.did).split("::")

@@ -10,6 +10,7 @@
   "showRecents": true,
   "showRemaining": "hover",
   "hideStudyNav": false,
+  "passFail": false,
   "autoSyncMinutes": "never",
   "github": ""
 }

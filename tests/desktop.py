@@ -406,7 +406,17 @@ def check_preferences(addon):
     click(".brand")
     click("[data-remove-key]")
     click("[data-category=Study]")
-    assert js("document.querySelectorAll('.prefToggle [role=switch][data-toggle-pref]').length === 8")
+    assert js("document.querySelectorAll('.prefToggle [role=switch][data-toggle-pref]').length === 9")
+    heights = js("""Array.from(document.querySelectorAll('.prefToggle [data-toggle-pref]'),
+        input => input.closest('.prefToggle').getBoundingClientRect().height)""")
+    assert len(set(heights)) == 1, heights
+    assert not js("document.querySelector('#passFail').checked")
+    pass_fail_hint = "document.querySelector('label[for=passFail] + .infoButton').dataset.info"
+    assert "two answers" in js(pass_fail_hint)
+    click("#passFail")
+    assert addon.conf["passFail"] is True
+    assert "two answers" in js(pass_fail_hint)
+    click("#passFail")
     shot("study-settings")
     click("[data-toggle-pref=showPinned]")
     click("[data-close-settings]")
@@ -1686,8 +1696,19 @@ def check():
             && centered(label) && centered(interval)
             && Math.abs(label.top + interval.bottom - box.top - box.bottom) <= 2;
     })""", mw.bottomWeb) == [True] * 4
+    addon.conf["passFail"] = True
+    addon.appearance()
+    visible_ratings = """Array.from(document.querySelectorAll('[data-ease]'))
+        .filter(b => b.offsetWidth).map(b => [b.dataset.ease, b.firstChild.nodeValue])"""
+    assert js(visible_ratings, mw.bottomWeb) == [["1", "Fail"], ["3", "Pass"]]
+    for ease in (2, 4):
+        mw.reviewer._answerCard(ease)
+        assert mw.reviewer.state == "answer"
     review_space()
     assert mw.col.db.scalar("select count(*) from revlog") == 1
+    assert mw.col.db.scalar("select ease from revlog") == 3
+    addon.conf["passFail"] = False
+    addon.appearance()
     from threading import Event
     from unittest.mock import patch
 

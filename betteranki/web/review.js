@@ -23,9 +23,10 @@ function updateButtons() {
       window.baCounts(parts.map(part => part.textContent), parts.findIndex(part => part.querySelector("u")));
   }
   const buttons = middle.querySelectorAll("button[data-ease]");
-  const labels = ratings();
+  const labels = reviewRatings();
   if (buttons.length < 4) labels.splice(1, 1);
   buttons.forEach((button, i) => {
+    button.closest("td").style.display = labels[i] ? "" : "none";
     if (labels[i]) button.firstChild.nodeValue = labels[i];
     const action = ["again", "hard", "good", "easy"][Number(button.dataset.ease)-1];
     const keys = prefs.keys[action] || [];
@@ -33,5 +34,9 @@ function updateButtons() {
     button.dataset.info = keys.map(keyLabel).join(" / ");
   });
 }
+window.baPassFail = enabled => {
+  prefs.passFail = enabled;
+  updateButtons();
+};
 new MutationObserver(updateButtons).observe(middle, { childList: true, subtree: true });
 updateButtons();

@@ -1647,6 +1647,11 @@ button:disabled {
   align-items: center;
   gap: 8px;
 }
+#swiss .prefToggle .infoButton {
+  font-size: 14px;
+  line-height: 20px;
+  padding-block: 0;
+}
 .mcpTool > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .mcpTool b { font-size: 15px; font-weight: 500; }
 .mcpTool small { display: block; color: var(--sub); line-height: 1.5; margin-top: 3px; }
@@ -1941,6 +1946,7 @@ button:disabled {
 .pinActions [data-providers] svg { flex-shrink: 0; }
 .pinActions { display: flex; align-items: center; gap: 10px; }
 .pinActions button, .pinRow button { color: var(--sub); padding: 5px; }
+.pinActions button { min-height: 20px; padding-block: 0; }
 .pinActions svg, .pinRow svg { width: 16px; height: 16px; }
 .pinActions [aria-expanded] svg { transition: transform 200ms ease; }
 .pinActions [aria-expanded=true] svg { transform: rotate(180deg); }

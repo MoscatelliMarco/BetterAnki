@@ -72,13 +72,15 @@ function keyCaps(binding) {
 }
 function bindingRow(name) {
   const keys = prefs.keys[name];
-  const label = esc(actionName(name));
+  const rating = prefs.passFail && {again:"Fail", good:"Pass"}[name];
+  const label = esc(rating ? t(rating) : actionName(name));
   return `<div class="binding"><span>${label}</span>${[0, 1].map(i =>
     `<button data-record="${name}" data-slot="${i}" aria-label="${label} · ${i+1}">${keyCaps(keys[i])}</button>`
   ).join("")}${name.startsWith("deck:") ? `<button data-remove-key="${name}" aria-label="${t("Remove")}">${ic("close")}</button>` : ""}</div>`;
 }
 function keySettings() {
-  return `${Object.keys(keyActions).map(bindingRow).join("")}
+  const actions = Object.keys(keyActions).filter(name => !prefs.passFail || !["hard", "easy"].includes(name));
+  return `${actions.map(bindingRow).join("")}
     ${lookupKeys()}
     <div class="line"><h3>${t("Study a specific deck")}</h3>
     <button data-picker="binding">${ic("plus")}${t("Choose deck")}</button></div>
