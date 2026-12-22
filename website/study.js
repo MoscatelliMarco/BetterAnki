@@ -221,9 +221,12 @@ function drawReview(reveal = false) {
   trail.textContent = leafName.length > 20 ? leafName.slice(0, 20) + "…" : leafName;
   trail.dataset.deckTip = deckName;
   trail.tabIndex = 0;
+  if (prefs.hideStudyNav) trail.insertAdjacentHTML("afterend",
+    `<button data-view="Settings" aria-label="${t("Settings")}">${ic("settings")}</button>`);
   const article = $(".webReview article");
   const controls = $(".webAnswers");
   if (!card) {
+    companion.review(false);
     article.textContent = t("No cards due");
     const earned = browserXP().total - data.xp?.total;
     if (earned > 0) article.append(document.createElement("br"), "+" + fmt(earned) + " XP");
@@ -248,9 +251,11 @@ function drawReview(reveal = false) {
     button.innerHTML = label + "<small>" + interval + "</small>";
     controls.append(button);
   });
+  companion.review(true);
 }
 function rateCard(rating) {
   if (!session.revealed || !reviewRatings()[rating]) return;
+  companion.rate(rating + 1);
   const card = session.queue.shift();
   const delay = intervals(card)[rating];
   const kind = card.state === "New" ? "new" : card.state === "Review" ? "reviews" : card.lapsed ? "relearning" : "learning";
@@ -270,17 +275,32 @@ function rateCard(rating) {
   drawReview();
 }
 function exitReview() {
+  companion.review(false);
   dismissLookupMenu();
   session = null;
+  $(".webReview")?.remove();
   $(".nav").hidden = false;
   window.BA.update(snapshot());
   render();
 }
 document.addEventListener("click", event => {
-  if (!session) return;
+  if (!session || $("#preferences")?.open) return;
   const button = event.target.closest("button");
   if (!button) return;
   if (button.closest(".lookupMenu, .lookupPane, .lookupTrigger")) return;
+  if (button.dataset.view === "Settings") {
+    event.stopImmediatePropagation();
+    category = "Study";
+    openSettings();
+    $("#preferences").addEventListener("close", () => {
+      if (!session) return;
+      const start = session.start;
+      updateNav("Decks", streak, busy);
+      drawReview(session.revealed);
+      session.start = start;
+    }, {once:true});
+    return;
+  }
   if (button.closest(".nav")) return exitReview();
   event.stopImmediatePropagation();
   if (button.hasAttribute("data-exit")) exitReview();
@@ -288,7 +308,7 @@ document.addEventListener("click", event => {
   else if (button.hasAttribute("data-rating")) rateCard(+button.dataset.rating);
 }, true);
 document.addEventListener("keydown", event => {
-  if (!session) return;
+  if (!session || $("#preferences")?.open) return;
   if (event.key !== "Escape" && event.target.closest(".lookupPane, .lookupMenu")) return;
   event.stopImmediatePropagation();
   const key = chord(event);
@@ -305,7 +325,7 @@ document.addEventListener("keydown", event => {
 
 function applyBrowserPreferences() {
   const next = browserPrefs();
-  if (session) {
+  if (session && !$("#preferences")?.open) {
     const changed = prefs.lang !== next.lang;
     prefs = next;
     theme();

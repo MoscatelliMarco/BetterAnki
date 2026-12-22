@@ -120,6 +120,7 @@ function demoBindings(settings) {
 function browserPrefs() {
   const settings = { ...catalog.defaults, webSearch: true, engine: "Google", askAI: true,
     alsoChatGPT: true, ...collection.settings };
+  if (!collection.settings.petPages && collection.settings.petEverywhere) settings.petPages = "all";
   settings.accent = accentChoice;
   settings.keys = demoBindings(settings);
   settings.keyChanges = [...(collection.settings.keyChanges || [])];

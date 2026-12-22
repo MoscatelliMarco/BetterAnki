@@ -198,7 +198,8 @@ function settings() {
          ${prefs.browser && k === "autoSyncMinutes" ? '<p class="muted">AnkiWeb sync requires Anki Desktop. This choice is saved locally.</p>' : ""}</section>`
    );
   return `<div ${hidden("General")}>${sections.slice(0, 4).join("")}</div>
- <div ${hidden("Study")}>${sections.slice(4).join("")}
+ <div ${hidden("Study")}>
+ ${sections.slice(4).join("")}
  ${[
    ["showXP", "Show XP and daily challenges"],
    ["showFacts", "Show fun facts"],
@@ -213,6 +214,7 @@ function settings() {
  <div class="prefToggle"><span><label for="passFail">${t("Pass or fail")}</label>
    ${infoButton("Each flashcard has only two answers. Fail counts as Again and Pass counts as Good.")}</span>
    <input id="passFail" type="checkbox" role="switch" data-toggle-pref="passFail" ${prefs.passFail ? "checked" : ""}></div>
+ ${petSettings()}
  ${lookupSettings()}
  </div><div ${hidden("MCP server")}>${mcpSettings()}</div>
  <div ${hidden("Shortcuts")}>${category === "Shortcuts" ? keySettings() : ""}</div>
@@ -222,6 +224,7 @@ function settings() {
 function render(preserve = false, prepared = null) {
   hideDay();
   if (!data) return;
+  if (prefs.browser && $(".webReview")) return;
   const y = preserve ? $(".screen")?.scrollTop : 0;
   const html = prepared || { Decks: home, Deck: deckPage, Stats: details, Browse: browserPage, Add: addPage }[
     screen
@@ -234,6 +237,7 @@ function render(preserve = false, prepared = null) {
   else $(".screen").innerHTML = html;
   theme();
   $(".screen").scrollTop = y || 0;
+  companion.layout();
   if (screen === "Browse" && !prepared) {
     drawResults();
     drawEditor();
@@ -269,7 +273,7 @@ function rememberPage() {
 }
 function goBack() {
   if ($("#popup")?.open) return $("#popup").close();
-  if ($("#preferences")?.open) return $("#preferences").close();
+  if ($("#preferences")?.open) return closeSettings();
   if (screen === "Browse" && narrowBrowse.matches && mobilePanel !== "list") {
     if (canLeave()) showPanel("list");
     return;
@@ -350,7 +354,7 @@ async function study(id) {
   }
   starting = true;
   try {
-    await rpc("study", { id });
+    await rpc("study", { id, petPose: companion.pose() });
   } finally {
     starting = false;
   }
@@ -361,6 +365,8 @@ document.addEventListener("change", e => {
     return;
   }
   const key = e.target.dataset.togglePref;
+  if (key === "petSounds" && e.target.checked) petAudio.unlock();
+  if (key === "showPet" && e.target.checked) expandedProviders.add(key);
   if (key === "showPinned" && !e.target.checked) pinsExpanded = false;
   if (key) rpc("pref", { name: key, value: e.target.checked });
 });
@@ -369,7 +375,7 @@ async function click(e) {
     d = el?.dataset;
   if (!e.target.closest(".dropdown")) closeMenus();
   if (!el) {
-    if (e.target === $("#preferences")) $("#preferences").close();
+    if (e.target === $("#preferences")) closeSettings();
     else if (e.target === $("#popup")) $("#popup").close();
     else
       e.target
@@ -378,7 +384,7 @@ async function click(e) {
         .click();
     return;
   }
-  if ("closeSettings" in d) return $("#preferences").close();
+  if ("closeSettings" in d) return closeSettings();
   if ("checkShortcuts" in d) return checkShortcuts();
   if (d.category) {
     category = d.category;
@@ -632,14 +638,28 @@ document.addEventListener("keydown", e => {
   const target = { d: "Decks", a: "Add", b: "Browse", t: "Stats", Escape: "Decks" }[e.key];
   if (target) navigate(target);
 });
+const companion = studyPet(false, {startup:true});
 window.BA = {
+  petSound: petAudio.play,
+  petPose: companion.pose,
+  restorePet: companion.restore,
   studyDeck(id) {
     if (decks.has(id)) study(id);
     else toast(t("Deck not found."), true);
   },
   reviewStarted() {
+    if (!prefs.browser) {
+      $("#swiss").classList.add("nativeStudy");
+      companion.suspend();
+    }
     backStack.length = 0;
     if (screen !== "Decks") navigate("Decks", true);
+  },
+  present(scene) {
+    // Reveal the prepared page and the current pet in the same browser paint.
+    if (!$("#swiss").classList.contains("nativeStudy")) return;
+    $("#swiss").classList.remove("nativeStudy");
+    companion.resumeScene(scene || {});
   },
   mcpUsage(counts) {
     prefs.mcp.counts = counts;
@@ -682,11 +702,15 @@ window.BA = {
     }
   },
   settings(p) {
+    const soundEnabled = p.petSounds && !prefs.petSounds;
     const previous = prefs.keyChanges?.length || 0;
     const changed = category === "Study" && $("#preferences")?.open && p.keyChanges?.length > previous;
     if (changed) shortcutNotice = p.keyChanges;
     const reload = prefs.lang !== p.lang || prefs.showFacts !== p.showFacts;
     prefs = p;
+    if (!p.petSounds || !p.showPet) petAudio.stop();
+    else if (soundEnabled) petAudio.play([p.pet,"pat"]);
+    companion.refresh();
     if (reload) {
       facts = prefs.facts || [];
       currentFact = null;
@@ -699,16 +723,23 @@ window.BA = {
     } else if (!dirty && !saving) render(true);
   },
   navigate: name => navigate(name),
-  async prepare({ target, token }) {
+  endOverlay() {
+    if (!$("#swiss").classList.contains("nativeStudy")) return;
+    $("#preferences")?.close();
+    companion.endPreview();
+    if (!dirty && !saving) render(true);
+  },
+  async prepare({ target, token, petPreview }) {
     try {
-      await navigate(target.startsWith("deck:") ? "Decks" : target);
+      if (target === "Settings") {
+        $("#swiss").classList.add("nativeStudy");
+        category = "Study";
+        openSettings({token, petPreview});
+      } else await navigate(target.startsWith("deck:") ? "Decks" : target);
     } finally {
       if (screen === target || target === "Settings" || target === "Find" || target.startsWith("deck:")) {
         void $(".screen").offsetHeight;
         await document.fonts.ready;
-        if (target === "Settings") {
-          await Promise.allSettled($("#preferences")?.getAnimations().map(a => a.finished) || []);
-        }
         requestAnimationFrame(() => requestAnimationFrame(() => pycmd("better-page:" + token)));
       }
     }

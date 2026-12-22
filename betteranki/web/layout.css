@@ -1816,9 +1816,15 @@ button:disabled {
   background: var(--cardbg);
   color: var(--fg);
   border: 1px solid var(--line);
-  box-shadow: 0 20px 70px #0004;
+  box-shadow: none;
 }
+#preferences:focus { outline: none; }
 #preferences::backdrop { background: #12131177; }
+/* Keep the dashboard mounted with an empty, transparent frame during
+   native study. Only Settings and its own popovers can paint here. */
+#swiss.nativeStudy { background: transparent; }
+#swiss.nativeStudy > :not(dialog) { visibility: hidden; opacity: 0; }
+body:has(> #swiss.nativeStudy) > [data-ba-pet] { display: none !important; }
 .prefWindow { height: 100%; display: grid; grid-template-columns: 180px minmax(0, 1fr); }
 .prefNav { display: flex; flex-direction: column; row-gap: 5px; column-gap: 3px; padding: 24px 10px; overflow: auto; background: var(--bg); border-right: 1px solid var(--rule); }
 .prefNav h1 { font: 700 22px/1.2 var(--f); margin: 0 12px 15px; }
@@ -2007,7 +2013,7 @@ button:disabled {
   .binding span { grid-column: 1/-1; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  #popup[open], #preferences[open] { animation: popupIn 145ms cubic-bezier(.2,.8,.2,1); }
+  #popup[open], #swiss:not(.nativeStudy) #preferences[open] { animation: popupIn 145ms cubic-bezier(.2,.8,.2,1); }
   @keyframes popupIn { from { opacity: 0; transform: translateY(5px) scale(.99); } }
 }
 
@@ -2033,3 +2039,10 @@ button:disabled {
   opacity: 1;
   text-decoration: underline;
 }
+
+#preferences #petList .choices svg { width: 32px; height: 32px; }
+#preferences #petList .prefToggle { padding: 10px 4px 10px 18px; }
+
+#petList .petChoice { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 0 4px 14px 18px; }
+#preferences #petList .petChoice .choices { margin: 0 0 0 auto; padding: 0; }
+#preferences #petList .petChoice button { font-size: 14px; padding-inline: 12px; }

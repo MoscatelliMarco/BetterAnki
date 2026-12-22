@@ -1,4 +1,4 @@
-"""Off-screen integration smoke test, only using a fresh temporary profile."""
+"""Integration smoke test in a fresh temporary profile. Offscreen by default."""
 
 import os
 import sys
@@ -7,9 +7,10 @@ import time
 import traceback
 from pathlib import Path
 
-os.environ["QT_QPA_PLATFORM"] = "offscreen"
-os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = "--disable-gpu"
-os.environ["ANKI_SOFTWAREOPENGL"] = "1"
+if not os.environ.get("BA_TEST_NATIVE"):
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = "--disable-gpu"
+    os.environ["ANKI_SOFTWAREOPENGL"] = "1"
 from anki.collection import Collection
 import anki.lang
 import aqt
@@ -92,6 +93,13 @@ mw = aqt.mw
 
 
 def pump(ms):
+    if os.environ.get("BA_TEST_NATIVE"):
+        # Cocoa presents WebEngine layers when control returns to the run loop.
+        from aqt.qt import QEventLoop, QTimer
+        loop = QEventLoop()
+        QTimer.singleShot(ms, loop.quit)
+        loop.exec()
+        return
     end = time.monotonic() + ms / 1000
     while time.monotonic() < end:
         app.processEvents()
@@ -355,6 +363,7 @@ def check_preferences(addon):
 
     click(".brand")
     assert js("document.querySelector('#preferences').open && !!document.querySelector('.home')")
+    assert js("getComputedStyle(document.querySelector('#preferences')).boxShadow === 'none'")
     click("[data-category=Shortcuts]")
     assert js("""(() => {
         const slot = document.querySelector('[data-record=hard][data-slot="1"]');
@@ -406,7 +415,7 @@ def check_preferences(addon):
     click(".brand")
     click("[data-remove-key]")
     click("[data-category=Study]")
-    assert js("document.querySelectorAll('.prefToggle [role=switch][data-toggle-pref]').length === 9")
+    assert js("document.querySelectorAll('.prefToggle [role=switch][data-toggle-pref]').length === 10")
     heights = js("""Array.from(document.querySelectorAll('.prefToggle [data-toggle-pref]'),
         input => input.closest('.prefToggle').getBoundingClientRect().height)""")
     assert len(set(heights)) == 1, heights
@@ -418,6 +427,22 @@ def check_preferences(addon):
     assert "two answers" in js(pass_fail_hint)
     click("#passFail")
     shot("study-settings")
+    click("#showPet")
+    assert js("document.querySelectorAll('#petList input:checked').length === 1")
+    assert js("document.querySelector('#ba-pet:popover-open').dataset.motion") == "peek"
+    for size, width in (("regular", 80), ("big", 106), ("small", 58)):
+        click(f"[data-pref=petSize][data-value={size}]", wait=420)
+        assert addon.conf["petSize"] == size
+        assert js("document.querySelector('#ba-pet').offsetWidth") == width
+    click("[data-pref=petPages][data-value=all]")
+    for kind in ("dog", "bird", "cat"):
+        click(f"[data-pref=pet][data-value={kind}]")
+        assert js("document.querySelector('#ba-pet').ariaLabel") == kind.title()
+    click("[data-pref=petPages][data-value=study]")
+    click("#petSpeech")
+    assert not addon.conf["petSpeech"]
+    click("#petSpeech")
+    click("#showPet")
     click("[data-toggle-pref=showPinned]")
     click("[data-close-settings]")
     ids = [str(d.id) for d in mw.col.decks.all_names_and_ids() if d.id != 1][:5]
@@ -457,6 +482,19 @@ def check_preferences(addon):
         pump(250)
         assert js(f"!!document.querySelector('{selector}')"), selector
     print("Preferences OK")
+
+
+def dashboard_parked():
+    from aqt.qt import Qt
+    return (view.isVisible() and view.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            and js("""(() => {
+                const app = document.querySelector('#swiss');
+                const pet = document.querySelector('[data-ba-pet]');
+                return document.visibilityState === 'visible' &&
+                    getComputedStyle(app).backgroundColor === 'rgba(0, 0, 0, 0)' &&
+                    getComputedStyle(app.querySelector('.screen')).visibility === 'hidden' &&
+                    (!pet || !pet.getClientRects().length);
+            })()"""))
 
 
 def check_lookup(addon):
@@ -611,14 +649,14 @@ def check_lookup(addon):
     assert panel.x() == addon.native_host.width() - panel.width()
     pump(100)
     assert panel.x() == mw.web.width()
-    assert view.isHidden()
+    assert dashboard_parked()
     assert panel.browser.x() == 0 and not panel.browser.mask().isEmpty()
     assert panel.site.x() > 34
     for width in (400, 710, 385, 600, 490):
         panel.preferred = width
         panel.arrange()
         pump(15)
-        assert panel.x() == mw.web.width() and view.isHidden()
+        assert panel.x() == mw.web.width() and dashboard_parked()
         assert mw.toolbarWeb.width() == addon.native_host.width()
         assert panel.mapTo(addon.native_host, QPoint(0, 0)).y() == mw.toolbarWeb.height()
     mw.toolbarWeb.setVisible(False)
@@ -1544,22 +1582,9 @@ def check():
     pump(200)
     js("document.body.dispatchEvent(new KeyboardEvent('keydown', {key:' ', bubbles:true}))")
     pump(800)
-    assert addon.pages.currentWidget() is addon.native_host and not addon.pending_review
+    assert addon.pages.currentWidget() is addon.native_host and not addon.pending_study
     assert js("document.querySelectorAll('.recent .go').length") == 1
-    assert js("""(() => {
-        const deck = document.querySelector('.recent .go');
-        deck.querySelector('span').dispatchEvent(new PointerEvent('pointerover', {bubbles:true}));
-        return !document.querySelector('#dayTooltip.deckTip');
-    })()""")
-    pump(330)
-    assert js("!document.querySelector('#dayTooltip.deckTip')")
-    pump(220)
-    assert js("""(() => {
-        const deck = document.querySelector('.recent .go');
-        const tip = document.querySelector('#dayTooltip.deckTip');
-        deck.dispatchEvent(new PointerEvent('pointerout', {bubbles:true}));
-        return !deck.title && !!tip && tip.textContent === deck.dataset.deckTip && !tip.isConnected;
-    })()""")
+    assert dashboard_parked()
     assert addon.native_host.geometry() == dashboard_box
     assert js("""(() => {
         const trail = document.querySelector('#ba-trail');
@@ -1721,8 +1746,8 @@ def check():
 
     with patch("betteranki.collection.snapshot", side_effect=delayed_snapshot):
         click("#ba-trail button", mw.web, 120)
-        assert addon.pages.currentWidget() is view and addon.native_host.isHidden()
-        assert addon.cover is not None
+        assert addon.pages.currentWidget() is addon.native_host and mw.web.isVisible()
+        assert addon.pending_page == "Decks" and addon.cover is None
         release.set()
         pump(500)
     assert addon.cover is None
@@ -1733,6 +1758,20 @@ def check():
     assert addon.native_host.isHidden() and view.geometry() == dashboard_box
     assert js("document.querySelectorAll('.recent .go').length") == 1
     assert js("getComputedStyle(document.querySelector('.recent h3')).fontWeight") == "500"
+    assert js("""(() => {
+        const deck = document.querySelector('.recent .go');
+        deck.querySelector('span').dispatchEvent(new PointerEvent('pointerover', {bubbles:true}));
+        return !document.querySelector('#dayTooltip.deckTip');
+    })()""")
+    pump(330)
+    assert js("!document.querySelector('#dayTooltip.deckTip')")
+    pump(220)
+    assert js("""(() => {
+        const deck = document.querySelector('.recent .go');
+        const tip = document.querySelector('#dayTooltip.deckTip');
+        deck.dispatchEvent(new PointerEvent('pointerout', {bubbles:true}));
+        return !deck.title && !!tip && tip.textContent === deck.dataset.deckTip && !tip.isConnected;
+    })()""")
     click(".recent .go")
     assert js("document.querySelector('.deckStudy [data-start]').dataset.start") == selected
     for trigger in (".deckOverview [data-view=Stats]", ".tabs [data-view=Stats]"):
@@ -1773,7 +1812,7 @@ def check():
                 for web in (mw.web, mw.bottomWeb):
                     accent = js("getComputedStyle(document.documentElement).getPropertyValue('--ba-accent').trim()", web)
                     assert accent == PALETTES["purple"]["review"][1]
-                assert addon.pages.currentWidget() is view
+                assert addon.pages.currentWidget() is view and view.isVisible()
                 assert js("""document.fonts.status === 'loaded' &&
                     !!document.querySelector('#qa mjx-mfrac') &&
                     getComputedStyle(document.querySelector('#qa')).opacity === '1'""", mw.web)
@@ -1793,6 +1832,23 @@ def check():
             pump(200)
             assert addon.pages.currentWidget() is view
             assert js(f"!!document.querySelector('{selector}')")
+            if target == "Settings":
+                assert mw.state == "review"
+                card = mw.reviewer.card
+                for side in ("question", "answer"):
+                    if side == "answer":
+                        mw.reviewer._showAnswer()
+                        pump(250)
+                        click(".brand", mw.toolbarWeb, 650)
+                    click("[data-category=Study]")
+                    click("[data-toggle-pref=showFacts]")
+                    assert js("document.querySelector('#preferences').open")
+                    click("[data-close-settings]")
+                    assert addon.pages.currentWidget() is addon.native_host
+                    assert mw.state == "review" and mw.reviewer.card is card
+                    assert mw.reviewer.state == side
+                click("[data-view=Decks]", mw.toolbarWeb, 650)
+                continue
             click(".tabs [data-view=Decks]")
     finally:
         gui_hooks.card_will_show.remove(math_question)
@@ -1810,7 +1866,7 @@ def check():
     js("document.body.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}))")
     pump(800)
     assert mw.toolbarWeb.isHidden() and mw.web.isVisible() and mw.bottomWeb.isVisible()
-    assert not addon.pending_review and mw.web.y() == 0
+    assert not addon.pending_study and mw.web.y() == 0
     click("#ansbut", mw.bottomWeb, wait=350)
     with (
         patch.object(mw.pm, "sync_auth", return_value=SyncAuth()),
@@ -1988,10 +2044,10 @@ def check():
     assert js("!!document.querySelector('.congrats h1')", mw.web)
     assert js("window.firstFinishedFrame === true", mw.web)
     for _ in range(25):
-        if addon.cover is None:
+        if not addon.pending_study and addon.cover is None:
             break
         pump(50)
-    assert addon.cover is None, "Finished screen missed the paint acknowledgement"
+    assert not addon.pending_study and addon.cover is None, "Finished screen missed the paint acknowledgement"
     # Native queue changes can reload the same URL while already on this screen.
     mw.overview._show_finished_screen()
     assert addon.cover is not None

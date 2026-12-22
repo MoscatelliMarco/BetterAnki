@@ -145,6 +145,7 @@ function visitLookup(entry) {
 function closeLookup() {
   session.lookup = null;
   $(".lookupPane")?.remove();
+  companion.layout();
   $(".webReview").inert = false;
   $(".webReview article").focus({preventScroll:true});
 }
@@ -234,6 +235,7 @@ function drawLookup(focusPane = true) {
   const resize = width => {
     session.lookupWidth = Math.max(380, Math.min(width, workspace.clientWidth - 440));
     pane.style.width = session.lookupWidth + "px";
+    companion.layout();
     grip.setAttribute("aria-valuenow", Math.round(session.lookupWidth));
   };
   resize(session.lookupWidth || 490);

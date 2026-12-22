@@ -122,12 +122,6 @@ function addDeckBinding(id) {
   if (!prefs.keys[name]) saveKeys(name, []);
   listen(document.querySelector(`[data-record="${name}"]`));
 }
-function chord(e) {
-  if (["Control","Meta","Shift","Alt","AltGraph","Dead","Process"].includes(e.key)) return "";
-  const key = e.key === " " ? "Space" : e.key.length === 1 ? e.key.toUpperCase() : e.key.replace(/^Arrow/, "");
-  return [(prefs.mac ? e.ctrlKey : e.metaKey) && "Meta", (prefs.mac ? e.metaKey : e.ctrlKey) && "Ctrl",
-    e.altKey && "Alt", e.shiftKey && "Shift", key].filter(Boolean).join("+");
-}
 function captureKey(e) {
   e.preventDefault();
   e.stopImmediatePropagation();
@@ -161,7 +155,7 @@ function drawSettings(reset = false) {
   const dialog = $("#preferences");
   const y = reset ? 0 : dialog.querySelector(".settings")?.scrollTop;
   stopRecording();
-  dialog.innerHTML = `<div class="prefWindow"><div class="prefNav"><h1>${t("Settings")}</h1>
+  const markup = `<div class="prefWindow"><div class="prefNav"><h1>${t("Settings")}</h1>
     ${categories.map(c => `<button data-category="${c}" aria-pressed="${category===c}">${t(c)}</button>`).join("")}</div>
     <div class="prefContent"><div class="line"><h2>${t(category)}</h2>
       <button data-close-settings aria-label="${t("Close")}">${ic("close")}</button></div>
@@ -171,6 +165,10 @@ function drawSettings(reset = false) {
       </div>` : ""}
       <div class="settings">${settings()}</div>
     </div></div>`;
+  // Keep the live pet mounted while the settings controls are redrawn.
+  const panel = dialog.querySelector(".prefWindow");
+  if (panel) panel.outerHTML = markup;
+  else dialog.insertAdjacentHTML("afterbegin", markup);
   if (category === "Shortcuts" && prefs.keyChanges?.length) {
     const changes = prefs.keyChanges;
     const status = dialog.querySelector("#keyStatus");
@@ -186,12 +184,25 @@ function drawSettings(reset = false) {
     rpc("seenKeyChanges", {changes});
   }
   dialog.querySelector(".settings").scrollTop = y || 0;
-  if (dialog.open) revealCategory(dialog);
+  if (dialog.open) {
+    revealCategory(dialog);
+    const overCard = $("#swiss").classList.contains("nativeStudy");
+    companion.settings(overCard || category === "Study" ? dialog : null);
+  }
 }
 function revealCategory(dialog) {
   dialog.querySelector(".prefNav [aria-pressed=true]").scrollIntoView({ container: "nearest", block:"nearest", inline:"nearest"});
 }
-function openSettings() {
+function closeSettings() {
+  const dialog = $("#preferences");
+  if (!dialog.dataset.reviewToken) return dialog.close();
+  // Keep the preview on screen until the reviewer has drawn its replacement.
+  if (dialog.inert) return;
+  dialog.inert = true;
+  stopRecording();
+  pycmd("better-resume:" + dialog.dataset.reviewToken + ":" + JSON.stringify(companion.previewState()));
+}
+function openSettings(overlay) {
   pinsExpanded = false;
   let dialog = $("#preferences");
   if (!dialog) {
@@ -199,14 +210,59 @@ function openSettings() {
     dialog.id = "preferences";
     dialog.setAttribute("aria-label", t("Settings"));
     $("#swiss").prepend(dialog);
+    if (overlay) {
+      dialog.dataset.reviewToken = overlay.token;
+      dialog.oncancel = event => {
+        event.preventDefault();
+        closeSettings();
+      };
+    }
     dialog.onclose = () => {
       shortcutNotice = [];
       stopRecording();
       dialog.remove();
+      if (overlay) return;
+      companion.settings(null);
       if (!dirty && !saving) render(true);
     };
   }
   drawSettings(true);
   dialog.showModal();
+  // Let Tab enter the controls without highlighting General on opening Study.
+  dialog.focus({preventScroll:true});
+  if (overlay) companion.previewReview(dialog, overlay.petPreview);
+  else companion.settings(category === "Study" ? dialog : null);
   revealCategory(dialog);
+}
+
+function petSettings() {
+  const words = petWords();
+  const sounds = {
+    en:["Pet sound effects","Short sounds for petting, bumps, digging, jumps and study reactions."],
+    it:["Effetti sonori dell’animaletto","Brevi suoni per coccole, urti, scavi, salti e reazioni allo studio."],
+    es:["Sonidos de la mascota","Sonidos breves al acariciar, chocar, cavar, saltar o reaccionar a tus respuestas."],
+    fr:["Sons du compagnon","Sons brefs pour les caresses, les chocs, les trous creusés, les sauts et les réactions aux réponses."],
+    pt:["Sons da mascote","Sons breves ao receber carinho, bater, cavar, saltar ou reagir às respostas."],
+    de:["Geräusche des Lernbegleiters","Kurze Töne beim Streicheln, Anstoßen, Graben, Springen und als Reaktion auf Antworten."],
+    hu:["A tanulótárs hangjai","Rövid hangok simogatás, ütközés, ásás és ugrás közben, valamint a válaszaidra."],
+    pl:["Dźwięki zwierzaka","Krótkie dźwięki przy głaskaniu, zderzeniach, kopaniu, skokach i reakcjach na odpowiedzi."]
+  };
+  const [soundLabel,soundTip] = sounds[prefs.lang] || sounds.en;
+  const open = expandedProviders.has("showPet");
+  const choice = (key, label, values) => `<div class="petChoice"><span>${label}</span>
+    <div class="choices" role="group" aria-label="${label}">${values.map(value =>
+      `<button data-pref="${key}" data-value="${value}" aria-pressed="${value === prefs[key]}">${words[value]}</button>`
+    ).join("")}</div></div>`;
+  return `<div class="prefToggle"><span><label for="showPet">${words.title}</label> ${infoButton(words.help)}</span>
+    <div class="pinActions">${prefs.showPet ? `<button data-providers="showPet" aria-controls="petList" aria-expanded="${open}">${words[prefs.pet]} ${ic("down")}</button>` : ""}
+    <input type="checkbox" id="showPet" role="switch" data-toggle-pref="showPet" ${prefs.showPet ? "checked" : ""}></div></div>
+    ${prefs.showPet ? `<div id="petList" class="providerList" ${open ? "" : "inert"}><div>
+      <div class="choices">${["cat","dog","bird"].map(kind => `<button data-pref="pet" data-value="${kind}" aria-pressed="${kind === prefs.pet}">${petArt(kind)}${words[kind]}</button>`).join("")}</div>
+      ${choice("petSize", words.size, Object.keys(petSizes))}
+      ${choice("petPages", words.pages, ["all","study","other"])}
+      <div class="prefToggle"><span><label for="petSpeech">${words.talk}</label> ${infoButton(words.talkTip)}</span>
+        <input type="checkbox" id="petSpeech" data-toggle-pref="petSpeech" ${prefs.petSpeech ? "checked" : ""}></div>
+      <div class="prefToggle"><span><label for="petSounds">${soundLabel}</label> ${infoButton(soundTip)}</span>
+        <input type="checkbox" id="petSounds" data-toggle-pref="petSounds" ${prefs.petSounds ? "checked" : ""}></div>
+    </div></div>` : ""}`;
 }

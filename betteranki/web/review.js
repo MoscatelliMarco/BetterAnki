@@ -3,15 +3,12 @@ const middle = document.getElementById("middle");
 const counts = document.createElement("div");
 counts.id = "ba-counts";
 document.body.dataset.remaining = prefs.showRemaining;
+let totals = [], current = -1, overlay = false;
 window.baCounts = (numbers, active) => {
-  counts.replaceChildren();
-  for (const index of [2, 0, 1]) {
-    const number = document.createElement(index === 2 ? "b" : "span");
-    number.textContent = numbers[index];
-    number.classList.toggle("current", index === active);
-    if (counts.childNodes.length) counts.append(" · ");
-    counts.append(number);
-  }
+  totals = numbers;
+  current = active;
+  drawCounts(counts, totals, current);
+  publishControls();
 };
 document.getElementById("outer").append(counts);
 function updateButtons() {
@@ -20,7 +17,7 @@ function updateButtons() {
     ans.firstChild.nodeValue = t("Show answer");
     const parts = ["new", "learn", "review"].map(k => ans.querySelector("." + k + "-count"));
     if (parts.every(Boolean))
-      window.baCounts(parts.map(part => part.textContent), parts.findIndex(part => part.querySelector("u")));
+      return window.baCounts(parts.map(part => part.textContent), parts.findIndex(part => part.querySelector("u")));
   }
   const buttons = middle.querySelectorAll("button[data-ease]");
   const labels = reviewRatings();
@@ -33,10 +30,38 @@ function updateButtons() {
     button.removeAttribute("title");
     button.dataset.info = keys.map(keyLabel).join(" / ");
   });
+  publishControls();
 }
 window.baPassFail = enabled => {
   prefs.passFail = enabled;
   updateButtons();
 };
 new MutationObserver(updateButtons).observe(middle, { childList: true, subtree: true });
+
+// Anki still generates the actions, intervals, counts and timer. Its hidden
+// document need not have a layout or receive animation frames.
+function publishControls() {
+  if (!overlay) return;
+  const actions = [...middle.querySelectorAll("#ansbut, button[data-ease]")]
+    .filter(button => button.closest("td").style.display !== "none")
+    .map(button => ({
+      ease: button.dataset.ease,
+      label: button.firstChild.nodeValue,
+      interval: button.querySelector(".nobold")?.textContent,
+      title: button.dataset.info || button.title
+    }));
+  if (!actions.length) return;
+  const sides = [...document.querySelectorAll("#innertable .stat button")].map(button =>
+    ({label:button.textContent.trim(), title:button.title}));
+  pycmd("better-controls:" + JSON.stringify({
+    actions, sides, totals, current, remaining:document.body.dataset.remaining
+  }));
+}
+window.baPetBar = enabled => {
+  overlay = enabled;
+  publishControls();
+};
+const timer = document.getElementById("time");
+if (timer) new MutationObserver(publishControls).observe(timer, {childList:true, subtree:true, characterData:true});
 updateButtons();
+window.baPetBar(prefs.showPet && prefs.petPages !== "other");

@@ -1,0 +1,2 @@
+/* The pet sets inline visibility as it moves. Settings draws its own preview. */
+[data-ba-settings] [data-ba-pet] { visibility: hidden !important; }

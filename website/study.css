@@ -176,3 +176,6 @@
 .demoDraft header, .searchPreview header { flex-wrap: wrap; }
 .webTrail span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lookupMenu button span:first-of-type { overflow-wrap: anywhere; }
+
+.webTrail [data-view=Settings] { margin-left: auto; }
+.webTrail [data-view=Settings] svg { width: 18px; height: 18px; }

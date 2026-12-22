@@ -20,12 +20,29 @@ html[data-ba], html[data-ba] body, html[data-ba] #outer {
   border: none;
   box-shadow: none;
 }
+#ba-finished-actions {
+  position: fixed;
+  inset: auto 0 0;
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  column-gap: clamp(4px, 2vw, 22px);
+  padding: 8px 0 14px;
+  pointer-events: none;
+  /* Keep controls below both the walking pet (80) and a departing one (79). */
+  z-index: 78;
+}
+#ba-finished-actions button {
+  pointer-events: auto;
+  background: var(--paper) !important;
+}
 body:has(#ba-decks) {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: safe center;
   min-height: 100vh;
+  padding-bottom: var(--ba-footer-height, 0px);
   box-sizing: border-box;
 }
 body:has(#ba-decks) .container {
@@ -75,7 +92,7 @@ html[data-ba] body .congrats a:is(:hover, :focus-visible) {
   text-decoration: underline !important;
   text-underline-offset: 3px;
 }
-#ba-decks, #outer #header button {
+#ba-decks, :is(#outer #header, #ba-finished-actions) button {
   background: transparent;
   color: var(--muted);
   font: 400 14px "DM Sans", sans-serif;
@@ -110,12 +127,12 @@ html[data-ba] body .congrats a:is(:hover, :focus-visible) {
   column-gap: clamp(4px, 2vw, 22px);
   justify-content: center;
 }
-#outer #header button:hover {
+:is(#outer #header, #ba-finished-actions) button:hover {
   color: var(--ba-accent);
 }
 
 @media (max-width: 420px) {
-  #outer #header button {
+  :is(#outer #header, #ba-finished-actions) button {
     font-size: 13px;
     padding-inline: 4px;
   }

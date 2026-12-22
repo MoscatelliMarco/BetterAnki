@@ -16,9 +16,23 @@ Requires **Anki Desktop 26.05 or later** (Qt 6).
 
 Choose **Light** or **Dark**, or select **System** to follow your desktop. In **Settings → General → Main color**, choose **Orange** (default), **Blue**, **Green**, **Yellow**, or **Purple**. Your choice applies to both modes and is saved with the add-on settings. You can also change the language and app icon here.
 
-Click a deck in All decks or Recent to see its overview, including subdecks. Press **Space** or **Enter**, or click **Study now**, to begin. Turn off **Show deck overview before studying** in Settings to start immediately. The dashboard’s **Study now** button always starts directly.
+Click a deck in All decks or Recent to see its overview, including subdecks. Press **Space** or **Enter**, or click **Study now**, to begin. The total includes cards scheduled for later. If Anki has no cards ready in that deck, the finished page offers **Custom Study** for extra practice.
+
+Turn off **Show deck overview before studying** in Settings to start immediately. The dashboard’s **Study now** button starts the first available deck directly.
 
 In **Settings → Study**, enable **Show pinned decks** and choose **Pin** from a deck’s ··· menu. Up to four pinned decks appear above Recent. Unpin a deck there or in Settings.
+
+In **Settings → Study → Study pet**, choose a pixel-art cat, dog or bird. Select **Small** (58 px), **Regular** (80 px) or **Big** (106 px) and choose **All pages**, **Study page** or **Non-study pages**. You can change these settings without leaving a card. If the navigation bar is hidden, use the gear beside the deck name.
+
+- A pet set to appear on the dashboard enters 0.5–3 seconds after startup.
+- Move the pointer back and forth over your pet to pet it. Right-click or double-click to choose **S**, **M** or **L**. **Remove** plays the exit animation and turns off **Study pet**. Turn it back on below **Pass or fail** to restore your pet and its preferences.
+- Drag and release to drop your pet, or flick to throw it. Pets can perch on **Study now**, **Show answer** and the rating buttons. When a control or the browser pushes them aside, stars circle their heads.
+- Double-clicking a resting bird also sends it flying. It looks for a clear path around visible text and images at takeoff. Revealing an answer during flight lets the bird finish its route.
+- The cat and dog sometimes groom themselves or dig. All three pets occasionally leave the screen and wait 2–5 seconds before returning. When you switch pets, the new pet enters while the old one leaves. Select a departing pet again to keep it.
+
+Pets react to ratings at most once every 32 seconds. Longer runs of **Good** or **Easy**, or of **Hard** or **Again**, unlock stronger reactions. **Let my pet talk** enables short messages in your interface language after at least five ratings, with at least 45 seconds between messages. Each message appears with a matching gesture once the pet finishes its current activity. If the pet stays busy for seven seconds, it skips that response. With reduced motion enabled, messages appear without animation.
+
+**Pet sound effects** is off by default. Turn it on for short sounds when you pet or pick up your companion, when it bumps into a control, digs or lands, and when it reacts to a rating. Sounds and messages have separate switches.
 
 In the desktop reviewer, double-click a word or right-click a selection to copy, search or ask an LLM. Double-click empty space on the card to use the whole card. Drag the divider to resize the browser. Below 820 px it covers the reviewer. Click **×** to return.
 

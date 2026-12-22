@@ -10,6 +10,12 @@
   "showRecents": true,
   "showRemaining": "hover",
   "hideStudyNav": false,
+  "showPet": false,
+  "pet": "cat",
+  "petSize": "small",
+  "petPages": "study",
+  "petSpeech": true,
+  "petSounds": false,
   "passFail": false,
   "autoSyncMinutes": "never",
   "github": ""
