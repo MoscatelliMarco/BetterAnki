@@ -76,6 +76,25 @@ function previewTree(html) {
 // Convert one expression at a time so switching pages can retire old jobs.
 // MathJax output is never part of a field sent to the collection.
 let typesetting = Promise.resolve();
+let mathLoading;
+async function previewMath() {
+  if (!prefs.browser && !window.MathJax?.startup?.promise) {
+    if (!mathLoading) mathLoading = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = prefs.mathJaxUrl;
+      script.onload = resolve;
+      script.onerror = () => {
+        mathLoading = null;
+        script.remove();
+        reject(new Error("MathJax failed to load"));
+      };
+      document.head.append(script);
+    });
+    await mathLoading;
+  }
+  await window.MathJax.startup.promise;
+  return window.MathJax;
+}
 // Keep only the prepared first page. Clone the sanitized display tree so
 // opening Browse never needs to convert its formulas a second time.
 async function preparePreviews(page, entry) {
@@ -105,8 +124,7 @@ function showPreview(el, html, fallback = "", preparing = null) {
     typesetting = typesetting
       .then(async () => {
         if (preparing ? preparing !== browseCache : !node.isConnected) return;
-        const mj = window.MathJax;
-        await mj.startup.promise;
+        const mj = await previewMath();
         if (preparing ? preparing !== browseCache : !node.isConnected) return;
         const xml = await mj.tex2mmlPromise(tex, { display: false });
         const parsed = new DOMParser().parseFromString(xml, "application/xml").documentElement;

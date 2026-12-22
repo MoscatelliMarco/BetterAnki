@@ -1,6 +1,7 @@
 import sys
 import tempfile
 import unittest
+from unittest.mock import PropertyMock, patch
 from pathlib import Path
 from datetime import datetime, timedelta
 
@@ -270,6 +271,48 @@ class CollectionTests(unittest.TestCase):
         self.assertEqual(db.toughest_cards(self.col), [b])
         self.assertEqual([int(row["id"]) for row in self.browse(checks=["toughest", "duplicates"])], [b])
         self.assertFalse(self.browse(checks=["toughest"], query="Zulu"))
+
+    def test_dashboard_cache(self):
+        col = self.col
+        cache = db.DashboardCache()
+
+        def dashboard():
+            return db.snapshot(col, [str(self.root)], show_xp=True, cache=cache)
+
+        with patch.object(db, "history", wraps=db.history) as history, \
+                patch.object(db.xp, "summary", wraps=db.xp.summary) as xp, \
+                patch.object(db, "artwork", wraps=db.artwork) as art, \
+                patch.object(col.sched, "deck_due_tree", wraps=col.sched.deck_due_tree) as counts:
+            original = dashboard()
+            self.assertEqual(dashboard(), original)
+            self.assertEqual((history.call_count, xp.call_count, art.call_count, counts.call_count), (1, 1, 1, 2))
+            self.assertFalse(db.toughest_cards(col, cache))
+            cid = int(self.browse(deck=str(self.root))[0]["id"])
+            now = (col.sched.day_cutoff - 3600) * 1000
+            col.db.execute("insert into revlog values (?,?,?,?,?,?,?,?,?)", now, cid, 0, 1, 1, 21, 0, 500, 1)
+            updated = dashboard()
+            self.assertNotEqual(updated["history"], original["history"])
+            self.assertEqual((history.call_count, xp.call_count, art.call_count), (2, 2, 2))
+            self.assertEqual(db.toughest_cards(col, cache), [cid])
+            col.db.execute("delete from revlog where id=?", now)
+            self.assertEqual(dashboard()["history"], original["history"])
+            self.assertFalse(db.toughest_cards(col, cache))
+
+    def test_overview_cache_switch_and_rollover(self):
+        col = self.col
+        cache = db.DashboardCache()
+        with patch.object(db, "history", wraps=db.history) as history:
+            page = db.deck_overview(col, self.root, cache)
+            self.assertEqual(db.deck_overview(col, str(self.root), cache), page)
+            history.assert_called_once_with(col, self.root)
+            other = db.deck_overview(col, self.it, cache)
+            self.assertEqual(other["counts"], [0, 0, 1])
+            self.assertEqual(history.call_count, 2)
+            tomorrow = col.sched.day_cutoff + 86400
+            with patch.object(type(col.sched), "day_cutoff", new_callable=PropertyMock, return_value=tomorrow):
+                fresh = db.deck_overview(col, self.it, cache)
+                self.assertNotEqual(other["history"]["today"], fresh["history"]["today"])
+                self.assertEqual(history.call_count, 3)
 
     def test_deck_overview(self):
         col = self.col

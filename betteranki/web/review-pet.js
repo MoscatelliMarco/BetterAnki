@@ -1,6 +1,6 @@
 // Keep the pet, its landing surfaces and the card on one opaque WebEngine
 // surface. A transparent sibling view can composite as a solid black strip.
-window.baPet = studyPet(true);
+window.baPet = studyPet(true, {suspended:prefs.deferPet});
 const bar = document.createElement("ba-review-bar");
 bar.id = "ba-review-bar";
 const root = bar.attachShadow({mode:"open"});
@@ -21,6 +21,15 @@ function measureButtons() {
   window.baPet.buttons(innerWidth, innerHeight - boxes[0].top, boxes.flatMap(r => [r.left,r.right]));
 }
 new ResizeObserver(measureButtons).observe(bar);
+// A prepared WebView can still report its hidden size when the first
+// controls arrive. Transfer the throw only after measuring the visible row.
+window.baMeasureReviewBar = async (width, height) => {
+  for (let frame = 0; frame < 4; frame++) {
+    if (Math.abs(innerWidth - width) <= 1 && Math.abs(innerHeight - height) <= 1) break;
+    await new Promise(requestAnimationFrame);
+  }
+  measureButtons();
+};
 root.addEventListener("click", event => {
   const button = event.target.closest("button");
   if (button) pycmd(button.dataset.command);

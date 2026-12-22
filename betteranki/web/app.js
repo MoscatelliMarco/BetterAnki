@@ -4,7 +4,7 @@ let screen = "Decks",
   seq = 0,
   timer,
   streak = 0;
-let dashboardSignature;
+let dashboardSignature, overlayChanged = false;
 const waiting = new Map();
 function rpc(action, params = {}) {
   return new Promise((resolve, reject) => {
@@ -235,6 +235,7 @@ function render(preserve = false, prepared = null) {
     $("#swiss").insertAdjacentHTML("beforeend", '<div class="screen"></div><dialog id="popup"></dialog>');
   if (prepared) $(".screen").replaceChildren(prepared);
   else $(".screen").innerHTML = html;
+  if (screen === "Decks") renderHomeActivity();
   theme();
   $(".screen").scrollTop = y || 0;
   companion.layout();
@@ -265,6 +266,20 @@ function prepareBrowse() {
     entry.pending.catch(() => { if (entry === browseCache) browseCache = null; });
   }
   return browseCache.pending;
+}
+// Wait for an idle dashboard before starting speculative collection queries.
+// Anki serializes them with deck selection, grading and other user actions.
+let warmTimer;
+function warmDashboard() {
+  clearTimeout(warmTimer);
+  warmTimer = null;
+  if (!data || busy || starting || screen !== "Decks" || $("#swiss").classList.contains("nativeStudy")) return;
+  const timer = warmTimer = setTimeout(async () => {
+    const ready = () => timer === warmTimer && !busy && !starting && screen === "Decks" && !$("#swiss").classList.contains("nativeStudy");
+    if (!ready()) return;
+    if (!filters.checks.length) await prepareBrowse().catch(() => null);
+    if (ready()) prepareStats();
+  }, 400);
 }
 const backStack = [];
 function rememberPage() {
@@ -337,6 +352,7 @@ async function navigate(name, returning = false) {
   const prepared = initial && browseCache?.lang === prefs.lang ? browseCache.node : null;
   if (prepared) browseCache.node = null;
   render(false, prepared);
+  if (name === "Decks") warmDashboard();
 }
 function finderData() {
   const preferred = [...(prefs.showPinned ? prefs.pins : []), ...(prefs.showRecents ? data.recent : [])];
@@ -375,6 +391,8 @@ async function study(id) {
     if (!d) return toast(t("No cards due"));
     id = d.id;
   }
+  clearTimeout(warmTimer);
+  warmTimer = null;
   starting = true;
   try {
     await rpc("study", { id, petPose: companion.pose() });
@@ -670,6 +688,7 @@ window.BA = {
   finderData,
   petSound: petAudio.play,
   petPose: companion.pose,
+  petScene: () => companion.previewState(false),
   restorePet: companion.restore,
   studyDeck(id) {
     if (decks.has(id)) study(id);
@@ -709,8 +728,7 @@ window.BA = {
     data = snapshot;
     dashboardSignature = signature;
     if (!sameRevision || !sameDashboard) browseCache = statsCache = null;
-    if (!busy && screen !== "Browse" && !filters.checks.length) prepareBrowse();
-    if (!busy && screen !== "Stats") prepareStats();
+    warmDashboard();
     if (!sameRevision || !sameDashboard) loadFact();
     if (sameDashboard && (sameRevision || !["Browse", "Stats", "Deck"].includes(screen))) return;
     indexTree();
@@ -746,6 +764,7 @@ window.BA = {
     }
     theme();
     if ($("#preferences")?.open) {
+      if ($("#preferences").dataset.reviewToken) overlayChanged = true;
       drawSettings();
       if (changed) $(".shortcutNotice")?.scrollIntoView({block:"nearest", container:"nearest"});
     } else if (!dirty && !saving) render(true);
@@ -755,7 +774,8 @@ window.BA = {
     if (!$("#swiss").classList.contains("nativeStudy")) return;
     $("#preferences")?.close();
     companion.endPreview();
-    if (!dirty && !saving) render(true);
+    if (overlayChanged && !dirty && !saving) render(true);
+    overlayChanged = false;
   },
   async prepare({ target, token, petPreview }) {
     try {
@@ -769,7 +789,8 @@ window.BA = {
       if (screen === target || target === "Settings" || target.startsWith("overview:") || target.startsWith("deck:")) {
         void $(".screen").offsetHeight;
         await document.fonts.ready;
-        requestAnimationFrame(() => requestAnimationFrame(() => pycmd("better-page:" + token)));
+        // The native host already waits for the final paint after presentation.
+        pycmd("better-page:" + token);
       }
     }
   },
@@ -788,9 +809,8 @@ window.BA = {
     showSync(active);
     if (!active && data) {
       loadFact();
-      if (screen !== "Browse" && !filters.checks.length) prepareBrowse();
       if (screen === "Stats") getStats();
-      else prepareStats();
+      else warmDashboard();
     }
   }
 };

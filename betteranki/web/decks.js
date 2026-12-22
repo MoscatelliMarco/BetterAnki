@@ -130,7 +130,19 @@ function home() {
  <div class="tools"><button data-create-deck>${ic("plus")}${t(
     "Create deck"
   )}</button><button data-native="import">${t("Import")}${ic("import")}</button></div>
- <section class="bottomStats">${activity(activityDays(data.history, homePeriod))}</section></div>`;
+ <section class="bottomStats"></section></div>`;
+}
+// Keep a single year's grid when only deck counts or recent decks change.
+let homeActivity;
+function renderHomeActivity() {
+  const slot = $(".home > .bottomStats");
+  const key = JSON.stringify([locale(), prefs.lang, historyEnd.Decks, data.history]);
+  if (homeActivity?.key === key) {
+    slot.replaceWith(homeActivity.node);
+    return;
+  }
+  slot.innerHTML = activity(activityDays(data.history, homePeriod));
+  homeActivity = {key, node:slot};
 }
 function picker(kind, id) {
   return `<button class="pick" data-picker="${kind}" data-deck-tip="${esc(pathOf(id))}">${ic("stack")}<span>${esc(
@@ -297,7 +309,8 @@ async function loadFact() {
 let overview;
 async function openDeck(id, refresh = false, returning = false) {
   const ticket = refresh ? navigation : ++navigation;
-  const result = await rpc("deckOverview", { deck: id });
+  const warm = !refresh && decks.get(id)?.counts.some(Boolean);
+  const result = await rpc("deckOverview", { deck: id, warm });
   if (ticket !== navigation || !decks.has(id) || (refresh && screen !== "Deck")) return;
   if (!refresh) historyEnd.Deck = 0;
   if (!refresh && !returning) rememberPage();

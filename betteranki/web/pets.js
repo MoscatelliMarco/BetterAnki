@@ -47,8 +47,8 @@ function petBounds(studying, preview, nativeBar) {
 
 // A selection owns one live instance per species. Retiring pets keep their
 // existing canvas, position and animation clock until they reach an exit.
-function studyPet(studying, {startup = false} = {}) {
-  const stage = {studying};
+function studyPet(studying, {startup = false, suspended = false} = {}) {
+  const stage = {studying, suspended};
   const pets = new Map();
   let active, initial = true;
   // Only delay the saved dashboard pet. Settings previews and review handoffs
@@ -135,10 +135,10 @@ function studyPet(studying, {startup = false} = {}) {
     refresh,
     rate(ease) { active?.rate(ease); },
     pose() { return active?.pose() ?? null; },
-    previewState() {
+    previewState(forSettings = true) {
       const bar = stage.nativeBar;
       const departures = [...pets.values()].filter(actor => actor.departing).map(actor => actor.pose(true));
-      return {pose:active?.pose(true), departures, height:bar?.height, edges:bar?.edges, width:bar?.width};
+      return {pose:active?.pose(forSettings), departures, height:bar?.height, edges:bar?.edges, width:bar?.width};
     },
     suspend() { stage.suspended = true; },
     resumeScene,
@@ -1256,7 +1256,9 @@ function createPet(stage,kind,initial,finished) {
   function tick() {
     frame = null;
     if (stage.suspended) return;
-    const time = now(), dt = Math.min(.05,time-last);
+    // Falls are already substepped. Preserve momentum through a slow paint
+    // just as continueMotion does when the scene changes documents.
+    const time = now(), dt = Math.min(motion.mode === "fall" ? .25 : .05, time-last);
     last = time;
     const needsLayout = needsMeasure || resizing;
     if (needsMeasure) {

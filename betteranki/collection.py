@@ -130,7 +130,26 @@ def statistics(col, deck):
                 median=median(values) if values else None)
 
 
-def snapshot(col, recent, *, pins=(), show_xp=False):
+class DashboardCache:
+    """One profile's derived data. Only the serialized collection worker reads/writes it."""
+
+    def __init__(self):
+        self.version = None
+        self.values = {}
+
+    def for_collection(self, col):
+        version = (col.db.scalar("select mod from col"), col.sched.day_cutoff,
+                   col.db.scalar("select max(id) from revlog"))
+        if self.version != version:
+            self.values = {}
+            self.version = version
+        return self.values
+
+
+def snapshot(col, recent, *, pins=(), show_xp=False, cache=None):
+    # Counts can change as a learning card becomes due without a collection
+    # write. Always ask the scheduler, even on a cache hit.
+    saved = cache.for_collection(col) if cache else {}
     tree = []
 
     def visit(node, path):
@@ -145,17 +164,23 @@ def snapshot(col, recent, *, pins=(), show_xp=False):
         )
         tree.append(item)
         if item["id"] in recent or item["id"] in pins:
-            ids = col.decks.deck_and_child_ids(node.deck_id)
-            fields = col.db.list(
-                """
-                select substr(n.flds,1,700) from cards c join notes n on n.id=c.nid
-                where c.did in ("""
-                + ",".join(map(str, ids))
-                + ") order by c.id limit 24"
-            )
-            item["art"] = artwork(name, " ".join(fields))
+            key = ("art", item["id"], name)
+            if key not in saved:
+                saved[key] = deck_artwork(col, node.deck_id, name)
+            item["art"] = saved[key]
         for child in node.children:
             visit(child, name + "::")
+
+    def deck_artwork(col, did, name):
+        ids = col.decks.deck_and_child_ids(did)
+        fields = col.db.list(
+            """
+            select substr(n.flds,1,700) from cards c join notes n on n.id=c.nid
+            where c.did in ("""
+            + ",".join(map(str, ids))
+            + ") order by c.id limit 24"
+        )
+        return artwork(name, " ".join(fields))
 
     for root in col.sched.deck_due_tree().children:
         visit(root, "")
@@ -167,13 +192,17 @@ def snapshot(col, recent, *, pins=(), show_xp=False):
         )
         for m in col.models.all_names_and_ids()
     ]
+    if "history" not in saved:
+        saved["history"] = history(col)
+    if show_xp and "xp" not in saved:
+        saved["xp"] = xp.summary(col)
     return dict(
         revision=col.db.scalar("select mod from col"),
         tree=tree,
         recent=recent,
         current=str(col.decks.get_current_id()),
-        history=history(col),
-        xp=xp.summary(col) if show_xp else None,
+        history=saved["history"],
+        xp=saved["xp"] if show_xp else None,
         models=models,
         model=str(col.models.current()["id"]),
     )
@@ -231,9 +260,12 @@ def preview(col, value):
     )
 
 
-def toughest_cards(col):
+def toughest_cards(col, cache=None):
+    saved = cache.for_collection(col) if cache else {}
+    if "toughest" in saved:
+        return saved["toughest"]
     # Rank scheduled reviews only. Learning retries are not separate lapses.
-    return col.db.list("""
+    saved["toughest"] = col.db.list("""
         with recent as (
             select cid, ease, row_number() over (partition by cid order by r.id desc) as n
             from revlog r join cards c on c.id=r.cid
@@ -247,12 +279,18 @@ def toughest_cards(col):
         )
         select cid from ranked where rate>0 and pos <= (total+19)/20
     """)
+    return saved["toughest"]
 
 
-def deck_overview(col, deck):
+def deck_overview(col, deck, cache=None):
     did = int(deck)
     if not col.decks.name_if_exists(did):
         raise ValueError("Missing deck")
+    # This page shows card types and study-day totals. Keep just the last
+    # deck's history to bound memory when browsing many subdecks.
+    saved = cache.for_collection(col) if cache else {}
+    if saved.get("overview", {}).get("id") == str(did):
+        return saved["overview"]
     ids = ",".join(map(str, col.decks.deck_and_child_ids(did)))
     review, learning, new = col.db.first(f"""
         select count(*) filter (where type=2), count(*) filter (where type in (1,3)),
@@ -260,7 +298,7 @@ def deck_overview(col, deck):
         from cards where did in ({ids})
     """)
     # Keep Browse's collection-wide ranking, then narrow it to this deck.
-    hardest = ",".join(map(str, toughest_cards(col))) or "0"
+    hardest = ",".join(map(str, toughest_cards(col, cache))) or "0"
     tough = col.db.scalar(f"select count(*) from cards where did in ({ids}) and id in ({hardest})")
     cutoff = datetime.fromtimestamp(col.sched.day_cutoff)
     passed, attempts, finished = col.db.first(f"""
@@ -272,11 +310,12 @@ def deck_overview(col, deck):
         where c.did in ({ids}) and r.ease between 1 and 4 and r.type in (0,1,2,3) and r.id<?
     """, int((cutoff - timedelta(days=1)).timestamp() * 1000), col.sched.today,
         col.sched.day_cutoff, col.sched.day_cutoff * 1000)
-    return dict(id=str(did), counts=[review, learning, new], passed=passed, attempts=attempts,
-                tough=tough, finished=finished, history=history(col, did))
+    saved["overview"] = dict(id=str(did), counts=[review, learning, new], passed=passed,
+                             attempts=attempts, tough=tough, finished=finished, history=history(col, did))
+    return saved["overview"]
 
 
-def browse(col, req, audit_cache=None):
+def browse(col, req, audit_cache=None, cache=None):
     terms = []
     if did := req.get("deck"):
         name = col.decks.name_if_exists(int(did))
@@ -306,7 +345,7 @@ def browse(col, req, audit_cache=None):
             prefix = "cid:" if key == "duplicates" else "nid:"
             matches.append(prefix + (",".join(map(str, flagged)) or "0"))
     if "toughest" in checks:
-        matches.append("cid:" + (",".join(map(str, toughest_cards(col))) or "0"))
+        matches.append("cid:" + (",".join(map(str, toughest_cards(col, cache))) or "0"))
     if matches:
         terms.append(col.group_searches(*matches, joiner="OR"))
     query = col.build_search_string(*terms) if terms else ""

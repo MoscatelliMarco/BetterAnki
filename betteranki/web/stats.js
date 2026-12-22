@@ -14,8 +14,15 @@ const timeStr = t =>
     ? Math.floor(t / 3600000) + "h " + Math.floor((t / 60000) % 60) + "m"
     : Math.round(t / 60000) + " min";
 const dateAgo = n => new Date(Date.parse(data.history.today + "T00:00:00Z") - n * DAY);
-const dateText = (n, opts = { day: "numeric", month: "short" }) =>
-  dateAgo(n).toLocaleDateString(locale(), { ...opts, timeZone: "UTC" });
+// A yearly heatmap needs hundreds of labels but only a few date formats.
+const dateFormats = new Map();
+function dateText(n, opts = { day: "numeric", month: "short" }) {
+  const language = locale();
+  const key = language + JSON.stringify(opts);
+  if (!dateFormats.has(key))
+    dateFormats.set(key, new Intl.DateTimeFormat(language, { ...opts, timeZone: "UTC" }));
+  return dateFormats.get(key).format(dateAgo(n));
+}
 function series(history, count, end = 0) {
   const byDay = new Map(history.rows.map(([date, ...row]) => [date, row]));
   if (!count)
@@ -142,8 +149,8 @@ function heat(days, end) {
     const j = i + offset,
       n = end + days.length - 1 - i,
       d = dateAgo(n);
-    const m = dateText(n, { month: "short" });
     if (!(j % 7) && d.getUTCMonth() !== prev) {
+      const m = dateText(n, { month: "short" });
       prev = d.getUTCMonth();
       if (n - end >= 11) months += '<span style="grid-column:' + (j / 7 + 1) + '">' + m + "</span>";
     }

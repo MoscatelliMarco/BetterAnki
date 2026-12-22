@@ -146,6 +146,8 @@ BA_TEST_NATIVE=1 BA_TEST_STUDY_CLICK=1 PYTHONPATH="$contents/Resources/app_packa
   "$contents/Frameworks/Python.framework/Versions/Current/bin/python3" tests/desktop.py
 ```
 
-Replace `BA_TEST_STUDY_CLICK=1` with `BA_TEST_STUDY_SPEED=1` to time five openings each of a due and a finished deck with a walking cat. The test measures from the mouse click to Qt switching to the prepared native page. It excludes the display compositor.
+Replace `BA_TEST_STUDY_CLICK=1` with `BA_TEST_STUDY_SPEED=1` to time five openings each of a due and a finished deck. The test measures from the mouse click to Qt switching to the prepared native page. It excludes the display compositor. It also checks the prepared documents, completion screen, walking motion and the trajectory of a cat thrown in both directions.
+
+BetterAnki prepares an empty reviewer only when no other add-ons or custom reviewer scripts are active. With a pet on all pages it also prepares the empty answer bar. Anki selects the card, starts the timer and supplies the controls on demand. A change to either generated document forces a regular load of that document. Completion screens with scheduling details, deck descriptions or filtered deck actions use Anki's full page.
 
 For focused offscreen runs, set one of `BA_TEST_STUDY_KEYS=1`, `BA_TEST_FINISHED_BACK=1`, `BA_TEST_FINDER=1` or `BA_TEST_PETS=1` when running `tests/desktop.py`. Set `BETTERANKI_SHOTS` to an existing directory to save screenshots.

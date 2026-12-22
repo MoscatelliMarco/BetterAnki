@@ -598,6 +598,11 @@ def check_study_click(addon):
                 round(mw.width()*.56*mw.devicePixelRatioF()),
                 round(mw.height()*.47*mw.devicePixelRatioF())
             ).scaled(220, 100)
+        # QTest can deliver hover and press together. Keep the hover brightness
+        # constant so the pixel comparison checks only page transitions.
+        if selector == "#ba-decks":
+            js("document.getElementById('ba-decks').style.filter = 'none'", web)
+            pump(100)
         frames = [sample()]
         mouse(selector, web, wait=0)
         for _ in range(35):
@@ -670,6 +675,7 @@ def check_study_click(addon):
     addon.appearance()
     parent = mw.col.decks.by_name("Knowledge Base")["id"]
     if os.getenv("BA_TEST_STUDY_SPEED"):
+        from math import exp
         from statistics import median
 
         empty = mw.col.decks.id("Empty")
@@ -683,18 +689,29 @@ def check_study_click(addon):
 
         addon.pages.currentChanged.connect(page_changed)
         try:
-            for _ in range(5):
+            for trial in range(5):
                 for did, state in ((parent, "review"), (empty, "overview")):
                     mouse(f'.row .name[data-deck="{did}"]', wait=400)
-                    # Walk on the unobstructed left side through the switch.
-                    js("""(() => {
-                        window.BA.restorePet({kind:"cat",fraction:.10});
+                    if state == "review":
+                        assert set(addon.prepared_reviewer) == {mw.web, mw.bottomWeb}, addon.loading_deck_views
+                        js("window.baWarmMarker = true", mw.web)
+                        assert js("!document.querySelector('#middle button') && typeof intervalId === 'undefined'", mw.bottomWeb)
+                        js("window.baWarmMarker = true", mw.bottomWeb)
+                    # Throw in both directions, including the first reveal
+                    # when the hidden reviewer still has its initial size.
+                    throwing = state == "review" and trial < 2
+                    direction = (-1 if trial else 1) if throwing else 0
+                    origin = js("""(direction => {
+                        window.BA.restorePet({kind:"cat",fraction:direction<0 ? .9 : .1,height:direction ? 365 : 0});
                         const pet = window.BA.petPose();
-                        pet.animation.motion = {mode:"walk",target:440,speed:120};
-                        pet.animation.last = (performance.timeOrigin+performance.now())/1000;
-                        pet.facing = 1;
+                        const start = (performance.timeOrigin+performance.now())/1000;
+                        pet.animation.last = start;
+                        pet.animation.motion = direction ? {mode:"fall",vx:direction*1450,vy:-280,start}
+                            : {mode:"walk",target:440,speed:120};
+                        pet.facing = direction || 1;
                         window.BA.restorePet(pet);
-                    })()""")
+                        return start;
+                    })(""" + str(direction) + ")")
                     pump(100)
                     reveals.clear()
                     start = mouse(".deckStudy button[data-start]", wait=0)
@@ -707,7 +724,20 @@ def check_study_click(addon):
                     samples[state].append(round(1000 * (reveals[0] - start)))
                     pump(120)
                     pose = js("window.baPet.pose()", mw.web)
-                    assert pose["animation"]["motion"]["mode"] == "walk" and .11 < pose["fraction"] < .34, pose
+                    if state == "review":
+                        assert js("window.baWarmMarker === true", mw.web), "reviewer was reloaded"
+                        assert js("window.baWarmMarker === true && !!document.querySelector('#ansbut')", mw.bottomWeb)
+                    else:
+                        assert js('!!document.querySelector("meta[name=ba-finished]")', mw.web)
+                    if throwing:
+                        elapsed = pose["animation"]["last"] - origin
+                        distance = 1450 * (1 - exp(-.65 * elapsed)) / .65
+                        x = (128 if direction > 0 else 1152) + direction * distance
+                        assert pose["animation"]["motion"]["mode"] == "fall", pose
+                        assert abs(pose["fraction"] * 1280 - x) < 4, (x, pose)
+                        assert abs(pose["height"] - (365 + 280*elapsed - 820*elapsed**2)) < 2, pose
+                    else:
+                        assert pose["animation"]["motion"]["mode"] == "walk" and .11 < pose["fraction"] < .34, pose
                     assert js("!!document.querySelector('#qa, #ba-finished-actions')", mw.web)
                     mouse("#ba-trail button" if state == "review" else "#ba-decks", mw.web, wait=600)
                     assert mw.state == "deckBrowser"
@@ -716,6 +746,10 @@ def check_study_click(addon):
         for state, values in samples.items():
             print(f"{state} click to native page switch (ms) {values}, median {median(values)}")
         return
+    with patch.object(mw.web, "stdHtml", wraps=mw.web.stdHtml) as load:
+        with patch.object(addon, "can_warm_reviewer", False):
+            addon.warm_reviewer()
+        load.assert_not_called()
     did = mw.col.decks.by_name("Knowledge Base::SWE")["id"]
     children = mw.col.decks.deck_and_child_ids(did)
     cards = [mw.col.get_card(cid) for cid in mw.col.find_cards('"deck:Knowledge Base::SWE"')]
@@ -856,6 +890,7 @@ def check_study_keys(addon):
 
 
 def check_finished_back(addon):
+    from unittest.mock import patch
     from aqt.qt import Qt
     from PyQt6.QtTest import QTest
 
@@ -872,6 +907,19 @@ def check_finished_back(addon):
             break
     pump(350)
     shot("finished-direct")
+    assert js("!!document.querySelector('meta[name=ba-finished]')", mw.web)
+    with patch.object(mw.overview, "onStudyMore") as custom:
+        click(".congrats a", mw.web)
+        custom.assert_called_once()
+    info = mw.col.sched.congratulations_info()
+    with patch.object(mw.col.sched, "congratulations_info", return_value=info):
+        for field in ("have_user_buried", "review_remaining", "new_remaining", "is_filtered_deck"):
+            setattr(info, field, True)
+            assert addon.simple_finished_html() is None
+            setattr(info, field, False)
+        info.learn_remaining = 1
+        info.secs_until_next_learn = 90
+        assert addon.simple_finished_html() is None
     assert js("""(() => {
         const pet = document.getElementById('ba-pet');
         const rect = pet.getBoundingClientRect();
@@ -2502,8 +2550,8 @@ def check():
     js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}))")
     assert js("!document.querySelector('#ba-finder') && !!document.querySelector('.home')")
 
-    def with_history(col, deck):
-        result = deck_overview(col, deck)
+    def with_history(col, deck, cache=None):
+        result = deck_overview(col, deck, cache)
         set_history(result, 365)
         return result
 

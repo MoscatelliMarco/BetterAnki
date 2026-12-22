@@ -148,6 +148,13 @@ try {
   step(40);
   check(mode()==="fall" && pet.pose().fraction > released+.018,"Flick lost momentum");
   checkHandoff();
+  const thrown = pet.pose();
+  step(85);
+  const afterSlowFrame = pet.pose();
+  pet.restore(thrown);
+  check(Math.abs(pet.pose().fraction-afterSlowFrame.fraction)<.0001 &&
+    Math.abs(pet.pose().height-afterSlowFrame.height)<.1,
+    "A slow frame and a page handoff must advance the throw equally");
   later(1600);
   check(mode()==="rest","Flick failed to settle");
 
