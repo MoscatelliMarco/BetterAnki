@@ -1634,7 +1634,6 @@ button:disabled {
   cursor: pointer;
 }
 .mcpSettings .mcpSummary { color: var(--fg); font-weight: 500; justify-content: start; }
-.mcpSettings .mcpSummary[aria-expanded=true],
 .mcpTool:first-child { padding-top: 4px; }
 .mcpSummary[aria-expanded=true] svg { transform: rotate(90deg); }
 .mcpSummary span { margin-inline: auto 2px; color: var(--sub); font-weight: 400; }
