@@ -477,10 +477,14 @@ def check_preferences(addon):
         start.assert_called_once()
     primary = "metaKey" if sys.platform == "darwin" else "ctrlKey"
     click(".row .name")
-    for key, selector in (("d", ".search input:focus"), ("[", ".deckStudy"), ("[", ".home")):
+    for key, selector in (("d", "#ba-finder input:focus"), ("[", ".home")):
         js(f"document.body.dispatchEvent(new KeyboardEvent('keydown', {{key:'{key}', {primary}:true, bubbles:true}}))")
         pump(250)
         assert js(f"!!document.querySelector('{selector}')"), selector
+        if key == "d":
+            assert js("!!document.querySelector('.deckStudy')")
+            js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}))")
+            assert js("!document.querySelector('#ba-finder') && !!document.querySelector('.deckStudy')")
     print("Preferences OK")
 
 
@@ -1506,13 +1510,38 @@ def check():
     assert js("getComputedStyle(document.querySelector('#message')).bottom") == "21px"
     selected = js("document.querySelector('.row .name').dataset.deck")
 
+    find_key = "metaKey" if sys.platform == "darwin" else "ctrlKey"
+    js(f"document.body.dispatchEvent(new KeyboardEvent('keydown', {{key:'d', {find_key}:true, bubbles:true}}))")
+    assert js("document.activeElement.matches('#ba-finder input')")
+    assert js("""(() => {
+        const input = document.activeElement;
+        input.value = '___missing___';
+        input.dispatchEvent(new Event('input'));
+        if (document.querySelector('#ba-matches [role=option]')) return false;
+        input.value = BA.finderData().items.find(item => item.id === document.querySelector('.row .name').dataset.deck).name;
+        input.dispatchEvent(new Event('input'));
+        return document.querySelector('#ba-matches [aria-selected=true]').dataset.id;
+    })()""") == selected
+    pump(250)
+    shot("finder")
+    js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}))")
+    assert js("!document.querySelector('#ba-finder') && !!document.querySelector('.home')")
+
     def with_history(col, deck):
         result = deck_overview(col, deck)
         set_history(result, 365)
         return result
 
     with patch("betteranki.collection.deck_overview", side_effect=with_history):
-        click(".row .name")
+        js("BA.navigate('Find')")
+        js("""(() => {
+            const input = document.activeElement;
+            input.value = 'knowledge base';
+            input.dispatchEvent(new Event('input'));
+            input.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true}));
+            input.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowUp', bubbles:true}));
+        })()""")
+        click("#ba-matches [aria-selected=true]")
     assert mw.state == "deckBrowser"
     assert js("document.querySelector('.deckStudy [data-start]').dataset.start") == selected
     assert js("document.querySelectorAll('.deckMix strong').length") == 3
@@ -1583,6 +1612,13 @@ def check():
     js("document.body.dispatchEvent(new KeyboardEvent('keydown', {key:' ', bubbles:true}))")
     pump(800)
     assert addon.pages.currentWidget() is addon.native_host and not addon.pending_study
+    current_card = mw.reviewer.card.id
+    addon.find_deck()
+    pump(250)
+    assert js("document.activeElement.matches('#ba-finder input')", mw.web)
+    js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}))", mw.web)
+    pump(150)
+    assert not addon.finding and mw.state == "review" and mw.reviewer.card.id == current_card
     assert js("document.querySelectorAll('.recent .go').length") == 1
     assert dashboard_parked()
     assert addon.native_host.geometry() == dashboard_box

@@ -1,2 +1,88 @@
+#ba-finder {
+  box-sizing: border-box;
+  width: min(560px, 94vw);
+  max-width: none;
+  max-height: 84dvh;
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--rule);
+  border-radius: 14px;
+  background: var(--cardbg);
+  color: var(--fg);
+  font: 16px "DM Sans", sans-serif;
+  text-align: left;
+  box-shadow: none;
+}
 /* The pet sets inline visibility as it moves. Settings draws its own preview. */
 [data-ba-settings] [data-ba-pet] { visibility: hidden !important; }
+#ba-finder::backdrop, #ba-finder-shade { background: rgb(18 19 17 / 38%); }
+#ba-finder-shade { position: fixed; inset: 0; z-index: 2147483647; }
+#ba-finder header, #ba-finder [role=option] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+}
+#ba-finder header { padding: clamp(10px, 3vh, 18px) 18px; border-bottom: 1px solid var(--rule); }
+#ba-finder svg { width: 20px; height: 20px; flex: none; color: var(--sub); }
+#ba-finder input, #ba-finder span { flex: 1; min-width: 0; }
+#ba-finder input {
+  font: inherit;
+  font-size: 19px;
+  padding: 0;
+  color: inherit;
+  caret-color: var(--red);
+  background: transparent;
+  border: none;
+  outline: none;
+  box-shadow: none;
+}
+#ba-finder input::placeholder { color: var(--sub); }
+#ba-finder button {
+  font: 13px "DM Sans", sans-serif;
+  padding: 3px 7px;
+  color: var(--sub);
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+}
+#ba-matches {
+  padding: 8px;
+  max-height: min(390px, 58dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  color: var(--sub);
+  text-align: center;
+  line-height: 2.5;
+}
+#ba-finder [role=option] {
+  padding-left: 14px;
+  text-align: left;
+  color: var(--fg);
+  line-height: 1.35;
+  border-radius: 8px;
+  cursor: pointer;
+}
+#ba-finder [role=option]:first-child { margin-top: 4px; }
+#ba-finder strong, #ba-finder small {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+#ba-finder strong { font-weight: 500; }
+#ba-finder small { color: var(--sub); font-size: 13px; }
+#ba-finder mark { background: transparent; color: var(--red); font: inherit; }
+#ba-finder small mark { color: color-mix(in srgb, var(--red) 60%, var(--sub)); }
+#ba-finder [role=option] svg { visibility: hidden; color: var(--red); }
+#ba-finder [aria-selected=true] { background: color-mix(in srgb, var(--red) 10%, var(--cardbg)); }
+#ba-finder [aria-selected=true] svg { visibility: visible; }
+#ba-finder [role=option]:hover { background: var(--tint); }
+@media (prefers-reduced-motion: no-preference) {
+  #ba-finder[open] { animation: baFinderIn 130ms ease-out; }
+  @keyframes baFinderIn { from { opacity: 0; transform: translateY(-6px); } }
+}

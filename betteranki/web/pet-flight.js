@@ -1,6 +1,6 @@
 // Expand visible panels by the bird's footprint. These are preferences for
 // flight planning, never platforms or collision surfaces.
-const birdPanelSelector = "#preferences[open], #popup[open], .dropmenu:not([hidden]), .xpPanel, .deckSummary";
+const birdPanelSelector = "#preferences[open], #popup[open], #ba-finder[open], .dropmenu:not([hidden]), .xpPanel, .deckSummary";
 function birdPanels(size) {
   const panels = [];
   for (const el of document.querySelectorAll(birdPanelSelector)) {

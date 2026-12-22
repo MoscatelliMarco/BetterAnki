@@ -263,6 +263,7 @@ class BetterAnki(QObject):
                     self.cover_frame()
                 else:
                     self.arm_cover_timeout()
+                self.set_finding(False)
                 self.prepare_finished_page()
             show_finished()
             if self.open and previous.path() == "/congrats" and previous == mw.web.url():
@@ -275,6 +276,7 @@ class BetterAnki(QObject):
         self.pending_study = set()
         self.paint_ack = None
         self.loading_deck_views = set()
+        self.finding = False
         self.pet_menu = False
         self.pending_page = None
         self.sync_timer = QTimer(self)
@@ -450,12 +452,19 @@ class BetterAnki(QObject):
         if key in ("Backtab", "Shift+Backtab"):
             key = "Shift+Tab"
         bindings = self.bindings()
-        if self.pet_menu or self.pending_page == "Settings":
+        if self.pet_menu or self.finding or self.pending_page == "Settings":
             if event.type() == QEvent.Type.ShortcutOverride:
                 event.accept()
                 return True
             return False
         if mw.state == "deckBrowser":
+            # Handle Command/Ctrl before WebEngine translates platform modifiers.
+            if (not self.recording and key in bindings["find"]
+                    and event.modifiers() & Qt.KeyboardModifier.ControlModifier):
+                event.accept()
+                if event.type() == QEvent.Type.KeyPress and not event.isAutoRepeat():
+                    self.go("Find")
+                return True
             # Let Chromium receive configured combinations before Anki's QShortcuts.
             if event.type() == QEvent.Type.ShortcutOverride and (
                 self.recording or any(key in keys for name, keys in bindings.items() if name not in lookup.KEYS)
@@ -494,7 +503,7 @@ class BetterAnki(QObject):
         elif action == "sync":
             self.sync()
         elif action == "find":
-            self.go("Find")
+            self.find_deck()
         elif action.startswith("deck:"):
             if not self.busy():
                 self.go(action)
@@ -844,7 +853,7 @@ class BetterAnki(QObject):
         self.view.set_bridge_command(self.command, self)
         content = '<main id="swiss" class="app b"></main>' + script(
             self.dashboard_prefs(self.prefs()),
-            (*COMMON, *PET_SCRIPTS, "pet-sounds.js", "xp.js", "decks.js", "stats.js", "preview.js", "editor.js", "chord.js", "preferences.js", "app.js"),
+            (*COMMON, *PET_SCRIPTS, "pet-sounds.js", "xp.js", "finder.js", "decks.js", "stats.js", "preview.js", "editor.js", "chord.js", "preferences.js", "app.js"),
         )
         self.view.stdHtml(
             content,
@@ -869,6 +878,7 @@ class BetterAnki(QObject):
             self.lookup_panel = self.lookup_profile = None
 
     def stop(self):
+        self.set_finding(False)
         self.close_lookup()
         self.mcp.stop()
         self.drop_cover()
@@ -975,6 +985,7 @@ class BetterAnki(QObject):
         if self.pending_page == "Settings":
             self.send("endOverlay", None)
         self.transition += 1
+        self.set_finding(False)
         self.pet_menu = False
         self.pending_page = None
         self.pending_study.clear()
@@ -1099,6 +1110,35 @@ class BetterAnki(QObject):
             mw.toolbarWeb.adjustHeightToFit()
             mw.bottomWeb.adjustHeightToFit()
 
+    def set_finding(self, active):
+        if self.finding == active:
+            return
+        self.finding = active
+        # The native bars are separate documents outside the dialog's backdrop.
+        for bar in (mw.toolbarWeb, mw.bottomWeb):
+            bar.eval("""(() => {
+                const shade = document.createElement("div");
+                shade.id = "ba-finder-shade";
+                shade.onclick = () => pycmd("better-dismiss-finder");
+                document.body.append(shade);
+            })()""" if active else "document.getElementById('ba-finder-shade')?.remove()")
+
+    def find_deck(self):
+        # Keep the reviewer alive until the user actually chooses a deck.
+        token = self.transition
+
+        def show(data):
+            if not self.open or token != self.transition or not data or self.finding:
+                return
+            self.set_finding(True)
+            mw.web.setFocus()
+            mw.web.eval(
+                "(()=>{" + asset("finder.js") +
+                f"showFinder({js(data)}, id => pycmd('better-found:' + (id || '')));}})()"
+            )
+
+        self.view.evalWithCallback("window.BA?.finderData()", show)
+
     def go(self, target):
         if not self.open:
             return
@@ -1145,8 +1185,6 @@ class BetterAnki(QObject):
         mw.moveToState("deckBrowser")
         if target.startswith("deck:"):
             self.send("studyDeck", target[5:])
-        elif target == "Find":
-            self.send("navigate", "Find")
 
     def send(self, method, value):
         if self.open:
@@ -1607,6 +1645,8 @@ class BetterAnki(QObject):
         scripts.insert(finished)
 
     def decorate(self, content, context):
+        if isinstance(context, (TopToolbar, OverviewBottomBar, ReviewerBottomBar)):
+            content.head += style("finder.css")
         if isinstance(context, TopToolbar):
             content.head += (
                 style(*CSS)
@@ -1720,6 +1760,16 @@ class BetterAnki(QObject):
                     self.conf["petSize"] = value
                 mw.addonManager.writeConfig(__package__, self.conf)
                 self.appearance()
+            return True, None
+        if self.finding and msg == "better-dismiss-finder" and isinstance(
+                context, (TopToolbar, ReviewerBottomBar, OverviewBottomBar)):
+            mw.web.eval("document.querySelector('#ba-finder button')?.click()")
+            return True, None
+        if self.finding and context in (mw.reviewer, mw.overview) and msg.startswith("better-found:"):
+            self.set_finding(False)
+            did = msg.split(":", 1)[1]
+            if did.isdecimal():
+                self.go(("overview:" if self.prefs()["showDeckOverview"] else "deck:") + did)
             return True, None
         if (context is mw.overview and msg == f"better-overview:{self.transition}"
                 and (self.pending_study or self.cover is not None)):

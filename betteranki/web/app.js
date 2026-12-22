@@ -287,13 +287,8 @@ async function navigate(name, returning = false) {
   if (name === "Sync") return rpc("sync");
   if (!data) return;
   if (name === "Settings") return openSettings();
+  if (name === "Find") return findDeck();
   $("#preferences")?.close();
-  if (name === "Find") {
-    await navigate("Decks");
-    $(".search input")?.select();
-    $(".search input")?.focus();
-    return;
-  }
   const ticket = ++navigation;
   if (name === "Decks" && screen === name) return;
   if (name === "Browse" && screen === name) {
@@ -342,6 +337,34 @@ async function navigate(name, returning = false) {
   const prepared = initial && browseCache?.lang === prefs.lang ? browseCache.node : null;
   if (prepared) browseCache.node = null;
   render(false, prepared);
+}
+function finderData() {
+  const preferred = [...(prefs.showPinned ? prefs.pins : []), ...(prefs.showRecents ? data.recent : [])];
+  const items = [...new Set([...preferred, ...decks.keys()])].filter(id => decks.has(id))
+    .map(id => ({id, name: decks.get(id).name}));
+  const style = getComputedStyle($("#swiss"));
+  const colors = Object.fromEntries(["fg", "sub", "cardbg", "rule", "line", "red", "tint"].map(name =>
+    [name, style.getPropertyValue("--" + name)]));
+  return {items, colors, label: t("Find a deck"), empty: t("No decks found"), search: ic("search")};
+}
+function chooseDeck(id) {
+  if (!decks.has(id)) return toast(t("Deck not found."), true);
+  if (!canLeave()) return;
+  editToken++;
+  invalidateSearch();
+  clearTimeout(searchTimer);
+  edit = null;
+  return prefs.showDeckOverview ? openDeck(id) : study(id);
+}
+function findDeck(beforeSelect) {
+  if ($("#ba-finder") || $("#popup")?.open || $("#preferences")?.open || recording) return;
+  closeMenus();
+  hideDay();
+  showFinder(finderData(), id => {
+    if (!id) return;
+    beforeSelect?.();
+    chooseDeck(id);
+  });
 }
 let starting = false;
 async function study(id) {
@@ -590,6 +613,11 @@ document.addEventListener("keydown", e => {
     return;
   }
   if ($("#preferences")?.open || e.isComposing || e.defaultPrevented) return;
+  if (shortcut && prefs.keys.find.includes(key)) {
+    e.preventDefault();
+    if (!e.repeat) navigate("Find");
+    return;
+  }
   if (!editing) {
     if (screen === "Decks" && prefs.keys.home.includes("Tab+Enter") &&
         key === "Tab" && e.target === document.body && !Object.values(prefs.keys).some(keys => keys.includes("Tab"))) {
@@ -598,7 +626,7 @@ document.addEventListener("keydown", e => {
       return;
     }
     const action = Object.keys(prefs.keys).find(name =>
-      (name.startsWith("deck:") || name === "find" ||
+      (name.startsWith("deck:") ||
        (name === "deck" && screen === "Deck") || (name === "home" && screen === "Decks")) &&
       prefs.keys[name].includes(key));
     if (action && !(["Space","Enter"].includes(key) && e.target.closest("button:not([data-start])"))) {
@@ -612,7 +640,6 @@ document.addEventListener("keydown", e => {
         if (canLeave()) return study(id);
         return;
       }
-      return navigate("Find");
     }
   }
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && edit) {
@@ -640,6 +667,7 @@ document.addEventListener("keydown", e => {
 });
 const companion = studyPet(false, {startup:true});
 window.BA = {
+  finderData,
   petSound: petAudio.play,
   petPose: companion.pose,
   restorePet: companion.restore,
@@ -735,9 +763,10 @@ window.BA = {
         $("#swiss").classList.add("nativeStudy");
         category = "Study";
         openSettings({token, petPreview});
-      } else await navigate(target.startsWith("deck:") ? "Decks" : target);
+      } else if (target.startsWith("overview:")) await chooseDeck(target.slice(9));
+      else await navigate(target.startsWith("deck:") ? "Decks" : target);
     } finally {
-      if (screen === target || target === "Settings" || target === "Find" || target.startsWith("deck:")) {
+      if (screen === target || target === "Settings" || target.startsWith("overview:") || target.startsWith("deck:")) {
         void $(".screen").offsetHeight;
         await document.fonts.ready;
         requestAnimationFrame(() => requestAnimationFrame(() => pycmd("better-page:" + token)));

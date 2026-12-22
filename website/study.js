@@ -284,7 +284,7 @@ function exitReview() {
   render();
 }
 document.addEventListener("click", event => {
-  if (!session || $("#preferences")?.open) return;
+  if (!session || $("#ba-finder") || $("#preferences")?.open) return;
   const button = event.target.closest("button");
   if (!button) return;
   if (button.closest(".lookupMenu, .lookupPane, .lookupTrigger")) return;
@@ -308,10 +308,15 @@ document.addEventListener("click", event => {
   else if (button.hasAttribute("data-rating")) rateCard(+button.dataset.rating);
 }, true);
 document.addEventListener("keydown", event => {
-  if (!session || $("#preferences")?.open) return;
+  if (!session || $("#ba-finder") || $("#preferences")?.open) return;
   if (event.key !== "Escape" && event.target.closest(".lookupPane, .lookupMenu")) return;
   event.stopImmediatePropagation();
   const key = chord(event);
+  if (!event.isComposing && prefs.keys.find.includes(key)) {
+    event.preventDefault();
+    if (!event.repeat) findDeck(exitReview);
+    return;
+  }
   if (lookupKey(event, key)) return;
   const back = event.key === "Escape" || prefs.keys.back.includes(key);
   const action = (session.revealed ? answerActions : ["show"]).find(name => prefs.keys[name].includes(key));

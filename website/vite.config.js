@@ -4,8 +4,8 @@ import react from "@vitejs/plugin-react";
 import { copy } from "./copy.js";
 
 // Anki loads these scripts in a single lexical scope. Use the same order in the browser.
-const scripts = ["art", "locales", "shared", "pet-flight", "pet-art", "pets", "pet-sounds", "xp", "decks", "stats", "preview", "editor", "chord", "preferences", "app"];
-const styles = ["fonts", "base", "swiss", "nav", "editor", "layout", "xp"];
+const scripts = ["art", "locales", "shared", "pet-flight", "pet-art", "pets", "pet-sounds", "xp", "finder", "decks", "stats", "preview", "editor", "chord", "preferences", "app"];
+const styles = ["fonts", "base", "swiss", "nav", "editor", "layout", "finder", "xp"];
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 
 function studyAssets() {
