@@ -1745,7 +1745,7 @@ button:disabled {
   flex-direction: column;
   scroll-padding-bottom: var(--study-height);
 }
-.app .page.deckOverview { flex: none; margin-block: 0 auto; padding-block: 36px 28px; }
+.app .page.deckOverview { flex: none; margin-block: 0 auto; padding-block: 48px 40px; }
 .deckStudy {
   position: sticky;
   bottom: 0;

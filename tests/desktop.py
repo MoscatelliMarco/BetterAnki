@@ -1583,7 +1583,7 @@ def check():
         const box = s => document.querySelector(s).getBoundingClientRect();
         const above = box('.deckSummary').top - box('.screen').top;
         const below = box('.deckStudy').top - box('.bottomStats').bottom;
-        return above >= 24 && above <= 34 && below > above;
+        return above >= 38 && above <= 41 && below > above;
     })()""")
     shot("deck-tall")
     mw.resize(1280, 860)
