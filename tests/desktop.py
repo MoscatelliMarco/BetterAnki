@@ -488,6 +488,28 @@ def check_preferences(addon):
     print("Preferences OK")
 
 
+REVIEW_ROOT = "document.getElementById('ba-review-bar').shadowRoot"
+
+
+def review_click(selector, wait):
+    assert js(f"!!{REVIEW_ROOT}.querySelector('{selector}')", mw.web)
+    js(f"{REVIEW_ROOT}.querySelector('{selector}').click()", mw.web)
+    pump(wait)
+
+
+def check_finder_bars(visible):
+    for bar in (mw.toolbarWeb, mw.bottomWeb):
+        if visible:
+            assert js("""(() => {
+                const shade = document.querySelector('#ba-finder-shade');
+                if (shade?.offsetWidth !== innerWidth || shade.offsetHeight !== innerHeight) return false;
+                const color = getComputedStyle(shade).backgroundColor;
+                return color === 'rgba(18, 19, 17, 0.38)';
+            })()""", bar)
+        else:
+            assert js("!document.querySelector('#ba-finder-shade')", bar)
+
+
 def dashboard_parked():
     from aqt.qt import Qt
     return (view.isVisible() and view.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
@@ -499,6 +521,949 @@ def dashboard_parked():
                     getComputedStyle(app.querySelector('.screen')).visibility === 'hidden' &&
                     (!pet || !pet.getClientRects().length);
             })()"""))
+
+
+def check_study_click(addon):
+    from aqt.customstudy import CustomStudy
+    from unittest.mock import patch
+    from aqt.qt import QPoint, Qt
+    from PyQt6.QtTest import QTest
+
+    def mouse(selector, web=view, wait=800):
+        x, y = js(f"""(() => {{
+            const scope = document.querySelector('#ba-review-bar')?.shadowRoot;
+            const el = scope?.querySelector('{selector}') || document.querySelector('{selector}');
+            const r = el.getBoundingClientRect();
+            return [r.left + r.width / 2, r.top + r.height / 2];
+        }})()""", web)
+        point = QPoint(round(x), round(y))
+        target = mw.childAt(web.mapTo(mw, point))
+        assert target and (target is web or web.isAncestorOf(target)), (selector, target)
+        start = time.perf_counter()
+        QTest.mouseClick(target, Qt.MouseButton.LeftButton, pos=target.mapFrom(web, point))
+        pump(wait)
+        return start
+
+    def check_footer():
+        # Inspect the composited window. A pet can have a valid bounding box
+        # while an opaque sibling WebEngine view hides it completely.
+        assert mw.bottomWeb.isHidden() and mw.web.height() == addon.study_host.height()
+        width, x, y, size = js("""(() => {
+            const r = document.querySelector('#ba-pet').getBoundingClientRect();
+            return [innerWidth, r.left, r.top, r.width];
+        })()""", mw.web)
+        frame = mw.grab().toImage()
+        scale = frame.width() / width
+        top = round(mw.web.mapTo(mw, QPoint()).y() * frame.devicePixelRatio())
+        fur = 0
+        for i in range(-5, round(size)+5, 2):
+            for j in range(-5, round(size)+5, 2):
+                px, py = round((x+i)*scale), top + round((y+j)*scale)
+                if frame.valid(px, py):
+                    color = frame.pixelColor(px, py)
+                    fur += color.red() > 200 and 115 < color.green() < 190 and color.blue() < 110
+        assert fur > 10, ("Missing orange cat in window", x, y, size, fur)
+        for height in (10, 40, 76):
+            for fraction in (.12, .88):
+                px = round(frame.width()*fraction)
+                if abs(width*fraction-x-size/2) > size:
+                    pixel = frame.pixelColor(px, frame.height()-round(height*scale))
+                    assert pixel.name() == "#181917", (height, fraction, pixel.name())
+
+    def check_transition(selector, web):
+        # A QWidget grab misses old WebEngine textures replayed by Cocoa.
+        # Watch Chromium as well, including the first frame with a pet.
+        opening = web is not view
+        if opening:
+            js("window.baPet.restore({kind:'cat',fraction:.18})", mw.web)
+            pump(80)
+            js("""(() => {
+                window.firstFrames = [];
+                const measure = () => {
+                    const pet = document.querySelector('[data-ba-pet]');
+                    const box = pet?.getBoundingClientRect();
+                    const deck = getComputedStyle(document.querySelector('.screen')).visibility === 'visible';
+                    const settings = !!document.querySelector('#preferences[open]');
+                    if (deck || settings || box?.width) {
+                        firstFrames.push([deck, settings, box && (box.x + box.width/2)/innerWidth]);
+                    }
+                    if (firstFrames.length < 3) requestAnimationFrame(measure);
+                };
+                requestAnimationFrame(measure);
+            })()""")
+        def sample():
+            return mw.grab().toImage().copy(
+                round(mw.width()*.22*mw.devicePixelRatioF()),
+                round(mw.height()*.14*mw.devicePixelRatioF()),
+                round(mw.width()*.56*mw.devicePixelRatioF()),
+                round(mw.height()*.47*mw.devicePixelRatioF())
+            ).scaled(220, 100)
+        frames = [sample()]
+        mouse(selector, web, wait=0)
+        for _ in range(35):
+            pump(14)
+            frame = sample()
+            if frame != frames[-1]:
+                frames.append(frame)
+        assert len(frames) == 2, ("Unexpected transition frames", selector, len(frames))
+        if opening:
+            observed = js("window.firstFrames")
+            settings = selector == ".brand"
+            assert len(observed) == 3 and all(
+                deck != settings and modal == settings and x and abs(x - .18) < .005
+                for deck, modal, x in observed
+            ), (selector, observed)
+
+    def question(reveal=True):
+        assert mw.state == "review" and mw.reviewer.state == "question", mw.state
+        assert addon.pages.currentWidget() is addon.native_host and not addon.pending_study, addon.pending_study
+        assert dashboard_parked() and addon.cover is None and mw.web.isVisible()
+        assert js("document.querySelector('#qa').innerText.includes('stack')", mw.web)
+        shot("study-question")
+        check_footer()
+        if reveal:
+            mouse("#ansbut", mw.web, wait=350)
+            assert mw.reviewer.state == "answer"
+            check_footer()
+            assert js(f"{REVIEW_ROOT}.querySelectorAll('[data-ease]').length", mw.web) == 4
+            shot("study-answer")
+            # Exercise each visible button through Qt without consuming cards.
+            js("window.baPet.restore({kind:'cat', fraction:.2, height:0})", mw.web)
+            pump(120)
+            with patch.object(mw, "onEditCurrent") as edit, patch.object(mw.reviewer, "showContextMenu") as more:
+                mouse("[data-command=edit]", mw.web, wait=120)
+                mouse("[data-command=more]", mw.web, wait=120)
+                edit.assert_called_once()
+                more.assert_called_once()
+            with patch.object(mw.reviewer, "_answerCard") as grade:
+                for ease in (1, 2, 3, 4):
+                    mouse(f'[data-ease="{ease}"]', mw.web, wait=120)
+                    grade.assert_called_once_with(ease)
+                    grade.reset_mock()
+                addon.conf["passFail"] = True
+                addon.appearance()
+                pump(240)
+                assert js(f"""Array.from({REVIEW_ROOT}.querySelectorAll('[data-ease]'),
+                    b => [b.dataset.ease, b.firstChild.nodeValue])""", mw.web) == [["1", "Fail"], ["3", "Pass"]]
+                mouse('[data-ease="3"]', mw.web, wait=120)
+                grade.assert_called_once_with(3)
+                addon.conf["passFail"] = False
+                addon.appearance()
+                pump(240)
+            check_transition(".brand", mw.toolbarWeb)
+            assert js("document.querySelector('#preferences').open")
+            assert js("getComputedStyle(document.querySelector('.home')).visibility === 'hidden'")
+            check_transition("[data-close-settings]", view)
+            assert dashboard_parked() and mw.reviewer.state == "answer"
+            check_transition("#ba-trail button", mw.web)
+        else:
+            check_transition("[data-view=Decks]", mw.toolbarWeb)
+        assert mw.state == "deckBrowser"
+        assert view.isVisible() and addon.native_host.isHidden() and not mw.bottomWeb.isVisible()
+        assert addon.cover is None
+        point = QPoint(view.width() // 2, view.height() - 50)
+        assert view.isAncestorOf(mw.childAt(view.mapTo(mw, point)))
+        shot("decks-after-study")
+
+    addon.conf.update(showDeckOverview=True, showXP=True, showFacts=True, theme="dark",
+                      pet="cat", petSize="small", petPages="all", showPet=True)
+    addon.appearance()
+    parent = mw.col.decks.by_name("Knowledge Base")["id"]
+    if os.getenv("BA_TEST_STUDY_SPEED"):
+        from statistics import median
+
+        empty = mw.col.decks.id("Empty")
+        addon.refresh()
+        pump(650)
+        samples = {"review": [], "overview": []}
+        reveals = []
+        def page_changed(index):
+            if addon.pages.widget(index) is addon.native_host:
+                reveals.append(time.perf_counter())
+
+        addon.pages.currentChanged.connect(page_changed)
+        try:
+            for _ in range(5):
+                for did, state in ((parent, "review"), (empty, "overview")):
+                    mouse(f'.row .name[data-deck="{did}"]', wait=400)
+                    # Walk on the unobstructed left side through the switch.
+                    js("""(() => {
+                        window.BA.restorePet({kind:"cat",fraction:.10});
+                        const pet = window.BA.petPose();
+                        pet.animation.motion = {mode:"walk",target:440,speed:120};
+                        pet.animation.last = (performance.timeOrigin+performance.now())/1000;
+                        pet.facing = 1;
+                        window.BA.restorePet(pet);
+                    })()""")
+                    pump(100)
+                    reveals.clear()
+                    start = mouse(".deckStudy button[data-start]", wait=0)
+                    for _ in range(200):
+                        if reveals:
+                            break
+                        assert addon.cover is None and addon.pages.currentWidget() is view
+                        pump(10)
+                    assert len(reveals) == 1 and mw.state == state, (state, addon.pending_study)
+                    samples[state].append(round(1000 * (reveals[0] - start)))
+                    pump(120)
+                    pose = js("window.baPet.pose()", mw.web)
+                    assert pose["animation"]["motion"]["mode"] == "walk" and .11 < pose["fraction"] < .34, pose
+                    assert js("!!document.querySelector('#qa, #ba-finished-actions')", mw.web)
+                    mouse("#ba-trail button" if state == "review" else "#ba-decks", mw.web, wait=600)
+                    assert mw.state == "deckBrowser"
+        finally:
+            addon.pages.currentChanged.disconnect(page_changed)
+        for state, values in samples.items():
+            print(f"{state} click to native page switch (ms) {values}, median {median(values)}")
+        return
+    did = mw.col.decks.by_name("Knowledge Base::SWE")["id"]
+    children = mw.col.decks.deck_and_child_ids(did)
+    cards = [mw.col.get_card(cid) for cid in mw.col.find_cards('"deck:Knowledge Base::SWE"')]
+    for card in cards:
+        card.queue = card.type = 2
+        card.ivl = 3
+        card.due = mw.col.sched.today + 1
+    mw.col.update_cards(cards)
+    addon.refresh()
+    pump(600)
+    with patch.object(mw.reviewer, "nextCard", wraps=mw.reviewer.nextCard) as first_card:
+        # Simulate another click before the first question has painted.
+        with patch.object(addon, "reveal_review") as reveal:
+            mouse(".today [data-start]")
+            reveal.assert_called_once_with(addon.transition)
+            mouse(".today [data-start]", wait=350)
+        first_card.assert_called_once()
+    addon.reveal_review(addon.transition)
+    pump(350)
+    question()
+    if not js(f"""!!document.querySelector('.row .name[data-deck="{did}"]')"""):
+        mouse(f'[data-expand="{parent}"]')
+    for due in (False, True):
+        if due:
+            cards[0].due = mw.col.sched.today
+            mw.col.update_card(cards[0])
+            addon.refresh()
+            pump(450)
+        mouse(f'.row .name[data-deck="{did}"]')
+        shot("study-click-deck")
+        with patch.object(mw.overview, "refresh", wraps=mw.overview.refresh) as refresh:
+            mouse(f'.deckStudy [data-start="{did}"]', wait=1300)
+            assert refresh.call_count == (0 if due else 1), refresh.call_count
+        assert mw.col.decks.get_current_id() == did
+        if due:
+            assert mw.reviewer.card.did in children
+            question(reveal=False)
+        else:
+            assert mw.state == "overview" and addon.cover is None and dashboard_parked()
+            shot("study-click-finished")
+            mouse("#ba-finished-actions button:nth-child(2)", mw.web)
+            dialog = mw.app.activeModalWidget()
+            assert isinstance(dialog, CustomStudy) and dialog.deck_id == did
+            dialog.reject()
+            pump(350)
+            assert js("!!document.querySelector('.home') && !document.querySelector('.deckOverview')")
+            check_transition("#ba-decks", mw.web)
+            assert mw.state == "deckBrowser" and js("!!document.querySelector('.home')")
+    print("Study Now mouse checks passed")
+
+
+def check_study_keys(addon):
+    from unittest.mock import patch
+    from aqt.qt import Qt, QTimer
+    from PyQt6.QtTest import QTest
+
+    due = mw.col.decks.by_name("Knowledge Base")["id"]
+    empty = mw.col.decks.id("Empty")
+    addon.conf.update(showDeckOverview=True, theme="dark", pet="bird", petSize="regular", petPages="all", showPet=True)
+    addon.appearance()
+    addon.refresh()
+    pump(550)
+    controls = addon.finished_controls
+    repeats = []
+
+    def during_transition():
+        # Force the last native footer button to take focus before the
+        # outgoing deck disappears. The second press belongs to Study Now.
+        mw.bottomWeb.setFocus()
+        mw.bottomWeb.evalWithCallback("document.querySelector('#header button:last-child').focus()", repeat)
+
+    def repeat(_):
+        repeats.append(key)
+        QTest.keyClick(mw.bottomWeb.focusProxy(), key)
+        # A queued bridge activation can also arrive after focus has moved.
+        mw.bottomWeb.eval("pycmd('description')")
+        QTimer.singleShot(100, controls)
+
+    keys = (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter)
+    with patch.object(mw.overview, "edit_description") as description, \
+            patch.object(addon, "finished_controls", during_transition):
+        for key in keys:
+            for did in (empty, due):
+                click(f'.row .name[data-deck="{did}"]', wait=350)
+                assert js("document.querySelector('.deckStudy button')?.dataset.start") == str(did)
+                if key == Qt.Key.Key_Space and did == empty:
+                    js("""(() => {
+                        window.BA.restorePet({kind:'bird',fraction:.14,height:420,flying:true});
+                        const bird = document.querySelector('#ba-pet');
+                        const box = bird.getBoundingClientRect();
+                        bird.dispatchEvent(new MouseEvent('contextmenu', {
+                            clientX:box.left+40,clientY:box.top+40,button:2,bubbles:true,cancelable:true
+                        }));
+                        window.menuGap = () => bird.getBoundingClientRect().bottom -
+                            bird.shadowRoot.querySelector('.dropmenu').getBoundingClientRect().bottom;
+                    })()""")
+                    pump(530)
+                    assert abs(js("menuGap()")-48) < 1
+                    shot("bird-menu-moving")
+                    pump(1000)
+                    assert js("document.querySelector('#ba-pet').dataset.motion") == "think"
+                    assert abs(js("menuGap()")-48) < 1
+                    shot("bird-menu-landed")
+                    QTest.keyClick(view.focusProxy(), Qt.Key.Key_Escape)
+                    pump(100)
+                QTest.keyClick(view.focusProxy(), key)
+                pump(1300)
+                assert not description.called, (key, did)
+                assert not addon.pending_study and addon.cover is None
+                assert addon.pages.currentWidget() is addon.native_host
+                if did == due:
+                    assert mw.state == "review" and mw.reviewer.state == "question"
+                    click("#ba-trail button", mw.web, wait=800)
+                else:
+                    assert mw.state == "overview"
+                    assert js("document.getElementById('header').inert", mw.bottomWeb)
+                    assert js("!!document.querySelector('#ba-finished-actions')", mw.web)
+                    click("#ba-finished-actions button:last-child", mw.web)
+                    description.assert_called_once_with()
+                    description.reset_mock()
+                    click("#ba-decks", mw.web, wait=800)
+                assert mw.state == "deckBrowser"
+    assert repeats == list(keys)
+    addon.conf.update(showPet=False)
+    addon.appearance()
+    pump(350)
+    with patch.object(mw.overview, "edit_description") as description:
+        for key in keys[:2]:
+            click(f'.row .name[data-deck="{empty}"]', wait=350)
+            QTest.keyPress(view.focusProxy(), key)
+            pump(1100)
+            QTest.keyRelease(mw.web.focusProxy(), key)
+            pump(150)
+            assert mw.state == "overview" and addon.cover is None and not description.called
+            assert mw.bottomWeb.isVisible() and js("!!document.querySelector('#ba-decks')", mw.web)
+            click("#ba-decks", mw.web, wait=800)
+    print("Study shortcuts passed")
+
+
+def check_finished_back(addon):
+    from aqt.qt import Qt
+    from PyQt6.QtTest import QTest
+
+    empty = mw.col.decks.id("Empty")
+    mw.col.decks.select(empty)
+    addon.conf.update(showPet=True, pet="cat", petPages="other", petSize="small", theme="dark")
+    addon.appearance()
+    pump(300)
+    js("window.BA.restorePet({kind:'cat',fraction:.19,height:0})")
+    addon.study(str(empty), lambda: None)
+    for _ in range(60):
+        pump(100)
+        if mw.state == "overview" and not addon.pending_study and addon.cover is None and js("!!document.querySelector('#ba-decks')", mw.web):
+            break
+    pump(350)
+    shot("finished-direct")
+    assert js("""(() => {
+        const pet = document.getElementById('ba-pet');
+        const rect = pet.getBoundingClientRect();
+        return pet.dataset.motion === 'rest' && rect.bottom === innerHeight &&
+            Math.abs((rect.x+29)/innerWidth-.19) < .005 &&
+            document.elementFromPoint(rect.x+29, rect.y+29) === pet;
+    })()""", mw.web)
+    assert not mw.bottomWeb.isVisible()
+    assert js("document.querySelectorAll('#ba-finished-actions button').length", mw.web) == 3
+    js("window.clicked = -1; document.querySelectorAll('#header button')[1].onclick = e => { window.clicked = 1; return false; }; void 0", mw.bottomWeb)
+    click("#ba-finished-actions button:nth-child(2)", mw.web)
+    assert js("window.clicked", mw.bottomWeb) == 1
+    click("#ba-decks", mw.web, wait=800)
+    assert abs(js("window.BA.petPose().fraction")-.19) < .005
+    primary = "metaKey" if sys.platform == "darwin" else "ctrlKey"
+    for native in (False, True):
+        addon.conf.update(showPet=native, pet="cat", petPages="all", petSize="small")
+        addon.appearance()
+        mw.moveToState("overview")
+        for _ in range(50):
+            pump(100)
+            if not addon.pending_study and addon.cover is None and js("!!document.querySelector('#ba-decks')", mw.web):
+                break
+        assert js("!!document.querySelector('#ba-decks')", mw.web)
+        assert addon.cover is None
+        mw.web.setFocus()
+        QTest.keyClick(mw.web.focusProxy(), Qt.Key.Key_D, Qt.KeyboardModifier.ControlModifier)
+        pump(350)
+        assert js("""(() => {
+            const dialog = document.querySelector('#ba-finder');
+            return dialog?.open && dialog.offsetWidth <= 560 &&
+                dialog.querySelector('header svg').getBoundingClientRect().width === 20 &&
+                getComputedStyle(dialog, '::backdrop').backgroundColor === 'rgba(18, 19, 17, 0.38)';
+        })()""", mw.web)
+        check_finder_bars(True)
+        shot("finished-finder")
+        click("#ba-finder-shade", mw.toolbarWeb)
+        assert not addon.finding and mw.state == "overview"
+        check_finder_bars(False)
+        click(".brand", mw.toolbarWeb, wait=650)
+        assert mw.state == "overview" and mw.web.isVisible()
+        assert js("document.querySelector('#preferences').open")
+        if native:
+            assert js("getComputedStyle(document.querySelector('#ba-pet')).visibility === 'hidden'", mw.web)
+        shot("finished-settings")
+        click("[data-close-settings]", wait=400)
+        assert mw.state == "overview" and addon.pages.currentWidget() is addon.native_host
+        if native:
+            assert mw.web.height() == addon.study_host.height()
+            js("window.baPet.restore({kind:'cat',fraction:.78,height:0})", mw.web)
+            pump(100)
+            assert js("document.getElementById('ba-pet').getBoundingClientRect().bottom === innerHeight", mw.web)
+            assert js("window.baPet.previewState().edges === undefined", mw.web)
+            for width in (1280, 320):
+                mw.resize(width, 860)
+                pump(350)
+                assert not mw.bottomWeb.isVisible()
+                # Move the cat clear to test each button, then place it over Options.
+                js("window.baPet.restore({kind:'cat',fraction:.7,height:160})", mw.web)
+                assert js("""(() => {
+                    const actions = document.querySelectorAll('#ba-finished-actions button');
+                    return actions.length === 3 && Array.from(actions).every(button => {
+                        const r = button.getBoundingClientRect();
+                        return r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight &&
+                            document.elementFromPoint(r.x+r.width/2, r.y+r.height/2) === button;
+                    });
+                })()""", mw.web)
+                assert mw.web.height() == addon.study_host.height()
+                assert js("""(() => {
+                    const r = document.querySelector('#ba-finished-actions button').getBoundingClientRect();
+                    const x = r.x+r.width/2, y = r.y+r.height/2;
+                    window.baPet.restore({kind:'cat',fraction:x/innerWidth,height:0});
+                    return document.elementFromPoint(x,y) === document.querySelector('#ba-pet');
+                })()""", mw.web)
+                pump(120)
+                assert js("document.getElementById('ba-pet').getBoundingClientRect().bottom === innerHeight", mw.web)
+                shot(f"finished-pet-{width}")
+            js("pycmd('better-pet:remove')", mw.web)
+            pump(2300)
+            assert not addon.conf["showPet"] and not addon.pet_overlay
+            assert mw.web.height() + mw.bottomWeb.height() == addon.study_host.height()
+            assert js("getComputedStyle(document.body).paddingBottom === '0px'", mw.web)
+            mw.web.setFocus()
+            QTest.keyClick(mw.web.focusProxy(), Qt.Key.Key_BracketLeft, Qt.KeyboardModifier.ControlModifier)
+        else:
+            assert mw.web.height() + mw.bottomWeb.height() == addon.study_host.height()
+            js(f"window.dispatchEvent(new KeyboardEvent('keydown', {{key:'[', {primary}:true}}))", mw.web)
+        pump(650)
+        assert mw.state == "deckBrowser" and view.isVisible() and js("!!document.querySelector('.home')")
+        assert not addon.pet_overlay and mw.bottomWeb.mask().isEmpty()
+    print("Finished deck Back shortcut OK")
+
+
+def check_finder(addon):
+    from aqt.qt import Qt
+    from PyQt6.QtTest import QTest
+
+    def find(web, query):
+        web.setFocus()
+        QTest.keyClick(web.focusProxy(), Qt.Key.Key_D, Qt.KeyboardModifier.ControlModifier)
+        pump(300)
+        assert js("document.activeElement.matches('#ba-finder input')", web)
+        QTest.keyClicks(web.focusProxy(), query)
+        pump(200)
+        assert js("document.activeElement.value", web) == query
+        assert js("document.querySelector('#ba-matches [aria-selected=true] strong').textContent", web) == "Python"
+
+    python_id = str(mw.col.decks.by_name("Knowledge Base::SWE::Python")["id"])
+    addon.conf.update(theme="light")
+    addon.appearance()
+    pump(200)
+    find(view, "swe pyt")
+    assert js("""(() => {
+        const dialog = document.querySelector('#ba-finder');
+        const row = dialog.querySelector('[aria-selected=true]');
+        const title = row.querySelector('strong mark'), path = row.querySelector('small mark');
+        const style = getComputedStyle(dialog, '::backdrop');
+        const center = el => {
+            const box = el.getBoundingClientRect();
+            return box.top + box.height / 2;
+        };
+        return title.textContent === 'Pyt' && path.textContent === 'SWE' &&
+            getComputedStyle(title).color !== getComputedStyle(path).color &&
+            getComputedStyle(title).fontWeight === '500' &&
+            !row.hasAttribute('title') && !row.querySelector('svg:first-child') &&
+            Math.abs(center(row) - center(row.querySelector('svg'))) < 1 &&
+            Math.abs(center(dialog) - innerHeight / 2) < 1 &&
+            getComputedStyle(row).marginTop === '4px' && getComputedStyle(row).paddingLeft === '14px' &&
+            style.backdropFilter === 'none' && style.backgroundColor === 'rgba(18, 19, 17, 0.38)' &&
+            getComputedStyle(dialog.querySelector('#ba-matches')).scrollbarWidth === 'thin';
+    })()""")
+    shot("finder-light")
+    QTest.keyClick(view.focusProxy(), Qt.Key.Key_Return)
+    pump(600)
+    assert js("document.querySelector('.deckStudy [data-start]')?.dataset.start") == python_id
+    click(".deckStudy [data-start]", wait=1800)
+    assert mw.state == "review"
+    find(mw.web, "pyt")
+    check_finder_bars(True)
+    shot("review-finder")
+    QTest.keyClick(mw.web.focusProxy(), Qt.Key.Key_Escape)
+    pump(250)
+    assert not addon.finding and mw.state == "review" and mw.reviewer.state == "question"
+    check_finder_bars(False)
+    find(mw.web, "python")
+    click("#ba-matches [aria-selected=true]", mw.web, 1000)
+    assert mw.state == "deckBrowser"
+    assert js("document.querySelector('.deckStudy [data-start]')?.dataset.start") == python_id
+    addon.conf.update(showDeckOverview=False, theme="dark")
+    addon.appearance()
+    mw.resize(360, 540)
+    pump(300)
+    find(view, "python")
+    js("""(() => {
+        const input = document.activeElement;
+        input.value = 'a';
+        input.dispatchEvent(new Event('input'));
+    })()""")
+    pump(200)
+    assert js("""(() => {
+        const box = document.querySelector('#ba-finder').getBoundingClientRect();
+        return box.width <= innerWidth && Math.abs(box.top + box.bottom - innerHeight) < 2;
+    })()""")
+    shot("finder-dark-narrow")
+    js("""(() => {
+        const input = document.activeElement;
+        input.value = 'python';
+        input.dispatchEvent(new Event('input'));
+    })()""")
+    click("#ba-matches [aria-selected=true]", wait=1800)
+    assert mw.state == "review" and str(mw.reviewer.card.did) == python_id
+    addon.conf.update(showPet=True, pet="cat", petPages="all")
+    addon.appearance()
+    mw.resize(1280, 860)
+    pump(700)
+    mw.reviewer._showAnswer()
+    pump(400)
+    find(mw.web, "pyt")
+    check_finder_bars(True)
+    shot("answer-finder-dark")
+    # Compare the painted card with the gap between Hard and Good. A second
+    # backdrop in the transparent footer would leave a band across this gap.
+    frame = mw.grab().toImage()
+    scale = frame.devicePixelRatio()
+    def center_color(height):
+        return frame.pixelColor(frame.width() // 2, frame.height() - round(height * scale))
+    assert center_color(40) == center_color(98)
+    QTest.keyClick(mw.web.focusProxy(), Qt.Key.Key_Escape)
+    pump(300)
+    shot("answer-before-settings")
+    click(".brand", mw.toolbarWeb, wait=650)
+    shot("answer-settings")
+    assert addon.native_host.isVisible() and mw.web.isVisible() and not mw.bottomWeb.isVisible()
+    assert js("getComputedStyle(document.querySelector('#ba-pet')).visibility === 'hidden'", mw.web)
+    assert js("getComputedStyle(document.querySelector('#swiss')).backgroundColor === 'rgba(0, 0, 0, 0)'")
+    assert js("getComputedStyle(document.querySelector('#preferences'), '::backdrop').backgroundColor === 'rgba(18, 19, 17, 0.467)'")
+    click("[data-close-settings]", wait=400)
+    assert mw.reviewer.state == "answer" and addon.pages.currentWidget() is addon.native_host
+    assert js("getComputedStyle(document.querySelector('#ba-pet')).visibility === 'visible'", mw.web)
+    click("[data-view=Decks]", mw.toolbarWeb, wait=850)
+    click(".brand")
+    shot("decks-settings")
+    assert js("getComputedStyle(document.querySelector('.home')).visibility === 'visible'")
+    print("Finder OK")
+
+
+def check_pets(addon):
+    from unittest.mock import patch
+    from betteranki import lookup
+
+    script = "\n".join((src / "betteranki/web" / name).read_text() for name in ("pet-flight.js", "pet-art.js", "pets.js"))
+    result = js("(() => { try { " + script + "\n" + (src / "tests/pets.js").read_text()
+                + "\nreturn 'ok'; } catch (e) { return e.message + e.stack; } })()")
+    assert result == "ok", result
+    print("Pet motion checks passed")
+    click(".brand")
+    click("[data-category=Study]")
+    click("#showPet")
+    js("document.querySelector('#petList').scrollIntoView({block:'center'})")
+    pump(350)
+    pet = "document.querySelector('#ba-pet')"
+    assert js(pet + ".dataset.motion") == "peek"
+    shot("pet-preview")
+    assert js("!document.getElementById('petSounds').checked")
+    # Render the effects offline so the test never uses the speaker.
+    js("""window.AudioContext = class {
+        constructor() {
+            const audio = new OfflineAudioContext(1,44100,44100);
+            window.testPetAudio = audio;
+            return new Proxy(audio, {get(ctx, prop) {
+                if (prop === 'state') return 'running';
+                if (prop === 'close') return () => Promise.resolve();
+                const value = ctx[prop];
+                return typeof value === 'function' ? value.bind(ctx) : value;
+            }});
+        }
+    }; void 0""")
+    click("#petSounds", wait=350)
+    assert addon.conf["petSounds"]
+    js("""window.testPetAudio.startRendering().then(b => {
+        window.peak = b.getChannelData(0).reduce((max,n)=>Math.max(max,Math.abs(n)),0);
+    }); void 0""")
+    pump(180)
+    assert js("window.peak > .01 && window.peak < .2")
+    click("#petSounds")
+    assert not addon.conf["petSounds"]
+    for size, width in (("regular", 80), ("big", 106), ("small", 58)):
+        old = js(f"(window.previousPet = {pet}).offsetWidth")
+        click(f"[data-pref=petSize][data-value={size}]", wait=130)
+        assert js(f"window.previousPet === {pet}")
+        mid = js(pet + ".getBoundingClientRect().width")
+        assert min(old, width) < mid < max(old, width), mid
+        pump(300)
+        assert js(pet + ".offsetWidth") == width
+        for kind, motion in (("dog", "walk"), ("bird", "fly"), ("cat", "peek")):
+            js(f"window.oldSprite = document.querySelector('[data-ba-pet={kind}]'); void 0")
+            click(f"[data-pref=pet][data-value={kind}]", wait=480)
+            assert js(pet + ".offsetWidth") == width
+            actual = js(pet + ".dataset.motion")
+            if js(f"window.oldSprite === {pet}"):
+                assert actual in ("rest", "peek", "fly", "fall"), (kind, actual)
+            else:
+                assert actual == motion, (kind, actual)
+            assert js(f"document.querySelectorAll('[data-ba-pet={kind}]').length") == 1
+            if kind == "dog":
+                assert js(pet + ".getBoundingClientRect().bottom === innerHeight")
+            if size == "big":
+                pump(490)
+                assert js("""(() => {
+                    const canvas = document.querySelector('#ba-pet').shadowRoot.querySelector('canvas');
+                    const pixels = canvas.getContext('2d').getImageData(0,0,32,32).data;
+                    return canvas.width === 32 && canvas.height === 32 &&
+                        getComputedStyle(canvas).imageRendering === 'pixelated' &&
+                        pixels.some((channel,i) => i%4 === 3 && channel === 255);
+                })()""")
+                shot("pet-" + kind)
+    click("[data-close-settings]")
+    assert js(pet + " === null")
+    mode = pet + ".dataset.motion"
+    box = pet + ".getBoundingClientRect()"
+    from PyQt6.QtTest import QTest
+    from aqt.qt import QPoint, Qt
+
+    def drag_to(left, top, web):
+        target = web.focusProxy()
+        x, y = js(f"[{box}.x+29, {box}.y+29]", web)
+        end = QPoint(left, top)
+        QTest.mousePress(target, Qt.MouseButton.LeftButton, pos=QPoint(round(x), round(y)))
+        pump(80)
+        QTest.mouseMove(target, end)
+        pump(180)
+        assert js(mode, web) == "drag"
+        assert js(f"Math.abs({box}.left+29-{left})<3 && Math.abs({box}.top+29-{top})<3", web)
+        QTest.mouseRelease(target, Qt.MouseButton.LeftButton, pos=end)
+        pump(1550)
+
+    addon.conf.update(petPages="all")
+    addon.appearance()
+    click(".row .name", wait=2100)
+    drag_to(640, 250, view)
+    button = "document.querySelector('.deckStudy [data-start]').getBoundingClientRect()"
+    assert js(f"Math.abs({box}.bottom-{button}.top)<2")
+    assert js(f"document.querySelector('.deckStudy > span').getBoundingClientRect().bottom <= {button}.top")
+    shot("pet-study-now")
+    # The live dashboard owns the button area until the whole reviewer is ready.
+    paint = addon.paint_study
+    samples = []
+    def check_swap(reveal):
+        point = mw.web.mapTo(mw, QPoint(mw.web.width()//2, mw.web.height()-50))
+        widget = mw.childAt(point)
+        samples.append((widget is view or view.isAncestorOf(widget)) and
+                       not addon.native_host.mask().isEmpty() and
+                       not addon.native_host.mask().intersects(addon.native_host.rect()))
+        shot("pet-before-swap")
+        paint(reveal)
+    with patch.object(addon, "paint_study", check_swap):
+        click(".deckStudy [data-start]", wait=650)
+    assert samples == [True] and addon.pages.currentWidget() is addon.native_host
+    assert js(pet + ".hasAttribute('data-stunned')", mw.web)
+    click("#ba-trail button", mw.web, wait=750)
+    addon.conf.update(petPages="study", language="it")
+    addon.appearance()
+    addon.study(str(mw.col.decks.by_name("Knowledge Base")["id"]), lambda: None)
+    pump(2400)
+    assert js(f"Math.abs({box}.bottom-innerHeight)<2", mw.web)
+    assert js(f"Math.abs({box}.left+29-innerWidth/2) > 250 && {box}.left>40 && {box}.right<innerWidth-40", mw.web)
+    shot("pet-entry")
+    assert mw.web.height() == addon.study_host.height()
+    assert not mw.bottomWeb.isVisible()
+    assert js(f"{REVIEW_ROOT}.querySelector('#ansbut').getBoundingClientRect().top === innerHeight-80", mw.web)
+    bubble = "document.querySelector('#ba-pet').shadowRoot.querySelector('span')"
+    for _ in range(4):
+        addon.pet_rating(mw.reviewer, mw.reviewer.card, 3)
+    assert js(bubble + ".hidden", mw.web)
+    addon.pet_rating(mw.reviewer, mw.reviewer.card, 3)
+    pump(150)
+    assert js(mode, mw.web) == "react", js(mode, mw.web)
+    assert not js(bubble + ".hidden", mw.web)
+    shot("pet-speech")
+    assert js(bubble + ".textContent", mw.web) == "Ottimo lavoro!"
+    for _ in range(6):
+        addon.pet_rating(mw.reviewer, mw.reviewer.card, 1)
+    assert js(bubble + ".textContent", mw.web) == "Ottimo lavoro!"
+    drag_to(1090, 330, mw.web)
+    with patch.object(lookup, "request", return_value=("about:blank", "", [])):
+        addon.lookup("Claude", "", mw.reviewer.card)
+    addon.lookup_panel.preferred = 840
+    addon.lookup_panel.arrange()
+    pump(230)
+    assert js(mode, mw.web) == "bump", js(f"[{mode}, {box}.x, {box}.bottom, innerWidth,innerHeight]", mw.web)
+    assert js(pet + ".hasAttribute('data-stunned')", mw.web)
+    shot("pet-stunned")
+    assert js(f"{box}.bottom < innerHeight - 5 && {box}.right <= innerWidth", mw.web)
+    pump(600)
+    shot("pet-rebound")
+    assert js(f"Math.abs({box}.bottom-innerHeight)<2 && {box}.right < innerWidth-25", mw.web), js(
+        f"[{box}.right, {box}.bottom, innerWidth, innerHeight, {mode}]", mw.web)
+    addon.close_lookup()
+    pump(650)
+    # The delayed impact and arc take 630 ms after the resize reaches
+    # Chromium. Let the landing finish before aiming at the sprite's center.
+    for _ in range(20):
+        if js(mode, mw.web) != "bump":
+            break
+        pump(20)
+    assert js(f"{box}.left >= 750 && {mode} === 'rest'", mw.web), js(f"[{box}.left, {mode}]", mw.web)
+    # Text and separators aren't platforms.
+    drag_to(450, 70, mw.web)
+    assert js(f"Math.abs({box}.bottom-innerHeight)<2", mw.web)
+    review_click("#ansbut", wait=200)
+    assert js(mode, mw.web) == "bump", js(f"[{mode}, {box}.x, {box}.bottom, innerWidth,innerHeight]", mw.web)
+    pump(600)
+    assert js(f"{box}.right < 392", mw.web)
+    drag_to(640, 200, mw.web)
+    shot("pet-perch")
+    assert js(f"Math.abs({box}.bottom-innerHeight+80)<2", mw.web)
+    review_click('[data-ease="3"]', wait=500)
+    assert mw.reviewer.state == "question"
+    assert js(pet + ".hasAttribute('data-stunned')", mw.web)
+    # Force opposite exit choices in the two documents. The foreground
+    # preview's sprint must continue on the card, even for a study-only cat.
+    js("window.baPet.restore({kind:'cat',fraction:.26})", mw.web)
+    click(".brand", mw.toolbarWeb, wait=450)
+    for surface, value in ((view, .99), (mw.web, .01)):
+        js(f"window.originalRandom = Math.random; Math.random = () => {value}; void 0", surface)
+    click("#showPet", wait=120)
+    exiting = "document.querySelector('[data-ba-pet=cat]')"
+    assert js(exiting + ".dataset.motion") == "run"
+    left = js(exiting + ".getBoundingClientRect().left")
+    click("[data-close-settings]", wait=130)
+    assert js(exiting + ".dataset.motion", mw.web) == "run"
+    assert js(exiting + ".getBoundingClientRect().left", mw.web) < left
+    assert not js("!!" + exiting)
+    for surface in (view, mw.web):
+        js("Math.random = window.originalRandom; void 0", surface)
+    pump(1300)
+    assert not addon.pet_overlay and not js("!!" + exiting, mw.web)
+    click(".brand", mw.toolbarWeb, wait=450)
+    assert not js("!!" + exiting)
+    click("#showPet")
+    click("[data-close-settings]")
+    click("#ba-trail button", mw.web, wait=800)
+    assert mw.state == "deckBrowser" and mw.bottomWeb.mask().isEmpty()
+    # All pages carries the pet through the separate reviewer webview.
+    click(".brand")
+    click("[data-category=Study]")
+    click("[data-pref=pet][data-value=dog]")
+    click("[data-pref=petPages][data-value=all]")
+    click("[data-close-settings]", wait=3100)
+    for page in ("Stats", "Browse", "Add", "Decks"):
+        click(f".tabs [data-view={page}]", wait=450)
+        assert js(f"{box}.right > 0 && {box}.left < innerWidth && {pet}.offsetWidth === 58"), (
+            page, js(f"[{box}.x, {box}.y, {box}.width, {mode}, innerWidth, innerHeight]"))
+    drag_to(290, 190, view)
+    # Start walking after the click, while Anki is loading the reviewer.
+    # A click-time position would leave the dog standing still at 290.
+    origin = js("""(() => {
+        document.querySelector('[data-start="auto"]').click();
+        const pose = window.BA.petPose();
+        pose.animation.motion = {mode:"walk", target:465, speed:60};
+        pose.animation.last = (performance.timeOrigin+performance.now())/1000;
+        pose.animation.distance = 37;
+        pose.facing = 1;
+        window.BA.restorePet(pose);
+        return pose.animation.last;
+    })()""")
+    pump(850)
+    assert mw.state == "review"
+    walk = js("window.baPet.pose()", mw.web)
+    elapsed = walk["animation"]["last"] - origin
+    assert walk["animation"]["motion"]["mode"] == "walk", walk
+    assert abs(walk["fraction"]*1280 - (290+60*elapsed)) < 3, walk
+    assert abs(walk["animation"]["distance"] - (37+60*elapsed*32/58)) < 2, walk
+    # The settings preview follows the reviewer's perches, even though
+    # the dialog lives in a separate document.
+    drag_to(640, 210, mw.web)
+    click(".brand", mw.toolbarWeb, wait=600)
+    assert js("document.activeElement.id === 'preferences'")
+    assert js(f"Math.abs({box}.bottom-innerHeight+80)<2"), js(box+".bottom")
+    js(f"window.previewDog = {pet}; void 0")
+    click("[data-pref=pet][data-value=bird]", wait=180)
+    assert js("window.previewDog.dataset.motion") == "hop"
+    assert js(mode) == "fly"
+    shot("pet-switch")
+    click("[data-pref=pet][data-value=dog]", wait=90)
+    assert js(f"window.previewDog === {pet}")
+    click("[data-close-settings]", wait=1250)
+    drag_to(880, 230, mw.web)
+    click("#ba-trail button", mw.web, wait=750)
+    assert js(f"Math.abs({box}.left+29-880)<3"), js(box + ".left")
+    # Returning during an exit must transfer the departing dog (which has
+    # already lost its active ID), then remove it exactly once.
+    click('[data-start="auto"]', wait=850)
+    js("""window.baPet.restore({kind:'dog',fraction:.30});
+        Math.random = () => .9;
+        pycmd('better-pet:remove')""", mw.web)
+    pump(130)
+    dog = "document.querySelector('[data-ba-pet=dog]')"
+    assert js(dog + ".dataset.motion", mw.web) == "run"
+    before = js(dog + ".getBoundingClientRect().left", mw.web)
+    click("#ba-trail button", mw.web, wait=400)
+    assert mw.state == "deckBrowser" and js(dog + ".dataset.motion") == "run"
+    assert js(dog + ".getBoundingClientRect().left") < before
+    pump(1200)
+    assert not js("!!" + dog)
+    click(".brand")
+    click("[data-category=Study]")
+    click("#showPet")
+    click("[data-pref=petPages][data-value=other]")
+    click("[data-close-settings]")
+    assert js("!!" + pet)
+    click('[data-start="auto"]', wait=900)
+    assert mw.state == "review" and not js("!!" + pet, mw.web)
+    assert not addon.pet_overlay and mw.bottomWeb.mask().isEmpty()
+    # Enable, resize, and disable the pet in an existing review.
+    card = mw.reviewer.card
+    click(".brand", mw.toolbarWeb, wait=600)
+    assert js("document.querySelector('#showPet').getBoundingClientRect().width > 0")
+    click("[data-pref=petPages][data-value=study]")
+    click("[data-pref=petSize][data-value=regular]")
+    click("[data-pref=showRemaining][data-value=always]")
+    click("[data-toggle-pref=hideStudyNav]")
+    click("[data-close-settings]", wait=1600)
+    assert mw.reviewer.card is card and addon.pet_overlay
+    assert js(pet + ".offsetWidth === 80", mw.web)
+    assert js(f"{REVIEW_ROOT}.querySelector('#ba-counts').getBoundingClientRect().bottom === innerHeight-80", mw.web)
+    shot("pet-from-review")
+    def pet_menu(value):
+        js(f"""{pet}.dispatchEvent(new MouseEvent('contextmenu', {{
+            button:2,clientX:{box}.left+40,clientY:{box}.top+35,bubbles:true,cancelable:true
+        }}))""", mw.web)
+        # A resize beside the answer buttons can launch the dog. Its menu
+        # follows the descent and settles into "think" only at touchdown.
+        pump(100)
+        assert addon.pet_menu
+        for _ in range(25):
+            if js(mode, mw.web) != "thinkDrop":
+                break
+            pump(40)
+        assert js(mode, mw.web) == "think", js("window.baPet.previewState()", mw.web)
+        assert js(f"""(() => {{
+            const menu = {pet}.shadowRoot.querySelector('.dropmenu');
+            const button = menu.querySelector('[data-value=small]');
+            const sizes = [...menu.querySelectorAll('[role=menuitemradio]')];
+            return sizes.map(el => el.textContent).join("") === "SML" &&
+                sizes.every(el => el.offsetTop === sizes[0].offsetTop) &&
+                getComputedStyle(button).color === getComputedStyle(menu).color &&
+                getComputedStyle(button).color === 'rgb(25, 26, 24)';
+        }})()""", mw.web)
+        shot("pet-menu")
+        js(f"{pet}.shadowRoot.querySelector('[data-value={value}]').click()", mw.web)
+        pump(500)
+        assert not addon.pet_menu
+    pet_menu("big")
+    assert addon.conf["petSize"] == "big" and js(pet + ".offsetWidth", mw.web) == 106
+    saved_pet = {key: addon.conf[key] for key in ("pet", "petSize", "petPages", "petSpeech", "petSounds")}
+    js("window.baPet.restore({kind:'dog',fraction:.26,height:140})", mw.web)
+    pet_menu("remove")
+    assert not addon.conf["showPet"] and not js("!!" + pet, mw.web)
+    pump(1800)
+    assert not addon.pet_overlay and not js("!!document.querySelector('[data-ba-pet]')", mw.web)
+    assert js("innerHeight", mw.bottomWeb) == 119
+    click("#ba-settings", mw.web, wait=650)
+    assert js("""(() => {
+        const row = document.querySelector('#passFail').closest('.prefToggle').nextElementSibling;
+        return row.querySelector('#showPet:enabled:not(:checked)') !== null;
+    })()""")
+    click("#showPet")
+    assert addon.conf["showPet"] and all(addon.conf[key] == value for key, value in saved_pet.items())
+    click("[data-pref=petPages][data-value=other]")
+    click("[data-pref=petSize][data-value=small]")
+    click("[data-toggle-pref=hideStudyNav]")
+    click("[data-close-settings]", wait=500)
+    assert mw.reviewer.card is card and not addon.pet_overlay
+    assert not js("!!" + pet, mw.web)
+    click("#ba-trail button", mw.web, wait=700)
+    assert js("!!" + pet)
+    # Force a line into the normal flight path, then reveal during the flight.
+    addon.conf.update(pet="bird", petPages="all")
+    addon.appearance()
+    pump(350)
+    flight = js("window.BA.petPose().animation.motion")
+    addon.study(str(mw.col.decks.by_name("Knowledge Base")["id"]), lambda: None)
+    pump(650)
+    continued = js("window.baPet.pose().animation.motion", mw.web)
+    assert flight["mode"] == "fly" and continued["mode"] == "fly", (flight, continued)
+    for key in ("start", "duration", "target", "climb"):
+        assert continued[key] == flight[key], (flight, continued)
+    js("window.baPet.restore({kind:'bird',fraction:.8,facing:-1})", mw.web)
+    js("""(() => {
+        const line = document.createElement('span');
+        line.style.cssText = 'position:fixed;left:55vw;top:calc(100vh - 185px);font:16px/20px sans-serif';
+        line.textContent = 'Text along the flight path';
+        document.querySelector('#qa').append(line);
+        const pet = document.querySelector('#ba-pet');
+        const state = window.baPet.pose();
+        state.animation.motion.until = state.animation.last;
+        const random = Math.random;
+        Math.random = () => .1;
+        try { window.baPet.restore(state); } finally { Math.random = random; }
+        window.sampleFlight = () => {
+            const box = pet.getBoundingClientRect();
+            const text = line.getBoundingClientRect();
+            return pet.dataset.motion === 'fly' && box.left < text.right && box.right > text.left
+                ? Math.max(box.top - text.bottom, text.top - box.bottom) : null;
+        };
+    })()""", mw.web)
+    for _ in range(120):
+        clearance = js("sampleFlight()", mw.web)
+        if clearance is not None:
+            break
+        pump(50)
+    assert clearance is not None and clearance >= 0, clearance
+    shot("bird-clear-of-text")
+    js("window.baPet.restore({kind:'bird',fraction:.5,height:80})", mw.web)
+    pump(150)
+    assert js(f"Math.abs({box}.bottom-innerHeight+80)<2", mw.web)
+    assert js(f"{REVIEW_ROOT}.querySelector('#ansbut').getBoundingClientRect().top === {box}.bottom", mw.web)
+    shot("bird-show-answer")
+    click(".brand", mw.toolbarWeb, wait=650)
+    assert js("""(() => {
+        const dialog = document.querySelector('#preferences');
+        const menu = dialog.getBoundingClientRect();
+        const bird = document.querySelector('#ba-pet').getBoundingClientRect();
+        return document.activeElement === dialog && getComputedStyle(dialog).outlineStyle === 'none' &&
+            (bird.right <= menu.left || bird.left >= menu.right || bird.top >= menu.bottom || bird.bottom <= menu.top);
+    })()""")
+    shot("bird-study-settings")
+    click("[data-close-settings]", wait=350)
+    review_click("#ansbut", wait=150)
+    assert js(f"{box}.width > 0 && {box}.bottom > 0 && {box}.top < innerHeight", mw.web)
+    print("Pet checks passed")
 
 
 def check_lookup(addon):
@@ -884,6 +1849,16 @@ def check():
             assert not addon.sync_pending
         print("Deck sync checks passed")
         return
+    if os.getenv("BA_TEST_STUDY_CLICK") or os.getenv("BA_TEST_STUDY_SPEED"):
+        return check_study_click(addon)
+    if os.getenv("BA_TEST_STUDY_KEYS"):
+        return check_study_keys(addon)
+    if os.getenv("BA_TEST_FINISHED_BACK"):
+        return check_finished_back(addon)
+    if os.getenv("BA_TEST_FINDER"):
+        return check_finder(addon)
+    if os.getenv("BA_TEST_PETS"):
+        return check_pets(addon)
     if os.getenv("BA_TEST_LOOKUP"):
         return check_lookup(addon)
     from aqt.toolbar import SyncStatus

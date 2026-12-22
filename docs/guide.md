@@ -138,3 +138,14 @@ PYTHONPATH="$contents/Resources/app_packages" \
 ```
 
 This runs the desktop tests with a temporary profile and a disposable local sync server.
+
+To check the reviewer on macOS, run the following command with the same `contents` path. It opens a temporary Anki window, clicks the study controls, checks the cat and footer pixels, and samples the transition back to Decks.
+
+```sh
+BA_TEST_NATIVE=1 BA_TEST_STUDY_CLICK=1 PYTHONPATH="$contents/Resources/app_packages" \
+  "$contents/Frameworks/Python.framework/Versions/Current/bin/python3" tests/desktop.py
+```
+
+Replace `BA_TEST_STUDY_CLICK=1` with `BA_TEST_STUDY_SPEED=1` to time five openings each of a due and a finished deck with a walking cat. The test measures from the mouse click to Qt switching to the prepared native page. It excludes the display compositor.
+
+For focused offscreen runs, set one of `BA_TEST_STUDY_KEYS=1`, `BA_TEST_FINISHED_BACK=1`, `BA_TEST_FINDER=1` or `BA_TEST_PETS=1` when running `tests/desktop.py`. Set `BETTERANKI_SHOTS` to an existing directory to save screenshots.

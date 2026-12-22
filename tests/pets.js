@@ -1,0 +1,420 @@
+// Run the real controller with a local clock so rare behaviours don't slow the
+// desktop test down. These bindings stay inside the test's function scope.
+let time = 0, timer = 0, random = .5;
+const pending = new Map();
+const performance = {now:() => time};
+const Math = Object.create(window.Math);
+Math.random = () => random;
+const requestAnimationFrame = fn => { pending.set(++timer, fn); return timer; };
+let timeoutDelay;
+const setTimeout = (fn, delay) => {
+  timeoutDelay = delay;
+  return requestAnimationFrame(() => {
+    fn();
+    const next = pending.get(timer);
+    pending.delete(timer);
+    next?.();
+  });
+};
+const cancelAnimationFrame = id => pending.delete(id);
+const clearTimeout = cancelAnimationFrame;
+const check = (ok, message) => { if (!ok) throw new Error(message); };
+const step = ms => {
+  time += ms;
+  for (const [id,fn] of [...pending]) if (pending.delete(id)) fn();
+};
+const prefs = {showPet:true,pet:"cat",petPages:"all",petSize:"small",petSpeech:false};
+const host = () => document.querySelector("#ba-pet");
+for (random of [.1, .5, .99]) {
+  const dashboard = studyPet(false, {startup:true});
+  const scheduled = timer;
+  dashboard.refresh();
+  check(!host() && timer === scheduled && timeoutDelay >= 500 && timeoutDelay <= 3000,
+    "Startup should schedule one delayed entrance");
+  if (random === .1) {
+    prefs.showPet = false;
+    dashboard.refresh();
+    check(!pending.has(scheduled), "Turning off the pet should cancel its entrance");
+    prefs.showPet = true;
+    dashboard.refresh();
+  } else step(timeoutDelay);
+  check(host()?.dataset.baPet === "cat", "Pet should appear after startup or manual activation");
+  prefs.petPages = "study";
+  dashboard.refresh();
+  prefs.petPages = "all";
+}
+random = .5;
+const pet = studyPet(true);
+const mode = () => host().dataset.motion;
+const pose = () => host().dataset.pose;
+const place = (fraction=.82,height=0) => {
+  pet.restore({kind:prefs.pet,fraction,height});
+  step(10);
+};
+const later = ms => { for (let i=0;i<ms;i+=40) step(40); };
+const event = (name, x=200) => host().dispatchEvent(new PointerEvent(name,
+  {clientX:x,clientY:100,bubbles:true,cancelable:true}));
+const tilt = () => {
+  const matrix = new DOMMatrix(getComputedStyle(host().shadowRoot.querySelector("canvas")).transform);
+  return Math.abs(Math.atan2(matrix.b, matrix.a) * 180/Math.PI) % 180;
+};
+const menuBox = () => host().shadowRoot.querySelector(".dropmenu").getBoundingClientRect();
+function checkMenuAnchor() {
+  const box = menuBox();
+  check(Math.abs(host().getBoundingClientRect().bottom-box.bottom-37)<1,
+    "Menu lost its vertical offset during descent");
+  check(box.left>=8 && box.right<=1272 && box.top>=8 && box.bottom<=innerHeight-8,
+    "Menu moved outside viewport");
+}
+// Compare the resumed sprite with uninterrupted playback after 120 ms of
+// loading and a different time origin in the destination WebEngine document.
+function checkHandoff() {
+  const saved = JSON.parse(JSON.stringify(pet.pose()));
+  const pixels = () => host().shadowRoot.querySelector("canvas").toDataURL();
+  later(120);
+  const expected = pet.pose(), frame = pixels();
+  performance.timeOrigin = (performance.timeOrigin || 0)+1000;
+  time -= 1000;
+  pet.restore(saved);
+  const actual = pet.pose();
+  check(actual.animation.motion.mode === expected.animation.motion.mode &&
+    Math.abs(actual.fraction-expected.fraction)<.0001 && Math.abs(actual.height-expected.height)<.1 &&
+    Math.abs(actual.animation.distance-expected.animation.distance)<.01 && pixels()===frame,
+    saved.animation.motion.mode+" lost its position or animation phase on handoff");
+}
+try {
+  pet.buttons(1280,80,[530,750]);
+  place();
+  step(19000);
+  check(mode()==="chest","Expected a wash during idle time");
+  checkHandoff();
+  step(3000);
+  place();
+  step(100000);
+  check(mode()==="dig","Expected digging outside rating area");
+  checkHandoff();
+  pet.buttons(1280,80,[390,507,517,635,645,763,773,890]);
+  step(300);
+  check(mode()==="dig","Rating controls should not interrupt digging");
+  pet.buttons(760,80,[270,490]);
+  step(80);
+  check(mode()==="bump" && pose()==="brace" && !host().hasAttribute("data-stunned"),"Expected a beat before impact");
+  const before = pet.pose().fraction;
+  step(80);
+  check(pet.pose().fraction===before,"Pet moved before contact");
+  step(130);
+  check(pose()==="bump" && host().hasAttribute("data-stunned"),"Lookup should interrupt digging");
+  check((pet.pose().fraction-before)*pet.pose().facing<0,"Impact must push the pet backwards");
+  pet.buttons(1280,80,[530,750]);
+  later(1600);
+  place();
+  step(160000);
+  check(mode()==="dig","Expected second dig");
+  step(2600);
+  check(mode()==="away","Digging should take the pet offscreen");
+  step(3400);
+  check(mode()==="away","Returned too soon");
+  step(150);
+  check(mode()==="walk","Expected a side entrance");
+  checkHandoff();
+
+  for (const side of [-1,1]) {
+    place(side < 0 ? .08 : .92);
+    const jump = pet.pose();
+    jump.facing = side;
+    jump.animation.motion = {mode:"coil",start:jump.animation.last,wall:side<0 ? 29 : 1251};
+    pet.restore(jump);
+    step(250);
+    step(750);
+    check(mode()==="grip" && pet.pose().facing===side,"Cat failed to catch the wall");
+    const pixels = petPixels("cat","grip",2,false,4);
+    check(pixels.slice(0,8).some(row=>row[30]!==".") && pixels.slice(23).some(row=>row[30]!=="."),
+      "Cat must brace high and low paws against wall");
+    step(2400);
+    check(mode()==="land","Cat must slide to the floor");
+  }
+
+  // A fast flick, including a duplicate final sample, must retain momentum.
+  place(.2,400);
+  const animal = host();
+  animal.setPointerCapture = () => {};
+  event("pointerdown",250);
+  step(40);
+  event("pointermove",297);
+  step(10);
+  event("pointermove",297);
+  const released = pet.pose().fraction;
+  event("lostpointercapture",297);
+  step(40);
+  check(mode()==="fall" && pet.pose().fraction > released+.018,"Flick lost momentum");
+  checkHandoff();
+  later(1600);
+  check(mode()==="rest","Flick failed to settle");
+
+  for (const kind of ["cat","dog","bird"]) {
+    prefs.pet = kind;
+    pet.refresh();
+    place(.57,80);
+    const perched = pet.pose();
+    perched.animation.nextWash = perched.animation.last+30;
+    pet.restore(perched);
+    step(8500);
+    check(mode()==="hop" && pose()==="brace",kind+" should prepare to jump down, got "+mode());
+    step(170);
+    check(pose()===(kind==="bird" ? "flutterDown" : "spring"),kind+" takeoff");
+    let sawReach = false;
+    for (let i=0;i<55 && mode()==="hop";i++) {
+      step(16);
+      sawReach ||= pose()==="reachDown";
+      if (pet.pose().height < 79) check(pet.pose().fraction*1280>=779,kind+" cut through button");
+    }
+    check(mode()==="land" && (kind==="bird" || sawReach),kind+" should cushion landing");
+    step(250);
+    check(mode()==="rest" && pet.pose().height===0,kind+" failed to settle on floor");
+    place();
+    event("pointermove",150);
+    event("pointermove",172);
+    event("pointermove",151);
+    step(50);
+    check(mode()==="pat",kind+" failed to recognise petting");
+    const fx = host().shadowRoot.querySelector(".fx");
+    const hasHeart = () => fx.getContext("2d").getImageData(0,0,48,48).data.some(v => v);
+    check(!hasHeart(),kind+" petting heart appeared immediately");
+    step(330);
+    check(hasHeart(),kind+" missing delayed petting heart");
+    step(920);
+    check(mode()==="pat","Petting ended abruptly");
+    step(950);
+    check(mode()==="rest","Pet did not settle");
+    place(.2,340);
+    event("contextmenu");
+    const top = menuBox().top;
+    step(80);
+    check(mode()==="thinkDrop" && (kind==="bird" ? pose()==="flutter" : pose()==="fall"),kind+" menu descent");
+    step(250);
+    check(menuBox().top>top+20,kind+" menu stayed at the click position");
+    checkMenuAnchor();
+    step(1700);
+    checkMenuAnchor();
+    check(mode()==="think" && Math.abs(host().getBoundingClientRect().bottom-innerHeight)<1,"Menu should settle");
+    const start = pet.pose().fraction;
+    step(7000);
+    check(mode()==="think" && pet.pose().fraction===start,"Thinking should stop roaming");
+    window.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape"}));
+    step(50);
+    check(mode()==="rest","Escape should dismiss menu");
+    host().setPointerCapture = () => {};
+    place(.2,410);
+    event("pointerdown",250);
+    step(40);
+    event("pointermove",312);
+    step(10);
+    check(tilt()<=19.1,kind+" excessive drag sway");
+    event("lostpointercapture",312);
+    for (let i=0;i<6;i++) {
+      step(32);
+      check(tilt()<=(kind==="bird" ? 32.1 : 23.1),kind+" excessive throw rotation");
+    }
+  }
+  place(.5,390);
+  event("contextmenu");
+  step(490);
+  checkMenuAnchor();
+  step(950);
+  checkMenuAnchor();
+  check(mode()==="think" && pet.pose().height===80,"Bird must settle on button with menu");
+  window.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape"}));
+  place();
+  event("dblclick");
+  step(120);
+  check(mode()==="fly","Grounded double-click should launch the bird");
+  window.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape"}));
+  place();
+  event("click");
+  step(100);
+  event("click");
+  step(120);
+  check(mode()==="fly","Two consecutive WebEngine clicks should also launch the bird");
+  window.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape"}));
+  place(.2,410);
+  step(120);
+  check(mode()==="fall","Bird did not tumble");
+  later(220);
+  check(mode()==="fly","Bird did not recover");
+  checkHandoff();
+  // Compare adjacent frames across the throw-to-glide handoff in both directions.
+  host().setPointerCapture = () => {};
+  for (const sign of [-1,1]) {
+    place(sign > 0 ? .15 : .85,410);
+    event("pointerdown",500);
+    step(40);
+    event("pointermove",500+sign*48);
+    event("lostpointercapture",500+sign*48);
+    for (let i=0;i<14;i++) step(16);
+    const position = () => sign*pet.pose().fraction*1280;
+    const a = position();
+    step(16);
+    const b = position();
+    step(16);
+    const c = position();
+    step(16);
+    const d = position();
+    check(mode()==="fly" && b-a>14 && c-b>(b-a)*.9 && d-c>(c-b)*.9,
+      "Bird lost horizontal speed at recovery");
+  }
+  place();
+  for (let i=0;i<8;i++) pet.rate(3);
+  step(30);
+  check(pose()==="hearts","Strong positive reaction missing");
+  step(3000);
+  for (let i=0;i<5;i++) pet.rate(1);
+  step(30);
+  check(mode()==="rest","Reaction cooldown failed");
+  step(32000);
+  place();
+  pet.rate(1);
+  step(30);
+  check(pose()==="slump","Strong negative reaction missing");
+  // Rapid re-selection cancels departures without duplicating sprites.
+  const bird = host();
+  prefs.pet = "dog";
+  pet.refresh();
+  step(40);
+  check(bird.isConnected && bird.dataset.motion==="fly","The outgoing bird should fly away");
+  place(.82);
+  const dog = host();
+  prefs.pet = "cat";
+  pet.refresh();
+  const cat = host();
+  step(80);
+  check(dog.dataset.motion==="run" && mode()==="peek","Depart and enter together");
+  prefs.pet = "dog";
+  pet.refresh();
+  step(50);
+  check(host()===dog && mode()==="rest" && cat.dataset.motion==="peek","Reuse dog, finish cat entrance");
+  later(1900);
+  check(cat.dataset.motion==="run","Finish emerging before running off");
+  later(1200);
+  check(!cat.isConnected && !bird.isConnected,"Retiring animals must be cleaned up");
+  place(.5);
+  prefs.pet = "bird";
+  pet.refresh();
+  step(100);
+  check(dog.dataset.motion==="hop","Jump down before sprinting");
+  later(750);
+  check(dog.dataset.motion==="run","Expected sprint after landing");
+  prefs.pet = "dog";
+  pet.refresh();
+  place(.82);
+  random = .1;
+  prefs.showPet = false;
+  pet.refresh();
+  step(300);
+  check(dog.dataset.motion==="dig" && !host(),"Removal can dig away");
+  later(3000);
+  check(!document.querySelector("[data-ba-pet]"),"Animals remained after removal");
+  prefs.pet = "bird";
+  prefs.showPet = true;
+  pet.refresh();
+  place(.22);
+  step(76000);
+  check(mode()==="fly","Expected an occasional excursion");
+  check(pet.pose().animation.motion.cruise>innerHeight-150,"Ground exit climbed too high");
+  step(4000);
+  check(mode()==="away" && pet.pose().fraction<0,"Bird should exit to the left");
+  const away = pet.pose();
+  pet.restore(away);
+  random = .9;
+  step(2500);
+  check(mode()==="fly" && pet.pose().fraction>1,"Bird should be able to return from the opposite side");
+  step(10000);
+  check(mode()==="rest" && pet.pose().fraction<.92,"Bird should land inland");
+  step(125000);
+  step(4000);
+  check(mode()==="away" && pet.pose().fraction>1,"Expected a right-side exit");
+  prefs.showPet = false;
+  pet.refresh();
+  later(5000);
+  check(!document.querySelector("[data-ba-pet]"),"Removed bird came back from offscreen");
+
+  prefs.showPet = prefs.petSpeech = true;
+  random = .5;
+  for (const kind of ["cat","dog","bird"]) {
+    prefs.pet = kind;
+    pet.refresh();
+    place(.82);
+    const bubble = host().shadowRoot.querySelector("span");
+    const saved = pet.pose();
+    if (kind === "bird") saved.animation.stunned = saved.animation.last+1.4;
+    else saved.animation.motion = {mode:"wash",start:saved.animation.last,duration:1.4};
+    pet.restore(saved);
+    for (let i=0;i<5;i++) pet.rate(3);
+    step(500);
+    check(bubble.hidden && pose()===(kind==="bird" ? "stunned" : "wash"),kind+" interrupted");
+    step(1000);
+    step(40);
+    check(!bubble.hidden && pose()==="wiggle" && bubble.textContent===petWords().lines[2],kind+" praise");
+    const gap = host().getBoundingClientRect().bottom-bubble.getBoundingClientRect().bottom;
+    check(gap>=50 && gap<=58,kind+" speech too far above head: "+gap);
+    const canvas = host().shadowRoot.querySelector("canvas");
+    for (const name of ["wiggle","cheer","hearts","confetti","purr","nuzzle"]) {
+      const positive = pet.pose();
+      positive.animation.motion = {mode:name==="purr" || name==="nuzzle" ? "pat" : "react",
+        name, start:positive.animation.last, duration:2.8, stop:positive.animation.last+1};
+      pet.restore(positive);
+      for (let i=0;i<6;i++) {
+        step(90);
+        const matrix = new DOMMatrix(getComputedStyle(canvas).transform);
+        check(!matrix.b && !matrix.c && !matrix.e && !matrix.f,kind+" bounced during "+name);
+      }
+    }
+    step(3000);
+    check(bubble.hidden,kind+" speech outlasted gesture");
+    place();
+    step(46000);
+    place();
+    for (let i=0;i<5;i++) pet.rate(1);
+    step(40);
+    check(!bubble.hidden && pose()==="slump" && bubble.textContent===petWords().lines[0],kind+" sympathy");
+  }
+} finally {
+  prefs.showPet = false;
+  pet.refresh();
+  later(6000);
+}
+
+// Two visible media bands leave a single clear gap through the middle.
+const card = document.createElement("section");
+card.id = "qa";
+document.body.append(card);
+try {
+  card.innerHTML = '<img style="position:fixed;left:45%;top:0;width:10%;height:280px">' +
+    '<canvas style="position:fixed;left:45%;top:440px;width:10%;height:340px"></canvas>';
+  const b = {ceiling:0, floor:innerHeight, top:innerHeight-80};
+  random = .1;
+  const path = birdRoute(150,b.floor,1100,b.floor,58,b,true);
+  check(path.cruise>340 && path.cruise<440,"Bird did not choose the clear image gap");
+  card.lastElementChild.remove();
+  card.firstElementChild.style.visibility = "hidden";
+  check(birdRoute(150,b.floor,1100,b.floor,58,b,true).cruise<280,"Bird ignored the higher route");
+} finally {
+  card.remove();
+}
+
+const panel = document.createElement("dialog");
+panel.id = "ba-finder";
+panel.style.cssText = "position:fixed;inset:0;margin:auto;width:65vw;height:65vh;padding:0";
+document.body.append(panel);
+try {
+  panel.showModal();
+  const b = {ceiling:0, floor:innerHeight};
+  const path = birdRoute(90,b.floor,innerWidth-90,b.floor,58,b,false);
+  const panels = birdPanels(58);
+  check(panels.length>0,"Finder was not detected");
+  for (let i=0;i<=100;i++) {
+    const {x,y} = flightPoint(path,i/100);
+    check(!birdOverlaps(panels,x,y),"Bird crossed the finder despite a clear route");
+  }
+} finally {
+  panel.remove();
+}
