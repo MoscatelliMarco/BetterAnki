@@ -8,23 +8,34 @@
       // Restore an explicit choice before the first paint.
       const root = document.documentElement;
       root.dataset.preference = "system";
+      root.dataset.design = "swiss";
       try {
         const saved = localStorage.getItem("betteranki-theme");
         if (saved === "dark" || saved === "light") {
           root.dataset.preference = saved;
         }
+        const savedDesign = localStorage.getItem("betteranki-design") ||
+          JSON.parse(localStorage.getItem("betteranki-study-v1") || "{}")?.settings?.design;
+        const normalized = savedDesign === "steel" ? "still" : savedDesign;
+        if (normalized === "swiss" || normalized === "still" || normalized === "native") {
+          root.dataset.design = normalized;
+        }
       } catch {
         // Storage is unavailable. Follow the system until the user toggles.
       }
       const darkSystem = window.matchMedia?.("(prefers-color-scheme: dark)");
+      const themeColors = {
+        swiss: ["#f6f5ee", "#181917"],
+        still: ["#fafafa", "#181818"],
+        native: ["#f5f5f5", "#2c2c2c"]
+      };
       function applyTheme() {
         const mode = root.dataset.preference;
         const dark =
           mode === "dark" || (mode === "system" && darkSystem?.matches);
         root.dataset.theme = dark ? "dark" : "light";
-        document.querySelector('meta[name="theme-color"]').content = dark
-          ? "#181917"
-          : "#f6f5ee";
+        const pair = themeColors[root.dataset.design] || themeColors.swiss;
+        document.querySelector('meta[name="theme-color"]').content = pair[dark ? 1 : 0];
       }
       applyTheme();
       darkSystem?.addEventListener?.("change", applyTheme);

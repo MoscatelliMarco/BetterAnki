@@ -4,16 +4,22 @@ import react from "@vitejs/plugin-react";
 import { copy } from "./copy.js";
 
 // Anki loads these scripts in a single lexical scope. Use the same order in the browser.
-const scripts = ["art", "locales", "shared", "pet-flight", "pet-art", "pets", "pet-sounds", "xp", "finder", "decks", "stats", "preview", "editor", "chord", "preferences", "app"];
-const styles = ["fonts", "base", "swiss", "nav", "editor", "layout", "finder", "xp"];
+const scripts = ["art", "locales", "shared", "menus", "pet-flight", "pet-art", "pets", "pet-sounds", "xp", "finder", "decks", "stats", "preview", "editor", "chord", "preferences", "app"];
+const styles = ["fonts", "base", "swiss", "nav", "editor", "layout", "finder", "xp", "still", "native"];
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 
 function studyAssets() {
   const desktop = file => read("../betteranki/web/" + file);
-  const palettes = JSON.parse(desktop("palettes.json"));
+  const palettes = {
+    ...JSON.parse(desktop("palettes.json")),
+    still: JSON.parse(desktop("still.json")),
+    native: JSON.parse(desktop("native.json"))
+  };
   const icons = Object.fromEntries(Object.entries(palettes).map(([name, palette]) => [
     name, Object.fromEntries(["light", "dark"].map((theme, i) => {
-      const svg = desktop(i ? "icon-dark.svg" : "icon.svg").replace(palettes.orange.icon[i], palette.icon[i]);
+      const svg = name === "still"
+        ? desktop(i ? "icon-still-dark.svg" : "icon-still.svg")
+        : desktop(i ? "icon-dark.svg" : "icon.svg").replace(palettes.orange.icon[i], palette.icon[i]);
       return [theme, "data:image/svg+xml;base64," + Buffer.from(svg).toString("base64")];
     }))
   ]));
@@ -34,9 +40,14 @@ function studyAssets() {
     if (name === "decks") return source.replaceAll("if (!prefs.browser) {", "if (prefs.saveDeckState) {");
     if (name === "app") return source
       .replace(/"(Tool preferences are saved[^"]+|Changes the study tab icon.)"/g, 'demoText($&)')
-      .replace(/'<p class="muted">(AnkiWeb sync requires[^<]+)<\/p>'/, '`<p class="muted">${demoText("$1")}</p>`');
+      .replace(/'<p class="muted">(AnkiWeb sync requires[^<]+)<\/p>'/, '`<p class="muted">${demoText("$1")}</p>`')
+      // Enable the Native theme preview across all pages in the browser demo.
+      .replace(/if \(!prefs\.browser\) \{\s*(designs\.push\(\["native"[\s\S]*?\]\);)\s*\}/, "$1")
+      .replaceAll('if (prefs.design === "native")', 'if (!prefs.browser && prefs.design === "native")')
+      .replace('if (prefs.design !== "native") {\n  $("#swiss").insertAdjacentHTML', 'if (prefs.browser || prefs.design !== "native") {\n  $("#swiss").insertAdjacentHTML');
     if (name !== "preferences") return source;
     return source.replaceAll('if (prefs.browser) return "";', 'if (!prefs.providerIcons) return "";')
+      .replace('if (prefs.design === "native") {', 'if (!prefs.browser && prefs.design === "native") {')
       .replace(/"Search selected text or just the question\."/, 'demoText("Preview a simulated search using selected text or just the question.")')
       .replace(/"Choose which assistants appear[^"]+"/, 'demoText("Preview a prompt locally. Live chats are available in Anki Desktop.")')
       .replace(/"(Allow web searches|Ask an LLM|Search the web|Selected text|Whole card|Search)"/g, 'demoText($&)')
@@ -59,6 +70,7 @@ function studyAssets() {
       "const catalog = " + JSON.stringify(config) + ";",
       read("languages.js").replaceAll("export ", ""),
       read("accents.js").replaceAll("export ", ""),
+      read("designs.js").replaceAll("export ", ""),
       read("collection.js"),
       ...scripts.map(studyScript),
       read("demo-i18n.js"),

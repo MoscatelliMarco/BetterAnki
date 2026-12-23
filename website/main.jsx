@@ -19,8 +19,14 @@ import {
 } from "lucide-react";
 import { languages, preferredLanguage, savedLanguage, saveLanguage, languageKey } from "./languages";
 import { accentKey, savedAccent, saveAccent } from "./accents";
+import { designKey, designs, normalizeDesign, savedDesign, saveDesign } from "./designs";
 import palettes from "../betteranki/web/palettes.json";
+import stillPalette from "../betteranki/web/still.json";
+import nativePalette from "../betteranki/web/native.json";
 import brandIcon from "../betteranki/web/icon.svg?raw";
+import darkBrandIcon from "../betteranki/web/icon-dark.svg?raw";
+import stillIcon from "../betteranki/web/icon-still.svg?raw";
+import stillDarkIcon from "../betteranki/web/icon-still-dark.svg?raw";
 import { copy } from "./copy";
 import "./style.css";
 
@@ -29,9 +35,28 @@ const code = "1458682785";
 const anki = "https://ankiweb.net/shared/info/" + code;
 const github = "https://github.com/MoscatelliMarco/BetterAnki";
 
+const designIcons = {
+  swiss: (
+    <svg viewBox="0 0 32 32" aria-hidden="true">
+      <path fill="currentColor" d="M2 2h13v13H2zM2 30l13-13v13zM17 17h13v13H17z" />
+      <circle cx="23.5" cy="8.5" r="6.5" fill="var(--swiss-dot, var(--accent))" />
+    </svg>
+  ),
+  still: (
+    <svg viewBox="0 0 32 32" aria-hidden="true">
+      <path d="M2 19h28M6 24h20M12 29h8M6 19a10 10 0 0 1 20 0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  ),
+  native: (
+    <svg viewBox="0 0 32 32" aria-hidden="true">
+      <path fill="var(--native-star, #3b82f6)" d="M13.15 4.65Q13.6 2.61 14.73 4.37L17.9 9.34Q18.72 10.63 20.23 10.48L26.1 9.92Q28.18 9.72 26.85 11.34L23.11 15.89Q22.14 17.06 22.75 18.46L25.09 23.87Q25.93 25.79 23.98 25.02L18.49 22.86Q17.08 22.31 15.94 23.31L11.52 27.22Q9.95 28.6 10.08 26.51L10.43 20.63Q10.53 19.11 9.22 18.34L4.14 15.34Q2.33 14.28 4.36 13.75L10.07 12.27Q11.54 11.89 11.87 10.41Z" />
+    </svg>
+  )
+};
+
 function CopyCode({ c }) {
   const [status, setStatus] = useState("");
-  async function copy() {
+  async function copyCode() {
     try {
       await navigator.clipboard.writeText(code);
       setStatus(true);
@@ -41,21 +66,40 @@ function CopyCode({ c }) {
     setTimeout(() => setStatus(""), 3000);
   }
   return (
-    <button className="button copy" onClick={copy} aria-live="polite">
+    <button className="button copy" onClick={copyCode} aria-live="polite">
       {status === true ? <Check /> : <Copy />}
       {status === true ? c.copied : status || c.code}
     </button>
   );
 }
 
-function Cards({ side }) {
+function Cards({ side, design }) {
   return (
     <div aria-hidden="true" className={"art " + side}>
       <div className="stack">
         <div className="card back" />
         <div className="card middle" />
         <svg className="card" viewBox="0 0 170 128">
-          {side === "left" ? (
+          {design === "native" ? (
+            side === "left" ? (
+              <g transform="translate(85 64) scale(2.35) translate(-16 -16)">
+                <path
+                  fill="#3b82f6"
+                  d="M13.15 4.65Q13.6 2.61 14.73 4.37L17.9 9.34Q18.72 10.63 20.23 10.48L26.1 9.92Q28.18 9.72 26.85 11.34L23.11 15.89Q22.14 17.06 22.75 18.46L25.09 23.87Q25.93 25.79 23.98 25.02L18.49 22.86Q17.08 22.31 15.94 23.31L11.52 27.22Q9.95 28.6 10.08 26.51L10.43 20.63Q10.53 19.11 9.22 18.34L4.14 15.34Q2.33 14.28 4.36 13.75L10.07 12.27Q11.54 11.89 11.87 10.41Z"
+                />
+              </g>
+            ) : (
+              <g fill="currentColor">
+                <rect x="28" y="34" width="76" height="9" rx="4.5" opacity=".78" />
+                <rect x="28" y="53" width="114" height="6" rx="3" opacity=".28" />
+                <rect x="28" y="67" width="96" height="6" rx="3" opacity=".28" />
+                <rect x="28" y="90" width="24" height="10" rx="5" fill="#dc2626" opacity=".75" />
+                <rect x="58" y="90" width="24" height="10" rx="5" fill="#f59e0b" opacity=".75" />
+                <rect x="88" y="90" width="24" height="10" rx="5" fill="#16a34a" opacity=".8" />
+                <rect x="118" y="90" width="24" height="10" rx="5" fill="#2563eb" opacity=".8" />
+              </g>
+            )
+          ) : side === "left" ? (
             <>
               <circle fill="var(--accent)" cx="84" cy="51" r="32" />
               <path
@@ -108,7 +152,7 @@ function Features({ c }) {
   </section>;
 }
 
-function Preview({ theme, toggleTheme, accent, selectAccent, c, choice }) {
+function Preview({ theme, toggleTheme, design, selectDesign, accent, selectAccent, c, choice }) {
   const [params] = useSearchParams();
   const view = params.get("view") || "decks";
   const src = "/study.html?view=" + encodeURIComponent(view);
@@ -119,8 +163,9 @@ function Preview({ theme, toggleTheme, accent, selectAccent, c, choice }) {
   React.useEffect(() => {
     frame.current.contentWindow.postMessage({ theme }, location.origin);
   }, [theme]);
-  const sendPreferences = () => frame.current.contentWindow.postMessage({ language: choice, accent }, location.origin);
-  React.useEffect(sendPreferences, [choice, accent]);
+  const sendPreferences = () => frame.current.contentWindow.postMessage({ language: choice, design, accent }, location.origin);
+  React.useEffect(sendPreferences, [choice, design, accent]);
+  const hasAccents = design === "swiss";
   return (
     <section id="demo" className="preview" aria-label="BetterAnki">
       <div className="study-tools">
@@ -128,18 +173,34 @@ function Preview({ theme, toggleTheme, accent, selectAccent, c, choice }) {
         <a href={src}>{c.full} <ArrowUpRight /></a>
       </div>
       <iframe ref={frame} className="window" title={c.demo} onLoad={sendPreferences} src={src} />
-      <div className="accent-picker" role="radiogroup" aria-label={c.mainColor}>
-        {Object.entries(palettes).map(([name, palette]) => (
-          <label key={name} title={c.colors[name]} style={{ "--swatch": palette.hot[theme === "dark" ? 1 : 0] }}>
-            <input type="radio" name="accent" value={name} aria-label={c.colors[name]}
-              checked={accent === name} onChange={() => selectAccent(name)} />
-            <span>{accent === name && <Check aria-hidden="true" />}</span>
-          </label>
-        ))}
+      <div className="preview-controls">
+        <div className="theme-picker" role="radiogroup" aria-label={c.theme}>
+          {designs.map(id => (
+            <label key={id} title={c.designDescriptions[id]}>
+              <input type="radio" name="design" value={id} aria-label={c.designs[id]}
+                checked={design === id} onChange={() => selectDesign(id)} />
+              <span>
+                {designIcons[id]}
+                <b>{c.designs[id]}</b>
+              </span>
+            </label>
+          ))}
+        </div>
+        {hasAccents && (
+          <div className="accent-picker" role="radiogroup" aria-label={c.mainColor}>
+            {Object.entries(palettes).map(([name, palette]) => (
+              <label key={name} title={c.colors[name]} style={{ "--swatch": palette.hot[theme === "dark" ? 1 : 0] }}>
+                <input type="radio" name="accent" value={name} aria-label={c.colors[name]}
+                  checked={accent === name} onChange={() => selectAccent(name)} />
+                <span>{accent === name && <Check aria-hidden="true" />}</span>
+              </label>
+            ))}
+          </div>
+        )}
+        <button className="preview-theme" onClick={toggleTheme}>
+          {theme === "dark" ? c.light : c.dark}
+        </button>
       </div>
-      <button className="preview-theme" onClick={toggleTheme}>
-        {theme === "dark" ? c.light : c.dark}
-      </button>
     </section>
   );
 }
@@ -147,16 +208,31 @@ function Preview({ theme, toggleTheme, accent, selectAccent, c, choice }) {
 function App() {
   const root = document.documentElement;
   const [theme, setTheme] = useState(root.dataset.theme);
+  const [design, setDesign] = useState(savedDesign);
   const [accent, setAccent] = useState(() => savedAccent(palettes));
-  const palette = palettes[accent];
-  const icon = "data:image/svg+xml," + encodeURIComponent(brandIcon.replace(palettes.orange.icon[0], palette.icon[0]));
+  const mode = theme === "dark" ? 1 : 0;
+  const palette = design === "still" ? stillPalette : design === "native" ? nativePalette : palettes[accent];
+  const rawIcon = design === "still"
+    ? (mode ? stillDarkIcon : stillIcon)
+    : (mode ? darkBrandIcon : brandIcon).replace(palettes.orange.icon[mode], palette.icon[mode]);
+  const icon = "data:image/svg+xml," + encodeURIComponent(rawIcon);
   React.useLayoutEffect(() => {
-    const mode = theme === "dark" ? 1 : 0;
-    root.dataset.accent = accent;
+    root.dataset.design = design;
+    root.dataset.accent = design === "swiss" ? accent : design;
     root.style.setProperty("--accent", palette.hot[mode]);
     root.style.setProperty("--accent-text", palette["accent-text"][mode]);
+    root.style.setProperty("--primary-bg", palette["primary-bg"][mode]);
+    root.style.setProperty("--primary-fg", palette["primary-fg"][mode]);
+    root.style.setProperty("--swiss-dot", palettes[accent].hot[mode]);
+    window.applyTheme();
     document.querySelector('link[rel="icon"]').href = icon;
-  }, [root, accent, theme, palette, icon]);
+  }, [root, design, accent, theme, mode, palette, icon]);
+  function selectDesign(name) {
+    const next = normalizeDesign(name);
+    if (!next) return;
+    saveDesign(next);
+    setDesign(next);
+  }
   function selectAccent(name) {
     saveAccent(name);
     setAccent(name);
@@ -191,11 +267,14 @@ function App() {
   React.useEffect(() => {
     const refresh = event => {
       if (event.key === languageKey || event.type === "pageshow") setChoice(savedLanguage());
+      if (event.key === designKey || event.persisted) setDesign(savedDesign());
       if (event.key === accentKey || event.persisted) setAccent(savedAccent(palettes));
     };
     const receive = event => {
       if (event.origin !== location.origin || event.source !== document.querySelector(".window")?.contentWindow) return;
       if (event.data?.language === "auto" || Object.hasOwn(languages, event.data?.language)) setChoice(event.data.language);
+      const nextDesign = normalizeDesign(event.data?.design);
+      if (nextDesign) setDesign(nextDesign);
       if (Object.hasOwn(palettes, event.data?.accent)) setAccent(event.data.accent);
     };
     window.addEventListener("message", receive);
@@ -257,8 +336,8 @@ function App() {
       </header>
       <main>
         <section className="hero">
-          <Cards side="left" />
-          <Cards side="right" />
+          <Cards side="left" design={design} />
+          <Cards side="right" design={design} />
           <h1>
             Anki, <em>{c.hero}</em>
           </h1>
@@ -278,8 +357,8 @@ function App() {
             <CopyCode c={c} />
           </div>
         </section>
-        <Preview theme={theme} toggleTheme={toggleTheme} accent={accent} selectAccent={selectAccent}
-          c={c} choice={choice} />
+        <Preview theme={theme} toggleTheme={toggleTheme} design={design} selectDesign={selectDesign}
+          accent={accent} selectAccent={selectAccent} c={c} choice={choice} />
         <Features c={c} />
         <section id="install">
           <h2>

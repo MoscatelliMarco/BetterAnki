@@ -179,3 +179,209 @@
 
 .webTrail [data-view=Settings] { margin-left: auto; }
 .webTrail [data-view=Settings] svg { width: 18px; height: 18px; }
+
+#swiss[data-design="still"] {
+  .webPrompt {
+    max-width: 660px;
+    margin-inline: auto;
+    font: 500 clamp(20px, 12px + 1vw, 24px)/1.45 var(--f);
+    letter-spacing: -.02em;
+    text-wrap: balance;
+  }
+  .webReview article { font: 500 clamp(18px, 1.65vw, 23px)/1.55 var(--f); }
+  .webReview hr { max-width: 660px; margin: 28px auto; }
+  .webAnswers button {
+    border-radius: 999px;
+    corner-shape: round;
+    flex-basis: 128px;
+    font-size: clamp(13px, 2.4vw, 15px);
+    font-weight: 600;
+    height: 58px;
+  }
+  .webAnswers button:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
+  .webAnswers button:only-of-type { flex-basis: 200px; height: 44px; }
+  .webAnswers :is(button:only-of-type, [data-rating="2"]) { background: var(--primary-bg); color: var(--primary-fg); }
+  .webAnswers [data-rating="2"] small { color: inherit; }
+}
+
+/* Browser demo renders Native Anki theme across all pages (desktop keeps #swiss transparent). */
+html #swiss[data-design="native"] {
+  background: var(--bg);
+  --state-new: #3b82f6;
+  --state-learn: #dc2626;
+  --state-review: #16a34a;
+  --count-new: #3b82f6;
+  --count-learning: #dc2626;
+  --count-relearning: #991b1b;
+  --count-mature: #16a34a;
+  --count-young: #4ade80;
+  --count-suspended: #eab308;
+  --count-buried: #a3a3a3;
+  --nav-line: var(--primary-bg);
+  --sync-active: var(--primary-bg);
+  --native-star: #3b82f6;
+}
+html #swiss[data-design="native"].dark {
+  --state-new: #93c5fd;
+  --state-learn: #f87171;
+  --state-review: #22c55e;
+  --count-new: #93c5fd;
+  --count-learning: #f87171;
+  --count-relearning: #ef4444;
+  --count-mature: #22c55e;
+  --count-young: #86efac;
+  --count-suspended: #fde047;
+  --count-buried: #737373;
+  --native-star: #60a5fa;
+}
+html #swiss[data-design="native"]:not(.ba-native-stats-app) > .nav:not([hidden]),
+html #swiss[data-design="native"]:not(.ba-native-stats-app) > .returnDemo:not([hidden]) {
+  display: grid !important;
+}
+html #swiss[data-design="native"]:not(.ba-native-stats-app) > .screen:not([hidden]) {
+  display: block !important;
+}
+html #swiss[data-design="native"]:not(.ba-native-stats-app) > .startup:not([hidden]) {
+  display: flex !important;
+}
+html #swiss[data-design="native"]:not(.ba-native-stats-app) > :not(dialog):not(.nav):not(.screen):not(.startup):not(.returnDemo):not([hidden]) {
+  display: block !important;
+}
+html body:has(> #swiss[data-design="native"]:not(.nativeStudy)) > [data-ba-pet] {
+  display: block !important;
+}
+#swiss[data-design="native"] {
+  .nav {
+    background: var(--bg);
+    border-bottom: 1px solid var(--line);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 6%);
+  }
+  .nav .tabs button {
+    font-weight: 500;
+    color: var(--sub);
+    opacity: 1;
+  }
+  .nav .tabs :is(.on, button:hover) { color: var(--fg); opacity: 1; }
+  .nav .tabs .on::after { background: var(--primary-bg); height: 2px; }
+  .brand { font-family: var(--f); font-weight: 700; letter-spacing: -0.02em; }
+  :is(h1, h2, h3, .num, .metric b, .deckname, .qnum) {
+    font-family: var(--f);
+    letter-spacing: -0.02em;
+  }
+  .home .today {
+    background: var(--cardbg);
+    border: 1px solid var(--rule);
+    border-radius: 10px;
+    padding: 20px 22px;
+    box-shadow: 0 2px 1px -1px rgb(20 20 20 / 8%), 0 1px 3px rgb(20 20 20 / 4%);
+  }
+  .today .qnum { border-color: var(--rule); }
+  .today .qnum:nth-child(1) { color: var(--state-review); }
+  .today .qnum:nth-child(2) { color: var(--state-new); }
+  .today .qnum:nth-child(3) { color: var(--state-learn); }
+  :is(.primary, .primary[data-start], .editor [data-save]) {
+    background: var(--primary-bg);
+    color: var(--primary-fg);
+    border: 1px solid color-mix(in srgb, var(--primary-bg) 82%, black);
+    border-radius: 6px;
+    font-weight: 600;
+    box-shadow: inset 0 1px rgb(255 255 255 / 20%), 0 1px 2px rgb(0 0 0 / 12%);
+  }
+  .primary[data-start] svg { color: inherit; }
+  .recent .go {
+    background: var(--cardbg);
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    box-shadow: 0 1px 2px rgb(20 20 20 / 6%);
+  }
+  .recent .go:hover { background: var(--tint); border-color: var(--line); opacity: 1; }
+  .recent .go b { color: var(--state-review); }
+  .recent .go > svg:first-child { display: none; }
+  .xpPanel :is([data-xp], .xpDaily),
+  .funFact,
+  .decktable,
+  .bottomStats,
+  .deckSummary,
+  .panel {
+    background: var(--cardbg);
+    border: 1px solid var(--rule);
+    border-radius: 10px;
+    box-shadow: 0 2px 1px -1px rgb(20 20 20 / 8%), 0 1px 3px rgb(20 20 20 / 4%);
+  }
+  .xpPanel :is([data-xp], .xpDaily) { padding: 14px 16px; }
+  .funFact { padding: 16px 20px; }
+  .decktable { padding: 18px 20px; }
+  .bottomStats { padding: 18px 20px; }
+  .deckSummary { padding: 20px 22px; }
+  .details .panel { padding: 20px 22px; }
+  .details .xpPanel { border: 0; box-shadow: none; background: transparent; padding: 0; }
+  .decktable .row { border-color: var(--rule); }
+  .decktable .row:hover { background: var(--tint); }
+  .decktable .row .due { color: var(--state-review); }
+  .decktable .row .new { color: var(--state-new); }
+  .decktable .row .learn { color: var(--state-learn); }
+  .decktable .search {
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+  }
+  .xpPanel .leaderArt {
+    --art: var(--fg);
+    --paint: var(--hot);
+    --paper: var(--cardbg);
+  }
+  .s0 { --fill: var(--state-learn); }
+  .s1 { --fill: #f59e0b; }
+  .s2 { --fill: var(--state-review); }
+  .s3 { --fill: var(--state-new); }
+  .cell {
+    background: color-mix(in srgb, var(--hot) var(--pct), var(--heat-empty));
+    border-radius: 2px;
+  }
+  .months .partial { visibility: hidden; }
+  .browser :is(button.on:not([data-check]), .branch.chosen, .qualityFilter:has(.on), .included) {
+    background: color-mix(in srgb, var(--hot) 15%, var(--cardbg));
+    color: var(--accent-text);
+    box-shadow: none !important;
+    font-weight: 600;
+  }
+  .browser .cardLine:hover { background: var(--tint); }
+  :is(.fieldPreview, .editor [data-field], .tagBox, .browseSearch) {
+    background: var(--cardbg);
+    border-color: var(--line);
+    border-radius: 6px;
+  }
+  .webTrail {
+    color: var(--sub);
+    font-size: 13px;
+  }
+  .webReview article {
+    font-family: var(--f);
+    font-size: clamp(18px, 2vw, 23px);
+  }
+  .webAnswers {
+    border-top: 1px solid var(--line);
+    background: transparent;
+    padding: 26px 0 18px;
+  }
+  .webAnswers button {
+    border-radius: 5px;
+    border: 1px solid var(--line);
+    background: linear-gradient(180deg, #ffffff 0%, #fcfcfc 100%);
+    color: var(--fg);
+    font: 500 14px var(--f);
+    height: 46px;
+    flex-basis: 112px;
+    box-shadow: 0 1px 1px rgb(0 0 0 / 5%);
+  }
+  .webAnswers button:hover { border-color: #999999; opacity: 1; }
+  .webAnswers button:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+  .webAnswers button:only-of-type { flex-basis: 180px; }
+  .webRemaining { top: 6px; font-size: 12px; }
+  &.dark .webAnswers button {
+    background: linear-gradient(180deg, #454545 0%, #3d3d3d 100%);
+    border-color: #252525;
+  }
+  .returnDemo { border-color: var(--line); }
+  .returnDemo:hover { color: var(--accent-text); }
+}

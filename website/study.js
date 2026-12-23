@@ -141,13 +141,26 @@ function webAction(action, p) {
     case "seenKeyChanges":
       settings.keyChanges = [];
       return saveCollection();
+    case "settingsOpen":
     case "recording": return;
+    case "settingsOpen": return;
     case "mcp":
       settings.permissions[p.name] = p.value;
       return refreshPreferences();
     case "pref":
+      if (p.name === "design") {
+        const next = normalizeDesign(p.value);
+        if (!next) return;
+        designChoice = next;
+        settings.design = next;
+        saveDesign(designChoice);
+        if (parent !== window) parent.postMessage({ design: designChoice }, location.origin);
+        refreshPreferences();
+        if (!session && !dirty && !saving) render(true);
+        return;
+      }
       if (p.name === "accent") {
-        if (!Object.hasOwn(palettes, p.value)) return;
+        if (!Object.hasOwn(swissAccents, p.value)) return;
         accentChoice = p.value;
         saveAccent(accentChoice);
         if (parent !== window) parent.postMessage({ accent: accentChoice }, location.origin);
@@ -235,7 +248,10 @@ function drawReview(reveal = false) {
   }
   prepareLookups(surface);
   if (!reveal) session.start = performance.now();
-  article.append(previewTree(card.fields[0]));
+  const front = document.createElement("div");
+  front.className = "webPrompt";
+  front.append(previewTree(card.fields[0]));
+  article.append(front);
   if (reveal) article.append(document.createElement("hr"), previewTree(card.fields[1]));
   controls.dataset.remaining = prefs.showRemaining;
   const counts = countStates(session.queue, ["New", "Learning", "Review"]);
@@ -334,6 +350,7 @@ function applyBrowserPreferences() {
     const changed = prefs.lang !== next.lang;
     prefs = next;
     theme();
+    companion.refresh();
     if (changed) {
       const start = session.start;
       drawReview(session.revealed);
@@ -344,8 +361,14 @@ function applyBrowserPreferences() {
 }
 window.addEventListener("message", event => {
   if (event.origin !== location.origin || event.source !== parent) return;
+  const design = normalizeDesign(event.data?.design);
+  if (design && design !== designChoice) {
+    designChoice = design;
+    collection.settings.design = design;
+    applyBrowserPreferences();
+  }
   const accent = event.data?.accent;
-  if (accent !== accentChoice && Object.hasOwn(palettes, accent)) {
+  if (accent !== accentChoice && Object.hasOwn(swissAccents, accent)) {
     accentChoice = accent;
     applyBrowserPreferences();
   }
@@ -358,8 +381,16 @@ window.addEventListener("message", event => {
 });
 systemTheme.addEventListener("change", applyBrowserPreferences);
 window.addEventListener("storage", event => {
+  if (event.key === designKey) {
+    const next = savedDesign();
+    if (next !== designChoice) {
+      designChoice = next;
+      collection.settings.design = next;
+      applyBrowserPreferences();
+    }
+  }
   if (event.key === accentKey) {
-    const next = savedAccent(palettes);
+    const next = savedAccent(swissAccents);
     if (next !== accentChoice) {
       accentChoice = next;
       applyBrowserPreferences();

@@ -43,10 +43,8 @@ function showLookupMenu(rect, selected, keyboard = false) {
   $("#swiss").append(menu);
   $(".lookupTrigger")?.setAttribute("aria-expanded", "true");
   const x = rect.left + rect.width / 2 - menu.offsetWidth / 2;
-  const y = rect.bottom + 7 + menu.offsetHeight <= innerHeight - 8
-    ? rect.bottom + 7 : rect.top - menu.offsetHeight - 7;
-  menu.style.left = Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8)) + "px";
-  menu.style.top = Math.max(8, y) + "px";
+  const below = innerHeight - rect.bottom;
+  placePopup(menu, rect, x, menu.offsetHeight + 16 > below && rect.top > below);
   if (keyboard) menu.firstChild.focus({preventScroll:true});
   menu.onkeydown = e => {
     e.stopPropagation();

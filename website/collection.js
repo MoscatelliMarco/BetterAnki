@@ -65,7 +65,8 @@ function sampleCollection() {
   }
   return { sampleVersion: 2, cards, tree, reviews, recent: ["2", "4", "5", "6"], current: "2", revision: 0,
     settings: { showXP: true, showPinned: true, pins: ["1", "4", "5", "6"], permissions: {}, factHistory: [],
-      keys: { deck: ["Space","Enter"], home: ["Tab+Enter"], back: ["Ctrl+["], find: ["Ctrl+D"],
+      keys: { deck: ["Space","Enter"], home: ["Tab+Enter"], back: ["Ctrl+["],
+        find: navigator.platform.includes("Mac") ? ["Ctrl+D","Meta+D"] : ["Ctrl+D"],
         sync: ["Ctrl+S"], show: ["Space","Enter"], again: ["1"], hard: ["2"], good: ["3","Space"], easy: ["4"] } } };
 }
 function readLocal(key) {
@@ -84,7 +85,9 @@ if (!collection.sampleVersion) {
   collection.sampleVersion = sample.sampleVersion;
 }
 let languageChoice = savedLanguage();
-let accentChoice = savedAccent(palettes);
+const { still: stillPalette, native: nativePalette, ...swissAccents } = palettes;
+let designChoice = savedDesign();
+let accentChoice = savedAccent(swissAccents);
 const systemTheme = matchMedia("(prefers-color-scheme: dark)");
 const demoEngines = ["Google", "Bing", "DuckDuckGo", "Ecosia", "Yandex", "Brave Search", "Qwant"];
 const demoAssistants = ["ChatGPT", "Claude", "Gemini", "Grok", "DeepSeek"];
@@ -120,8 +123,9 @@ function demoBindings(settings) {
 function browserPrefs() {
   const settings = { ...catalog.defaults, webSearch: true, engine: "Google", askAI: true,
     alsoChatGPT: true, ...collection.settings };
-  if (!collection.settings.petPages && collection.settings.petEverywhere) settings.petPages = "all";
-  settings.accent = accentChoice;
+  if (!collection.settings.petPages) settings.petPages = collection.settings.petEverywhere === false ? "study" : "all";
+  settings.design = designChoice;
+  settings.accent = designChoice === "still" ? "still" : designChoice === "native" ? "native" : accentChoice;
   settings.keys = demoBindings(settings);
   settings.keyChanges = [...(collection.settings.keyChanges || [])];
   settings.language = languageChoice;
