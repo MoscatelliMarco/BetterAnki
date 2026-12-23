@@ -14,7 +14,7 @@ Requires **Anki Desktop 26.05 or later** (Qt 6).
 2. In Anki, choose **Tools → Add-ons → Install from file** and open `dist/BetterAnki.ankiaddon`.
 3. Restart Anki and open **Anki → Settings** in the upper-left corner.
 
-Choose **Light** or **Dark**, or select **System** to follow your desktop. In **Settings → General → Main color**, choose **Orange** (default), **Blue**, **Green**, **Yellow**, or **Purple**. Your choice applies to both modes and is saved with the add-on settings. You can also change the language and app icon here.
+In **Settings → General → Theme**, choose **Swiss** (the original design and default) or **Still** (a minimalist design). Under **Color mode**, choose **Light**, **Dark** or **System** to follow your desktop. Switching themes keeps your study settings and the current card. Still uses a fixed monochrome palette. Swiss remembers your accent when you switch themes. With Swiss selected, under **Main color**, choose **Orange** (default), **Blue**, **Green**, **Yellow**, or **Purple**. Your choice applies to both modes and is saved with the add-on settings. You can also change the language and app icon here.
 
 Click a deck in All decks or Recent to see its overview, including subdecks. Press **Space** or **Enter**, or click **Study now**, to begin. The total includes cards scheduled for later. If Anki has no cards ready in that deck, the finished page offers **Custom Study** for extra practice.
 
@@ -42,7 +42,9 @@ Use **⌘⇧G** for web search and **⌘⇧L** for ChatGPT (Ctrl+Shift on Window
 
 Web searches send the selection or just the question. LLM drafts focus on any selected text and include the question. The answer and its images are included only after you reveal it. BetterAnki attempts to paste up to eight local PNG, JPEG or WebP images totaling 8 MiB. Providers can receive drafts and upload attachments before you press Send. Check the draft, especially for sensitive cards. Click the address bar to edit a URL or search, then press Enter. Right-click it for **Insert draft** after signing in or **Copy prompt** if the editor blocks insertion. Browser storage is kept per Anki profile. If a provider rejects embedded sign-in, **Open in default browser** opens your system browser, which uses its own sessions.
 
-**Settings → Shortcuts** accepts two bindings per action. Select a slot and press a key combination, Backspace to clear, or Esc to cancel. Choose a deck to bind a shortcut that starts it directly. Use **Tab+Enter** to study from All decks, **⌘D** to find a deck, **⌘S** to sync and **⌘[** to go back. Windows uses Ctrl in place of ⌘. The deck finder opens over your current page. Type a deck name or words from its parent path, then click a result or use ↑ and ↓ and press Enter. Esc closes the finder and keeps your place, including during review. If **Show deck overview before studying** is off, choosing a deck starts study immediately.
+**Settings → Shortcuts** accepts two bindings per action. Select a slot and press a key combination, Backspace to clear, or Esc to cancel. Choose a deck to bind a shortcut that starts it directly. Use **Tab+Enter** to study from All decks, **⌘S** to sync and **⌘[** to go back. Windows and Linux use Ctrl in place of ⌘.
+
+Press **Ctrl+D** to find a deck in Swiss, Still or Native. On macOS, **⌘D** also works. BetterAnki keeps your custom shortcuts. The finder opens over your current page. Type a deck name or words from its parent path, then click a result or use ↑ and ↓ and press Enter. Esc closes the finder and keeps your place, including during review. If **Show deck overview before studying** is off, choosing a deck starts study immediately.
 
 During review, Space or Enter reveals the answer. Keys 1–4 rate it from Again to Easy, and Space also rates it Good.
 
@@ -150,4 +152,4 @@ Replace `BA_TEST_STUDY_CLICK=1` with `BA_TEST_STUDY_SPEED=1` to time five openin
 
 BetterAnki prepares an empty reviewer only when no other add-ons or custom reviewer scripts are active. With a pet on all pages it also prepares the empty answer bar. Anki selects the card, starts the timer and supplies the controls on demand. A change to either generated document forces a regular load of that document. Completion screens with scheduling details, deck descriptions or filtered deck actions use Anki's full page.
 
-For focused offscreen runs, set one of `BA_TEST_STUDY_KEYS=1`, `BA_TEST_FINISHED_BACK=1`, `BA_TEST_FINDER=1` or `BA_TEST_PETS=1` when running `tests/desktop.py`. Set `BETTERANKI_SHOTS` to an existing directory to save screenshots.
+For focused offscreen runs, set one of `BA_TEST_THEMES=1`, `BA_TEST_STUDY_KEYS=1`, `BA_TEST_FINISHED_BACK=1`, `BA_TEST_FINDER=1`, `BA_TEST_NATIVE_FINDER=1`, `BA_TEST_MOTION=1` or `BA_TEST_PETS=1` when running `tests/desktop.py`. Set `BETTERANKI_SHOTS` to an existing directory to save screenshots.
