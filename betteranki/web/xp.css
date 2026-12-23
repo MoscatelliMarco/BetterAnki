@@ -66,7 +66,7 @@
 }
 .xpInfo strong {
   align-self: center;
-  font: 700 clamp(17px, 1.45cqw, 21px)/1.12 var(--f);
+  font: 600 clamp(17px, 1.45cqw, 21px)/1.12 var(--f);
   letter-spacing: -.04em;
   color: var(--fg);
   overflow-wrap: anywhere;

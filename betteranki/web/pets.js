@@ -739,7 +739,9 @@ function createPet(stage,kind,initial,finished) {
     const offset = left < x+half && left+width > x-half ? size : half;
     const bottom = Math.min(y-offset,overBar ? bounds.top : bounds.floor);
     menu.style.left = left+"px";
-    menu.style.top = Math.max(8,bottom-height-8)+"px";
+    const top = Math.max(8,bottom-height-8);
+    menu.style.top = top+"px";
+    menu.style.transformOrigin = clamp(x-left,0,width)+"px "+clamp(y-half-top,0,height)+"px";
   }
 
   function openMenu(e, launching = false) {
@@ -789,6 +791,8 @@ function createPet(stage,kind,initial,finished) {
     host.shadowRoot.append(menu);
     menu.showPopover();
     positionMenu();
+    if (!reduced.matches) menu.animate([{opacity:0, transform:"scale(.92)"}, {opacity:1, transform:"none"}],
+      {duration:145, easing:"cubic-bezier(.2,.8,.2,1)"});
     menu.querySelector('[aria-checked="true"]')?.focus({preventScroll:true});
     window.addEventListener("pointerdown",outside,true);
     window.addEventListener("keydown",menuKey,true);

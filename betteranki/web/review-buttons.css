@@ -48,14 +48,18 @@ body.ba-bottom #outer {
   border-radius: 5px;
   outline: none;
   text-shadow: none;
-  background: var(--ba-btn);
+  background: var(--ba-button-bg, var(--ba-btn));
   color: var(--ba-fg);
   font: 700 clamp(14px, 2.4vw, 18px) "DM Sans", sans-serif;
   min-width: 0;
   cursor: pointer;
 }
 .ba-bottom #innertable button:is(:hover, :focus-visible) {
-  background: color-mix(in srgb, var(--ba-btn), white 12%);
+  background: color-mix(in srgb, var(--ba-button-bg, var(--ba-btn)), var(--ba-hover, white) 12%);
+}
+.ba-bottom #innertable #middle button:focus-visible {
+  outline: var(--ba-focus, none);
+  outline-offset: 3px;
 }
 .ba-bottom #innertable button {
   transition: background-color 140ms ease;
@@ -132,13 +136,23 @@ body.ba-bottom #outer {
   box-sizing: border-box !important;
   min-height: 0 !important;
   padding: 2px 6px !important;
-  width: min(116px, calc((100vw - 56px) / 4));
-  height: 52px;
-  font-size: 16px;
-  font-weight: 500;
+  border-radius: var(--ba-radius, 5px);
+  width: min(var(--ba-rating-width, 116px), calc((100vw - 56px) / 4));
+  height: var(--ba-rating-height, 52px);
+  font-size: var(--ba-rating-size, 16px);
+  font-weight: var(--ba-weight, 500);
+}
+.ba-bottom #innertable #middle :is(#ansbut, button[data-ease="3"]) {
+  --ba-button-bg: var(--ba-primary, var(--ba-btn));
+  --ba-hover: var(--ba-primary-text, white);
+  color: var(--ba-primary-text, var(--ba-fg));
+}
+.ba-bottom #innertable #middle button[data-ease="3"] .nobold {
+  color: var(--ba-primary-text, var(--ba-sub)) !important;
 }
 .ba-bottom #innertable #middle #ansbut {
-  width: min(220px, 74vw);
+  width: min(var(--ba-reveal-width, 220px), 74vw);
+  height: var(--ba-reveal-height, 52px);
 }
 #ba-counts,
 #ba-counts b {

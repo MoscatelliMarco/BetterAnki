@@ -1,0 +1,985 @@
+/* Styles for BetterAnki features injected into Anki's native DeckBrowser,
+   Overview, TopToolbar and Reviewer. Uses Anki's own CSS custom properties so
+   light/dark modes and native styling stay intact. */
+
+/* TopToolbar right tray: Settings link and streak */
+.ba-native-tray {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+  margin-right: 12px;
+  padding: 0 4px;
+  overflow: hidden;
+  border-bottom-left-radius: var(--border-radius-medium, 10px);
+  border-bottom-right-radius: var(--border-radius-medium, 10px);
+  background: var(--canvas-elevated);
+  box-shadow: rgba(20, 20, 20, 0.2) 0px 2px 1px -1px,
+              rgba(20, 20, 20, 0.14) 0px 1px 1px 0px,
+              rgba(20, 20, 20, 0.12) 0px 1px 3px 0px;
+}
+body:not(.fancy) .ba-native-tray {
+  margin-right: 8px;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+}
+.ba-native-streak {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fg-subtle);
+  padding: 0 6px 0 8px;
+}
+.ba-native-streak svg {
+  width: 13px;
+  height: 15px;
+  color: var(--flag-2, #fb923c);
+}
+.ba-native-settings-link {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  padding: 5px 10px !important;
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none !important;
+  color: var(--fg);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: color 180ms ease;
+}
+.ba-native-settings-link:hover,
+.ba-native-settings-link:focus-visible {
+  background: transparent !important;
+  color: color-mix(in srgb, var(--fg) 25%, var(--fg-subtle));
+}
+.ba-native-settings-link:active {
+  background: transparent !important;
+  color: var(--fg-subtle);
+}
+.ba-native-settings-link svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  display: block;
+}
+@media (max-width: 700px) {
+  .ba-native-settings-link span {
+    display: none;
+  }
+  .ba-native-settings-link {
+    padding: 5px 8px !important;
+  }
+}
+
+:root {
+  --ba-native-width: min(760px, calc(100% - 32px));
+}
+
+html:has(body.ba-native-deckbrowser),
+html:has(body.ba-native-overview-page) {
+  scrollbar-gutter: stable;
+}
+body.ba-native-deckbrowser > center > br {
+  display: none;
+}
+body.ba-native-deckbrowser #studiedToday {
+  box-sizing: border-box;
+  width: var(--ba-native-width);
+  margin: 24px auto 8px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-size: 13px;
+  color: var(--fg-subtle);
+  text-align: center;
+}
+
+/* Native DeckBrowser & Overview extra panels */
+.ba-native-section {
+  box-sizing: border-box;
+  width: var(--ba-native-width);
+  margin: 14px auto;
+  text-align: left;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  color: var(--fg);
+}
+.ba-native-section * {
+  box-sizing: border-box;
+}
+.ba-native-top {
+  margin-top: 0;
+  margin-bottom: 14px;
+}
+/* Match Anki's native deck tree table width to all BetterAnki cards. */
+body.ba-native-deckbrowser table:has(tr.deck, tr.top-level-drag-row) {
+  box-sizing: border-box;
+  width: var(--ba-native-width);
+  max-width: none;
+  margin-inline: auto;
+}
+body.ba-native-deckbrowser table:has(tr.deck, tr.top-level-drag-row) .decktd {
+  width: 100%;
+  max-width: none;
+}
+body.ba-native-deckbrowser table:has(tr.deck, tr.top-level-drag-row) td.count,
+body.ba-native-deckbrowser table:has(tr.deck, tr.top-level-drag-row) td.optscol {
+  width: 1%;
+  white-space: nowrap;
+}
+.ba-native-card {
+  background: var(--canvas-glass, var(--canvas-elevated));
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--border-radius-medium, 12px);
+  padding: 12px 16px;
+  box-shadow: 0px 2px 1px -1px rgba(20, 20, 20, 0.08),
+              0px 1px 1px 0px rgba(20, 20, 20, 0.04),
+              0px 1px 3px 0px rgba(20, 20, 20, 0.03);
+}
+.ba-native-strip-group + .ba-native-strip-group {
+  margin-top: 10px;
+}
+.ba-native-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-subtle);
+  margin: 0 0 6px;
+  letter-spacing: 0.01em;
+}
+.ba-native-label svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+.ba-native-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ba-native-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--canvas-elevated);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  max-width: 240px;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.ba-native-chip:hover {
+  background: var(--border-subtle);
+  border-color: var(--border);
+}
+.ba-native-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ba-native-chip b {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--state-review);
+  white-space: nowrap;
+}
+
+/* XP & Daily challenge card */
+.ba-native-xp {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 12px;
+}
+@media (max-width: 560px) {
+  .ba-native-xp {
+    grid-template-columns: 1fr;
+  }
+}
+.ba-native-xp-btn {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: 100%;
+  text-align: left;
+  background: var(--canvas-glass, var(--canvas-elevated));
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--border-radius-medium, 12px);
+  padding: 12px 14px;
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+  box-shadow: 0px 2px 1px -1px rgba(20, 20, 20, 0.08),
+              0px 1px 1px 0px rgba(20, 20, 20, 0.04);
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.ba-native-xp-btn:hover {
+  background: var(--canvas-elevated);
+  border-color: var(--border);
+}
+.ba-native-xp-btn .leaderArt {
+  width: 48px;
+  height: 48px;
+  flex: none;
+  --art: var(--fg);
+  --paint: var(--border-focus, #3b82f6);
+  --paper: var(--canvas-elevated);
+  --tint: var(--border-subtle);
+}
+.ba-native-xp-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--fg-subtle);
+}
+.ba-native-xp-info strong {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+.ba-native-xp-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.ba-native-xp-line b {
+  color: var(--fg);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ba-native-xp-daily .ba-native-xp-line b {
+  color: var(--fg-link);
+}
+.ba-native-xp-info progress {
+  appearance: none;
+  width: 100%;
+  height: 5px;
+  border: 0;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--border-subtle);
+}
+.ba-native-xp-info progress::-webkit-progress-bar {
+  background: var(--border-subtle);
+}
+.ba-native-xp-info progress::-webkit-progress-value {
+  background: var(--fg);
+}
+.ba-native-xp-daily progress::-webkit-progress-value {
+  background: var(--border-focus, #3b82f6);
+}
+.ba-native-xp-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--state-review) !important;
+}
+.ba-native-xp-done svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* Fun fact card */
+.ba-native-fact {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px 12px;
+}
+.ba-native-fact-body {
+  min-width: 0;
+}
+.ba-native-fact p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+.ba-native-fact-refresh {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  min-width: 0;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--canvas-elevated);
+  color: var(--fg-subtle);
+  cursor: pointer;
+}
+.ba-native-fact-refresh:hover {
+  background: var(--border-subtle);
+  color: var(--fg);
+}
+.ba-native-fact-refresh svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  display: block;
+}
+
+/* Native Deck Overview extension (single unified view) */
+.ba-native-overview {
+  margin-top: 16px;
+}
+.ba-native-due-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding-bottom: 16px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.ba-native-due-group {
+  min-width: 0;
+}
+.ba-native-due-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 6px;
+}
+.ba-native-due-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ba-native-due-item span {
+  font-size: 12px;
+  color: var(--fg-subtle);
+}
+.ba-native-due-item strong {
+  font-size: 26px;
+  line-height: 1.1;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.ba-native-due-item.is-new strong { color: var(--state-new); }
+.ba-native-due-item.is-learn strong { color: var(--state-learn); }
+.ba-native-due-item.is-review strong { color: var(--state-review); }
+.ba-native-due-item .bury-count {
+  font-size: 14px;
+  color: var(--fg-disabled);
+  margin-inline-start: 3px;
+}
+.ba-native-study-slot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+.ba-native-study-slot #study {
+  min-width: 126px;
+  min-height: 36px;
+  padding: 6px 18px;
+  font-size: 14px;
+  font-weight: 600;
+  border-radius: 8px;
+}
+@media (max-width: 520px) {
+  .ba-native-due-row {
+    grid-template-columns: 1fr;
+  }
+  .ba-native-study-slot {
+    justify-content: stretch;
+  }
+  .ba-native-study-slot #study {
+    width: 100%;
+  }
+}
+.ba-native-mix-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.ba-native-mix-head .ba-native-label {
+  margin: 0;
+}
+.ba-native-mix-head small {
+  font-size: 12px;
+  color: var(--fg-subtle);
+}
+.ba-native-mix-bar {
+  display: flex;
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--border-subtle);
+  gap: 2px;
+  margin-bottom: 12px;
+}
+.ba-native-mix-bar i {
+  display: block;
+  min-width: 0;
+}
+.ba-mix-review { background: var(--state-review); }
+.ba-mix-learning { background: var(--state-learn); }
+.ba-mix-new { background: var(--state-new); }
+.ba-native-due-item strong .zero-count { color: var(--fg-faint); }
+.ba-native-mix-legend {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.ba-native-mix-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--fg-subtle);
+}
+.ba-native-mix-item span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ba-native-mix-item i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  display: inline-block;
+}
+.ba-native-mix-item strong {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--fg);
+}
+.ba-native-mix-item small {
+  font-size: 12px;
+  color: var(--fg-subtle);
+}
+.ba-native-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.ba-native-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.ba-native-metric span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--fg-subtle);
+}
+.ba-native-metric strong {
+  font-size: 19px;
+  font-weight: 700;
+  color: var(--fg);
+}
+body button.ba-native-info-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  padding: 0;
+  color: var(--fg-subtle);
+  font-size: 12px;
+  cursor: pointer;
+}
+body button.ba-native-info-btn:hover,
+body button.ba-native-info-btn:active {
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--fg);
+}
+.ba-native-activity {
+  padding-top: 12px;
+}
+.ba-native-activity-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.ba-native-activity-head h4 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.ba-native-activity-head small {
+  color: var(--fg-subtle);
+  font-weight: 400;
+  margin-left: 6px;
+}
+body button.ba-native-stats-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 2px 6px;
+  border-radius: 5px;
+  color: var(--fg-link);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+body button.ba-native-stats-link:hover,
+body button.ba-native-stats-link:focus-visible {
+  border: 0;
+  background: var(--border-subtle);
+  box-shadow: none;
+}
+body button.ba-native-stats-link:active {
+  border: 0;
+  background: var(--border-subtle);
+  box-shadow: none;
+}
+.ba-native-stats-link svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+.ba-native-heat-scroll {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding-bottom: 2px;
+}
+.ba-native-months {
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 53), minmax(0, 1fr));
+  gap: 3px;
+  margin-bottom: 4px;
+  font-size: 11px;
+  color: var(--fg-subtle);
+  min-width: calc(var(--cols, 53) * 11px);
+}
+.ba-native-months span {
+  white-space: nowrap;
+}
+.ba-native-months .partial {
+  visibility: hidden;
+}
+.ba-native-heat {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(7, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--cols, 26), minmax(0, 1fr));
+  gap: 3px;
+  height: 92px;
+  min-width: calc(var(--cols, 26) * 11px);
+}
+.ba-native-cell {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-width: 7px;
+  min-height: 7px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--border-focus, #3b82f6) var(--pct), var(--border-subtle));
+}
+.ba-native-legend-scale {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.ba-native-legend-scale i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--border-focus, #3b82f6) var(--pct), var(--border-subtle));
+}
+.ba-native-legend {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--fg-subtle);
+}
+.ba-native-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.ba-native-pager button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 26px;
+  height: 24px;
+  min-width: 0;
+  padding: 0;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: var(--canvas-elevated);
+  color: var(--fg);
+  cursor: pointer;
+}
+.ba-native-pager button:hover:not(:disabled) {
+  background: var(--border-subtle);
+}
+.ba-native-pager button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.ba-native-pager svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  display: block;
+}
+.ba-native-today-mets {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+.ba-native-today-mets div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.ba-native-today-mets b {
+  font-size: 15px;
+  color: var(--fg);
+}
+.ba-native-today-mets span {
+  font-size: 11px;
+  color: var(--fg-subtle);
+}
+@media (max-width: 520px) {
+  .ba-native-today-mets {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Native dialog for XP breakdown & Daily challenges (xp.js markup) */
+dialog.ba-native-dialog {
+  box-sizing: border-box;
+  width: min(470px, 92vw);
+  max-height: 84vh;
+  padding: 18px 20px;
+  background: var(--canvas-elevated);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: var(--border-radius-medium, 12px);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.25);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  text-align: left;
+}
+dialog.ba-native-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.35);
+}
+dialog.ba-native-dialog .line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+dialog.ba-native-dialog h3 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--fg);
+}
+dialog.ba-native-dialog [data-dismiss] {
+  border: 0;
+  background: none;
+  color: var(--fg-subtle);
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+dialog.ba-native-dialog [data-dismiss]:hover {
+  background: var(--border-subtle);
+  color: var(--fg);
+}
+dialog.ba-native-dialog [data-dismiss] svg {
+  width: 18px;
+  height: 18px;
+}
+dialog.ba-native-dialog .xpBreakdown p,
+dialog.ba-native-dialog .xpBreakdown small {
+  display: block;
+  margin: 4px 0;
+  font-size: 12.5px;
+  color: var(--fg-subtle);
+}
+dialog.ba-native-dialog .rankSlider {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) 28px;
+  align-items: center;
+  margin: 10px 0 12px;
+}
+dialog.ba-native-dialog .rankSlider button {
+  border: 0;
+  background: none;
+  color: var(--fg);
+  height: 36px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+dialog.ba-native-dialog .rankSlider button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+dialog.ba-native-dialog .rankSlider svg {
+  width: 16px;
+  height: 16px;
+}
+dialog.ba-native-dialog .rankTrack {
+  display: flex;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+dialog.ba-native-dialog .rankTile {
+  flex: 0 0 calc(100% / 3);
+  min-width: 0;
+  display: grid;
+  justify-items: center;
+  grid-template-rows: 54px 1fr auto;
+  gap: 4px;
+  text-align: center;
+  scroll-snap-align: center;
+  padding: 6px 3px;
+  font-size: 12.5px;
+}
+dialog.ba-native-dialog .rankTile .leaderArt {
+  width: 50px;
+  height: 50px;
+  --art: var(--fg);
+  --paint: var(--border-focus, #3b82f6);
+  --paper: var(--canvas-elevated);
+  --tint: var(--border-subtle);
+}
+dialog.ba-native-dialog .rankTile span {
+  font-size: 11.5px;
+  color: var(--fg-subtle);
+}
+dialog.ba-native-dialog .rankTile[aria-current="true"] {
+  color: var(--fg-link);
+}
+dialog.ba-native-dialog .rankTile.locked {
+  color: var(--fg-subtle);
+}
+dialog.ba-native-dialog .rankTile.locked .leaderArt {
+  filter: grayscale(1);
+  opacity: 0.45;
+}
+dialog.ba-native-dialog .xpLine {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+dialog.ba-native-dialog .xpLine b {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  color: var(--fg);
+  font-weight: 600;
+}
+dialog.ba-native-dialog .xpLine svg {
+  width: 14px;
+  height: 14px;
+}
+dialog.ba-native-dialog .xpBreakdown .xpLine {
+  padding: 7px 2px;
+  font-size: 13.5px;
+}
+dialog.ba-native-dialog .xpBreakdown .xpLine:last-child {
+  margin-top: 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 16px;
+}
+dialog.ba-native-dialog .challengeList {
+  max-height: min(55vh, 420px);
+  overflow-y: auto;
+  margin-top: 12px;
+}
+dialog.ba-native-dialog .challengeList .xpInfo {
+  display: grid;
+  gap: 6px;
+  padding: 12px 4px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 12.5px;
+  color: var(--fg-subtle);
+}
+dialog.ba-native-dialog .challengeList .xpInfo:first-child {
+  border-top: 0;
+}
+dialog.ba-native-dialog .challengeList strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg);
+}
+dialog.ba-native-dialog .challengeList progress {
+  appearance: none;
+  width: 100%;
+  height: 4px;
+  border: 0;
+  border-radius: 999px;
+  overflow: hidden;
+}
+dialog.ba-native-dialog .challengeList progress::-webkit-progress-bar {
+  background: var(--border-subtle);
+}
+dialog.ba-native-dialog .challengeList progress::-webkit-progress-value {
+  background: var(--border-focus, #3b82f6);
+}
+dialog.ba-native-dialog .challengeList .xpDaily:not(.completed) b {
+  color: var(--fg-subtle);
+}
+dialog.ba-native-dialog .challengeList .xpDaily.completed b {
+  color: var(--state-review);
+}
+dialog.ba-native-dialog .challengeList [role=status] {
+  font-size: 12.5px;
+  color: var(--fg-subtle);
+  padding: 8px 0;
+}
+
+/* Native tooltip for deck paths / info / heatmap cells (shared.js creates #dayTooltip) */
+#dayTooltip {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: none;
+  max-width: min(320px, calc(100vw - 16px));
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--canvas-overlay, var(--canvas-elevated));
+  color: var(--fg);
+  border: 1px solid var(--border);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  font: 400 12px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  white-space: pre-line;
+  text-align: left;
+}
+#dayTooltip strong {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+
+/* Native Reviewer subtle extras (hideStudyNav gear & remaining counts) */
+#ba-native-gear {
+  position: fixed;
+  top: 8px;
+  right: 10px;
+  z-index: 70;
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg-subtle);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: color 120ms ease;
+}
+#ba-native-gear:hover,
+#ba-native-gear:focus-visible {
+  background: transparent;
+  color: var(--fg);
+}
+#ba-native-gear svg {
+  width: 16px;
+  height: 16px;
+}
+/* When remaining counts are configured to Never or Always in Native reviewer. */
+body.ba-native-bottom[data-remaining="never"] .stattxt,
+body.ba-native-bottom[data-remaining="never"] #ba-counts {
+  display: none !important;
+}
+body.ba-native-bottom #ba-counts {
+  text-align: center;
+  font-size: 12px;
+  color: var(--fg-subtle);
+  padding-top: 2px;
+}
+body.ba-native-bottom[data-remaining="hover"] #ba-counts {
+  opacity: 0;
+  transition: opacity 130ms ease;
+}
+body.ba-native-bottom[data-remaining="hover"]:has(#ansbut:hover) #ba-counts,
+body.ba-native-bottom[data-remaining="hover"]:has(#ba-counts:hover) #ba-counts {
+  opacity: 1;
+}
+body.ba-native-bottom[data-remaining="hover"] #ansbut .stattxt {
+  opacity: 0;
+  transition: opacity 130ms ease;
+}
+body.ba-native-bottom[data-remaining="hover"] #ansbut:hover .stattxt {
+  opacity: 1;
+}
+body.ba-native-bottom[data-remaining="always"] #ba-counts {
+  opacity: 1;
+}
+body.ba-native-bottom[data-remaining="always"] .stattxt {
+  opacity: 1;
+}
+#ba-counts .current {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+#ba-counts b {
+  font-weight: 600;
+}
+body:has(#ba-review-bar) #qa {
+  padding-bottom: calc(96px + var(--pet-size, 0px));
+}
+body:has(#ba-review-bar)[data-ba-design="native"]::after {
+  content: "";
+  position: fixed;
+  inset: auto 0 0;
+  height: calc(84px + var(--pet-size, 0px));
+  pointer-events: none;
+  background: linear-gradient(transparent, var(--canvas, #f5f5f5) 18px);
+}

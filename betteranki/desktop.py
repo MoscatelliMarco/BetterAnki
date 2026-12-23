@@ -18,7 +18,9 @@ from aqt import gui_hooks, mw
 from aqt.operations import CollectionOp, QueryOp
 from aqt.operations.deck import add_deck, set_deck_collapsed
 from aqt.qt import (
+    QColor,
     QCursor,
+    QEasingCurve,
     QEvent,
     QGraphicsOpacityEffect,
     QGridLayout,
@@ -50,6 +52,7 @@ from PyQt6.QtGui import QRegion
 from aqt.customstudy import CustomStudy
 from aqt import sync as native_sync
 from aqt.addons import AddonsDialog
+from aqt.deckbrowser import DeckBrowserBottomBar
 from aqt.overview import OverviewBottomBar
 from aqt.preferences import Preferences
 from aqt.progress import ProgressDialog
@@ -59,14 +62,19 @@ from aqt.toolbar import TopToolbar
 from aqt.utils import GetTextDialog, no_bundled_libs, showText, tr
 from aqt.webview import AnkiWebView
 
-from . import collection as db, lookup
+from . import collection as db, lookup, native as native_ui
 from .forecast import forecast
 from .xp import history as challenge_history
 from .mcp_server import MCPServer
 
 WEB = Path(__file__).parent / "web"
 # Each role has a light and a dark shade, in that order.
-PALETTES = json.loads((WEB / "palettes.json").read_text(encoding="utf-8"))
+ACCENTS = json.loads((WEB / "palettes.json").read_text(encoding="utf-8"))
+PALETTES = {
+    **ACCENTS,
+    "still": json.loads((WEB / "still.json").read_text(encoding="utf-8")),
+    "native": json.loads((WEB / "native.json").read_text(encoding="utf-8")),
+}
 CSS = ("fonts.css", "base.css", "swiss.css", "nav.css")
 PET_SCRIPTS = ("pet-flight.js", "pet-art.js", "pets.js")
 COMMON = ("art.js", "locales.js", "shared.js")
@@ -95,8 +103,9 @@ DEFAULTS = {
     "petSounds": (False, True),
     "passFail": (False, True),
     "autoSyncMinutes": ("never", "5", "15", "60"),
+    "design": ("swiss", "still", "native"),
     "theme": ("system", "dark", "light"),
-    "accent": tuple(PALETTES),
+    "accent": tuple(ACCENTS),
     "icon": ("default", "match", "light", "dark"),
 }
 
@@ -143,6 +152,8 @@ def asset(name):
 
 @cache
 def icon_svg(accent, dark):
+    if accent == "still":
+        return asset("icon-still-dark.svg" if dark else "icon-still.svg").encode()
     source = asset("icon-dark.svg" if dark else "icon.svg")
     return source.replace(PALETTES["orange"]["icon"][dark], PALETTES[accent]["icon"][dark]).encode()
 
@@ -185,10 +196,17 @@ class Selection(NamedTuple):
     available: bool | Exception
 
 
+class NativeOverviewSelection(NamedTuple):
+    changes: OpChanges
+    overview: dict | None
+
+
 class BetterAnki(QObject):
     def __init__(self):
         super().__init__(mw)
-        self.mcp = MCPServer(self.busy, lambda counts: self.send("mcpUsage", counts))
+        self.stats_views = set()
+        self.last_snapshot = None
+        self.mcp = MCPServer(self.busy, self.mcp_usage)
         self.titlebar = None
         self.original = mw.app.windowIcon(), mw.windowIcon()
         image = QPixmap()
@@ -209,6 +227,11 @@ class BetterAnki(QObject):
         self.audit_cache = {}
         self.dashboard_cache = db.DashboardCache()
         self.conf = mw.addonManager.getConfig(__package__) or {}
+        if self.conf.get("design") == "steel":
+            self.conf["design"] = "still"
+        self.active_design = self.conf.get("design", "swiss")
+        if self.active_design not in DEFAULTS["design"]:
+            self.active_design = "swiss"
         if "petEverywhere" in self.conf:
             self.conf["petPages"] = "all" if self.conf.pop("petEverywhere") else "study"
         self.pet_pose = None
@@ -231,6 +254,7 @@ class BetterAnki(QObject):
 
         mw.toolbar.set_sync_status = sync_status_changed
         self.open = self.closing = False
+        self.settings_open = False
         self.generation = self.run = 0
         self.target = "Decks"
         self.syncing = self.manual = False
@@ -258,6 +282,10 @@ class BetterAnki(QObject):
         self.view.setVisible(False)
         # Settings shares the dashboard WebView, with the live study views underneath.
         self.view.page().setBackgroundColor(Qt.GlobalColor.transparent)
+        self.native_backgrounds = {
+            web: web.page().backgroundColor()
+            for web in (mw.toolbarWeb, mw.web, mw.bottomWeb)
+        }
         self.view.page().javaScriptConfirm = self.confirm
         self.pages.addWidget(self.view)
         # The reviewer and answer bar are independent documents. Loading the
@@ -265,6 +293,10 @@ class BetterAnki(QObject):
         self.prepared_reviewer = {}
         self.warming_reviewer = False
         self.selecting_deck = False
+        self.pending_native_overview = None
+        self.pending_deck_menu_rect = None
+        self._overview_preloaded = False
+        self._syncing_theme = False
         self.track_reviewer_document(
             mw.web, "typeof _showQuestion === 'function' && document.getElementById('qa')?.childNodes.length === 0"
         )
@@ -275,7 +307,7 @@ class BetterAnki(QObject):
 
         def show_styled_finished():
             previous = mw.web.url()
-            if self.open and mw.state == "overview" and self.pending_page is None:
+            if self.open and not self.is_native() and mw.state == "overview" and self.pending_page is None:
                 # Collection operations can reload /congrats without changing state.
                 direct = self.finished_request == self.transition
                 self.transition += 1
@@ -289,7 +321,7 @@ class BetterAnki(QObject):
                 if self.prepare_finished_page(direct):
                     return
             show_finished()
-            if self.open and previous.path() == "/congrats" and previous == mw.web.url():
+            if self.open and not self.is_native() and previous.path() == "/congrats" and previous == mw.web.url():
                 # With the same #night fragment Chromium can skip navigation
                 # entirely. Anki has already queued its new-document callbacks.
                 mw.web.reload()
@@ -335,21 +367,205 @@ class BetterAnki(QObject):
         gui_hooks.webview_will_show_context_menu.append(self.lookup_menu)
         gui_hooks.card_will_show.append(self.card_html)
         gui_hooks.deck_browser_did_render.append(self.deck_rendered)
+        gui_hooks.deck_browser_will_render_content.append(self.native_deck_browser_content)
+        gui_hooks.overview_will_render_content.append(self.native_overview_content)
         gui_hooks.overview_did_refresh.append(self.overview_rendered)
         gui_hooks.deck_browser_will_show_options_menu.append(self.style_deck_menu)
         gui_hooks.deck_options_did_load.append(self.style_deck_options)
+        gui_hooks.top_toolbar_will_set_right_tray_content.append(self.native_toolbar_tray)
+        gui_hooks.browser_will_build_tree.append(self.native_browser_tree)
+        gui_hooks.browser_sidebar_will_show_context_menu.append(self.native_browser_sidebar_menu)
+        gui_hooks.browser_will_search.append(self.native_browser_search)
+        gui_hooks.stats_dialog_will_show.append(self.native_stats_dialog)
         gui_hooks.operation_did_execute.append(self.changed)
         gui_hooks.day_did_change.append(self.request_refresh)
         gui_hooks.sync_will_start.append(lambda: self.sync_status(True))
         gui_hooks.sync_did_finish.append(lambda: self.sync_status(False))
         gui_hooks.media_sync_did_start_or_stop.append(lambda _: self.indicator())
+        gui_hooks.theme_did_change.append(self.anki_theme_changed)
         mw.app.styleHints().colorSchemeChanged.connect(self.system_changed)
         mw.addonManager.setConfigAction(__package__, lambda: self.go("Settings"))
 
+    def is_native(self):
+        return self.conf.get("design") == "native"
+
+    def sync_native_theme(self, *, explicit=False):
+        if not self.is_native():
+            return
+        from aqt.theme import Theme, theme_manager
+
+        mode = self.conf.get("theme", "system")
+        if mode == "light":
+            target = Theme.LIGHT
+        elif mode == "dark":
+            target = Theme.DARK
+        elif explicit:
+            target = Theme.FOLLOW_SYSTEM
+        else:
+            if theme_manager.night_mode != theme_manager._determine_night_mode():
+                self._syncing_theme = True
+                try:
+                    mw.setupStyle()
+                finally:
+                    self._syncing_theme = False
+            return
+        if mw.pm.theme() != target:
+            self._syncing_theme = True
+            try:
+                mw.set_theme(target)
+                mw.pm.save()
+            finally:
+                self._syncing_theme = False
+        elif theme_manager.night_mode != theme_manager._determine_night_mode():
+            self._syncing_theme = True
+            try:
+                mw.setupStyle()
+            finally:
+                self._syncing_theme = False
+
+    def anki_theme_changed(self):
+        if self._syncing_theme or not self.open or not self.is_native():
+            return
+        from aqt.theme import Theme
+
+        mapped = {
+            Theme.LIGHT: "light",
+            Theme.DARK: "dark",
+            Theme.FOLLOW_SYSTEM: "system",
+        }.get(mw.pm.theme(), "system")
+        if self.conf.get("theme", "system") != mapped:
+            self.conf["theme"] = mapped
+            mw.addonManager.writeConfig(__package__, self.conf)
+        self.appearance()
+
+    def open_native_overview(self, did):
+        did = str(did)
+        token = self.transition
+        if self.selecting_deck:
+            return
+        self.selecting_deck = True
+        cache = self.dashboard_cache
+
+        def select_and_load(col):
+            changes = col.decks.set_current(int(did))
+            try:
+                overview = db.deck_overview(col, did, cache)
+            except Exception:
+                overview = None
+            return NativeOverviewSelection(changes, overview)
+
+        def done(result):
+            self.selecting_deck = False
+            if not self.open or not self.is_native() or token != self.transition:
+                return
+            # CollectionOp broadcasts operation_did_execute after success.
+            # Let it finish on DeckBrowser so Overview renders only once.
+            def open_overview():
+                if self.open and self.is_native() and token == self.transition:
+                    self.pending_native_overview = result.overview
+                    mw.moveToState("overview")
+
+            QTimer.singleShot(0, open_overview)
+
+        def fail(_exc):
+            self.selecting_deck = False
+
+        CollectionOp(parent=mw, op=select_and_load).success(done).failure(fail).run_in_background(
+            initiator=mw.deckBrowser
+        )
+
+    def mcp_usage(self, counts):
+        self.send("mcpUsage", counts)
+        for web in list(self.stats_views):
+            web.eval(f"window.BAStats?.mcpUsage({js(counts)})")
+
+    def native_toolbar_tray(self, content, toolbar):
+        if self.open and self.is_native():
+            content.append(native_ui.right_tray_html(self))
+
+    def native_deck_browser_content(self, deck_browser, content):
+        if self.open and self.is_native():
+            native_ui.render_deck_browser(self, content)
+
+    def native_overview_content(self, overview, content):
+        if self.open and self.is_native():
+            native_ui.render_overview(self, content)
+
+    def native_browser_tree(self, handled, tree, stage, browser):
+        if self.open and self.is_native():
+            return native_ui.setup_browser_tree(self, handled, tree, stage, browser)
+        return handled
+
+    def native_browser_sidebar_menu(self, sidebar, menu, item, index):
+        if self.open and self.is_native():
+            menu.setProperty("betterAnkiMenu", True)
+            native_ui.browser_sidebar_menu(self, sidebar, menu, item, index)
+
+    def native_browser_search(self, context):
+        if self.open and self.is_native():
+            native_ui.expand_browser_search(self, context)
+
+    def native_stats_dialog(self, dialog):
+        if self.open and self.is_native():
+            native_ui.enhance_stats_dialog(self, dialog)
+
+    def native_deck_prefs(self):
+        p = self.prefs()
+        keep = ("lang", "showPinned", "showRecents", "showXP", "showFacts",
+                "showDeckOverview", "pins", "factHistory", "showPet", "pet",
+                "petSize", "petPages", "petSpeech", "petSounds", "hideStudyNav",
+                "dark", "design")
+        out = {k: p[k] for k in keep}
+        out["nativePet"] = True
+        if p["showFacts"]:
+            from .facts import localized_facts
+            scores = self.fact_cache.get("scores", mw.pm.profile.get("betterankiFactScores"))
+            out["facts"] = localized_facts(p["lang"], scores)
+        return out
+
+    def push_native_deck(self, snapshot=None):
+        if not self.open or not self.is_native():
+            return
+        snap = snapshot if snapshot is not None else self.last_snapshot
+        if mw.state == "deckBrowser":
+            payload = {"prefs": self.native_deck_prefs()}
+            if snap is not None:
+                payload["data"] = native_ui.native_deck_data(snap)
+            mw.web.eval(f"window.baNativeUpdate?.({js(payload)})")
+        elif mw.state == "overview" and mw.web.url().path() != "/congrats":
+            self.push_native_overview()
+
+    def push_native_overview(self):
+        if not self.open or not self.is_native() or not self.conf.get("showDeckOverview", True):
+            return
+        if mw.state != "overview" or mw.web.url().path() == "/congrats":
+            return
+        did = str(mw.col.decks.get_current_id())
+        cache = self.dashboard_cache
+        transition = self.transition
+
+        def done(overview):
+            if self.open and self.is_native() and mw.state == "overview" and transition == self.transition:
+                payload = {"prefs": self.native_deck_prefs(), "overview": overview}
+                mw.web.eval(
+                    f"if (document.getElementById('ba-native-overview-slot')) "
+                    f"window.baNativeUpdate?.({js(payload)});"
+                )
+
+        QueryOp(parent=mw, op=lambda col: db.deck_overview(col, did, cache), success=done).run_in_background()
+
     def style_deck_menu(self, menu, did):
-        menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.style_dialog(menu)
-        menu.setProperty("betterAnkiDeckMenu", True)
+        menu.setProperty("betterAnkiMenu", True)
+        if not self.is_native():
+            menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+            self.style_dialog(menu)
+            menu.setProperty("betterAnkiDeckMenu", True)
+            rect = self.pending_deck_menu_rect
+            self.pending_deck_menu_rect = None
+            if rect is not None:
+                menu.setProperty("betterAnkiTriggerRect", rect)
+                menu.setProperty("betterAnkiAnchor", QPoint(rect.center().x(), rect.bottom()))
+            menu.aboutToHide.connect(self.release_deck_menu_trigger)
         if self.conf.get("showPinned"):
             did = str(did)
             pinned = did in self.pins()
@@ -380,8 +596,9 @@ class BetterAnki(QObject):
     def lookup_menu(self, web, menu):
         if not self.open or web is not mw.web or mw.state != "review":
             return
-        menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.style_dialog(menu)
+        if not self.is_native():
+            menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+            self.style_dialog(menu)
         anchor = QCursor.pos()
         web.page().runJavaScript("""(() => {
             const selection = getSelection();
@@ -432,20 +649,26 @@ class BetterAnki(QObject):
             y = top.y() - menu.height() - 7
         menu.move(max(bounds.left(), min(x, bounds.right() - menu.width())),
                   max(bounds.top(), min(y, bounds.bottom() - menu.height())))
+        self.animate_menu(menu, top, bounds)
 
     def lookup(self, provider, selected, card):
         if not self.open or mw.state != "review" or not card or mw.reviewer.card is not card:
             return
+        prefs = self.prefs()
         if not self.lookup_panel:
             self.lookup_profile = lookup.profile(self)
-            self.lookup_panel = lookup.Panel(self.study_host, self.lookup_profile, asset("draft.js"), self.tone(), self.style_dialog)
+            self.lookup_panel = lookup.Panel(self.study_host, self.lookup_profile, asset("draft.js"), prefs, self.style_dialog)
         args = lookup.request(provider, selected, card, revealed=mw.reviewer.state == "answer")
-        prefs = self.prefs()
         self.lookup_panel.engine = prefs["engine"] if prefs["webSearch"] else None
         self.lookup_panel.open_request(*args)
 
     def bindings(self):
-        return {**KEYS, **(mw.pm.profile or {}).get("betterankiKeys", {})}
+        saved = (mw.pm.profile or {}).get("betterankiKeys", {})
+        bindings = {**KEYS, **saved}
+        # macOS maps physical Control to Qt Meta. Preserve existing assignments.
+        if sys.platform == "darwin" and "find" not in saved and not any("Meta+D" in keys for keys in saved.values()):
+            bindings["find"] = ["Ctrl+D", "Meta+D"]
+        return bindings
 
     def reconcile_shortcuts(self):
         profile = mw.pm.profile
@@ -476,7 +699,7 @@ class BetterAnki(QObject):
         if key in ("Backtab", "Shift+Backtab"):
             key = "Shift+Tab"
         bindings = self.bindings()
-        if self.pet_menu or self.finding or self.pending_page == "Settings":
+        if self.pet_menu or self.finding or self.pending_page == "Settings" or self.settings_open:
             if event.type() == QEvent.Type.ShortcutOverride:
                 event.accept()
                 return True
@@ -484,11 +707,14 @@ class BetterAnki(QObject):
         if mw.state == "deckBrowser":
             # Handle Command/Ctrl before WebEngine translates platform modifiers.
             if (not self.recording and key in bindings["find"]
-                    and event.modifiers() & Qt.KeyboardModifier.ControlModifier):
+                    and (self.is_native() or event.modifiers() &
+                         (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier))):
                 event.accept()
                 if event.type() == QEvent.Type.KeyPress and not event.isAutoRepeat():
                     self.go("Find")
                 return True
+            if self.is_native():
+                return False
             # Let Chromium receive configured combinations before Anki's QShortcuts.
             if event.type() == QEvent.Type.ShortcutOverride and (
                 self.recording or any(key in keys for name, keys in bindings.items() if name not in lookup.KEYS)
@@ -537,6 +763,35 @@ class BetterAnki(QObject):
             mw.reviewer._answerCard(RATINGS.index(action) + 1)
         return True
 
+    def animate_menu(self, menu, anchor, bounds=None):
+        # Keep the native menu's layout and hit targets intact. Approach its
+        # final position from the selection, trigger or cursor that opened it.
+        if self.reduce_motion:
+            return
+        delta = anchor - menu.geometry().center()
+        offset = delta * (5 / max(5, delta.manhattanLength()))
+        if bounds is None:
+            bounds = menu.screen().availableGeometry()
+        if not bounds.contains(menu.geometry().translated(offset)):
+            offset = QPoint()
+        group = QParallelAnimationGroup(menu)
+        for prop, start, end in ((b"pos", menu.pos() + offset, menu.pos()),
+                                 (b"windowOpacity", 0.2, 1.0)):
+            animation = QPropertyAnimation(menu, prop)
+            animation.setDuration(125)
+            animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+            animation.setStartValue(start)
+            animation.setEndValue(end)
+            group.addAnimation(animation)
+        menu.aboutToHide.connect(group.stop)
+        group.start(QParallelAnimationGroup.DeletionPolicy.DeleteWhenStopped)
+
+    def release_deck_menu_trigger(self):
+        if self.open and not self.is_native():
+            self.view.page().runJavaScript(
+                "document.querySelectorAll('.row .gear[aria-expanded=\"true\"]').forEach(b => b.setAttribute('aria-expanded', 'false'))"
+            )
+
     def position_deck_menu(self, menu, anchor):
         screen = mw.app.screenAt(anchor) or mw.screen()
         available = screen.availableGeometry()
@@ -551,23 +806,48 @@ class BetterAnki(QObject):
             preferred = point if point <= last else point - size
             return max(start, min(preferred, last))
 
+        rect = menu.property("betterAnkiTriggerRect")
+        if rect is not None:
+            gap = 6
+            left = rect.right() - menu.width()
+            x = max(bounds.x(), min(left, bounds.x() + bounds.width() - menu.width()))
+            below = bounds.y() + bounds.height() - rect.bottom() - gap
+            above = rect.top() - bounds.y() - gap
+            up = menu.height() > below and above > below
+            top = rect.top() - gap - menu.height() if up else rect.bottom() + gap
+            y = max(bounds.y(), min(top, bounds.y() + bounds.height() - menu.height()))
+            menu.move(x, y)
+            return bounds
+
         menu.move(
             place(bounds.x(), bounds.width(), anchor.x(), menu.width()),
             place(bounds.y(), bounds.height(), anchor.y(), menu.height()),
         )
+        return bounds
+
+    def web_appearance(self):
+        prefs = self.prefs()
+        tone = "dark" if prefs["dark"] else "light"
+        data = {"ba": tone, "baDesign": prefs["design"]}
+        return f"Object.assign(document.documentElement.dataset, {js(data)});"
 
     def web_css(self, file, role):
         light, dark = PALETTES[self.prefs()["accent"]][role]
-        return (asset("fonts.css") + asset(file)
+        return (asset("fonts.css") + asset(file) + asset("still-native.css")
                 + f':root[data-ba="light"] {{ --ba-accent: {light}; }}'
                 + f':root[data-ba="dark"] {{ --ba-accent: {dark}; }}')
 
     def style_deck_options(self, dialog):
+        if self.is_native():
+            if dialog.property("betterAnkiOptions"):
+                dialog.setProperty("betterAnkiOptions", False)
+                dialog.web.eval('document.getElementById("ba-options")?.remove(); delete document.documentElement.dataset.ba; delete document.documentElement.dataset.baDesign;')
+            return
         dialog.setProperty("betterAnkiOptions", True)
         css = self.web_css("deck-options.css", "native")
         dialog.web.eval(f"""
             (() => {{
-                document.documentElement.dataset.ba = {js(self.tone())};
+                {self.web_appearance()}
                 const style = document.getElementById("ba-options") || document.createElement("style");
                 style.id = "ba-options";
                 style.textContent = {js(css)};
@@ -576,6 +856,11 @@ class BetterAnki(QObject):
         """)
 
     def style_dialog(self, dialog):
+        if self.is_native():
+            if dialog.property("betterAnkiDialog"):
+                dialog.setProperty("betterAnkiDialog", False)
+                dialog.setStyleSheet("")
+            return
         dialog.setProperty("betterAnkiDialog", True)
         prefs = self.prefs()
         palette = PALETTES[prefs["accent"]]
@@ -590,6 +875,11 @@ class BetterAnki(QObject):
             "hover": ("#edeee9", "#343632"),
             "progress": palette["progress"],
         }
+        if prefs["design"] == "still":
+            colors.update(bg=("#fafafa", "#181818"), fg=("#171717", "#e2e2e2"),
+                          panel=("#ffffff", "#202020"), line=("#dcdcdc", "#3e3e3e"),
+                          muted=("#6e6e6e", "#9e9e9e"), rule=("#e8e8e8", "#2f2f2f"),
+                          hover=("#f2f2f2", "#292929"))
         sheet = asset("dialogs.qss")
         for key, pair in colors.items():
             sheet = sheet.replace("@" + key, pair[prefs["dark"]])
@@ -633,8 +923,10 @@ class BetterAnki(QObject):
             # Qt has measured all actions by Show, including other add-ons' entries.
             if isinstance(obj, QMenu) and hasattr(obj, "place_lookup_items"):
                 obj.place_lookup_items()
-            if isinstance(obj, QMenu) and obj.property("betterAnkiDeckMenu"):
-                self.position_deck_menu(obj, QCursor.pos())
+            if isinstance(obj, QMenu) and obj.property("betterAnkiMenu"):
+                anchor = obj.property("betterAnkiAnchor") or QCursor.pos()
+                bounds = self.position_deck_menu(obj, anchor) if obj.property("betterAnkiDeckMenu") else None
+                self.animate_menu(obj, anchor, bounds)
             # The legacy export module was removed in 26.9.5. Match both
             # dialogs without importing optional Anki modules at startup.
             is_export = type(obj).__name__ == "ExportDialog" and type(obj).__module__ in (
@@ -671,6 +963,9 @@ class BetterAnki(QObject):
             key: self.conf.get(key) if self.conf.get(key) in opts else opts[0]
             for key, opts in DEFAULTS.items()
         }
+        # Keep the user's Swiss accent in config when Still or Native is selected.
+        if p["design"] in ("still", "native"):
+            p["accent"] = p["design"]
         lang = p["language"]
         if lang == "auto":
             lang = anki.lang.current_lang[:2]
@@ -683,7 +978,11 @@ class BetterAnki(QObject):
         p["syncPending"] = self.sync_pending
         p["it"] = lang == "it"
         dark = mw.app.styleHints().colorScheme() == Qt.ColorScheme.Dark
-        p["dark"] = dark if p["theme"] == "system" else p["theme"] == "dark"
+        if p["design"] == "native" and p["theme"] == "system":
+            from aqt.theme import theme_manager
+            p["dark"] = bool(theme_manager.night_mode)
+        else:
+            p["dark"] = dark if p["theme"] == "system" else p["theme"] == "dark"
         p["github"] = bool(self.github())
         p["factHistory"] = (mw.pm.profile or {}).get("betterankiFacts", [])
         p["icons"] = {
@@ -795,14 +1094,40 @@ class BetterAnki(QObject):
         if label:
             set_value(label, b"setTextColor:", c_void_p, rgb(173, 174, 167) if dark else rgb(91, 92, 86))
             set_value(window, b"setTitleVisibility:", c_long, 1)
-        set_value(window, b"setBackgroundColor:", c_void_p, rgb(25, 26, 24) if dark else rgb(250, 250, 247))
+        background = rgb(25, 26, 24) if dark else rgb(250, 250, 247)
+        if self.conf.get("design") == "still":
+            background = rgb(24, 24, 24) if dark else rgb(250, 250, 250)
+        set_value(window, b"setBackgroundColor:", c_void_p, background)
         set_value(window, b"setTitlebarAppearsTransparent:", c_bool, True)
 
-    def appearance(self):
+    def set_native_backgrounds(self, color=None):
+        for web, original in self.native_backgrounds.items():
+            target = original if color is None else color
+            if web.page().backgroundColor() != target:
+                web.page().setBackgroundColor(target)
+
+    def appearance(self, *, explicit_theme=False):
+        was_native = self.active_design == "native"
+        now_native = self.is_native()
+        crossed_native = was_native != now_native
+        if now_native:
+            self.sync_native_theme(explicit=explicit_theme)
+        if mw.state == "deckBrowser":
+            self.invalidate_reviewer()
+            if not now_native:
+                QTimer.singleShot(250, self.warm_reviewer)
         p = self.prefs()
+        self.active_design = p["design"]
+        if now_native:
+            self.set_native_backgrounds(None)
+        elif p["design"] == "still":
+            self.set_native_backgrounds(QColor(("#fafafa", "#181818")[p["dark"]]))
+        else:
+            self.set_native_backgrounds(QColor(("#fafaf7", "#181917")[p["dark"]]))
         if self.lookup_panel:
+            self.lookup_panel.apply_appearance(p)
             self.lookup_panel.engine = p["engine"] if p["webSearch"] else None
-        self.style_titlebar(p["dark"])
+        self.style_titlebar(None if now_native else p["dark"])
         for widget in mw.app.topLevelWidgets():
             if not widget.isVisible():
                 continue
@@ -831,21 +1156,71 @@ class BetterAnki(QObject):
                 app.addPixmap(canvas)
         mw.app.setWindowIcon(app)
         mw.setWindowIcon(window)
-        self.send("settings", self.dashboard_prefs(p))
-        self.toolbar()
-        if mw.state == "overview":
+        dash_prefs = self.dashboard_prefs(p)
+        self.send("settings", dash_prefs)
+        for web in list(self.stats_views):
+            web.eval(f"window.BAStats?.setPrefs({js(dash_prefs)})")
+        if crossed_native:
+            if mw.state == "deckBrowser":
+                if now_native:
+                    if self.pending_page == "Settings" or self.settings_open:
+                        self.send("enterNativeSettings", None)
+                        self.visible(True, settings=True)
+                    else:
+                        self.visible(False)
+                    mw.deckBrowser.refresh()
+                else:
+                    mw.deckBrowser.web.hide()
+                    mw.bottomWeb.setVisible(False)
+                    self.visible(True)
+                    self.send("leaveNativeSettings", None)
+                    self.refresh()
+            elif mw.state == "overview" and mw.web.url().path() == "/congrats":
+                previous = mw.web.url()
+                if now_native:
+                    scripts = mw.web.page().scripts()
+                    for previous_script in scripts.find("betteranki-finished"):
+                        scripts.remove(previous_script)
+                    mw.overview._show_finished_screen()
+                    if previous == mw.web.url():
+                        mw.web.reload()
+                else:
+                    self.prepare_finished_page(False)
+                    mw.web.reload()
+            mw.toolbar.draw()
+        else:
+            self.toolbar()
+        if now_native:
+            mw.toolbarWeb.eval(self.web_appearance())
+            if mw.state == "deckBrowser":
+                mw.web.eval(self.web_appearance())
+        if mw.state == "deckBrowser" and now_native:
+            self.push_native_deck()
+        elif mw.state == "overview" and now_native:
+            self.push_native_overview()
+            mw.web.eval(f"""
+                window.baReviewSettings?.({js(self.pet_prefs())});
+                const trail = document.getElementById("ba-trail");
+                if (trail) trail.hidden = {js(now_native)};
+            """)
+        if mw.state in ("overview", "review"):
+            role = "review" if mw.state == "review" else "finished"
+            accent = PALETTES[p["accent"]][role][p["dark"]]
+            for web in (mw.web, mw.bottomWeb):
+                web.eval(f"""(() => {{
+                    {self.web_appearance()}
+                    document.documentElement.style.setProperty("--ba-accent", {js(accent)});
+                    for (const id of ["ba-review-style", "ba-bottom-style"]) {{
+                      const el = document.getElementById(id);
+                      if (el) el.media = {js("not all" if now_native else "all")};
+                    }}
+                    window.baSyncBottomClass?.();
+                }})()""")
             mw.web.eval(f"window.baReviewSettings?.({js(self.pet_prefs())})")
         if mw.state == "review":
             # Keep the floor at the same height through the last exit frame.
             if p["showPet"] or not self.pet_overlay:
                 self.set_pet_overlay(self.pet_enabled(studying=True))
-            mw.web.eval(f"window.baReviewSettings?.({js(self.pet_prefs())})")
-            review_color = PALETTES[p["accent"]]["review"][p["dark"]]
-            for web in (mw.web, mw.bottomWeb):
-                web.eval(f"""
-                    document.documentElement.dataset.ba = {js(self.tone())};
-                    document.documentElement.style.setProperty("--ba-accent", {js(review_color)});
-                """)
             mw.bottomWeb.eval(
                 f"document.body.dataset.remaining = {js(p['showRemaining'])};"
                 f"window.baPassFail?.({js(p['passFail'])});"
@@ -861,12 +1236,8 @@ class BetterAnki(QObject):
             self.appearance()
 
     def start(self):
-        # Third-party reviewer hooks can expect a selected card, or add
-        # scripts that should run only at the start of an actual review.
-        self.can_warm_reviewer = not any(
-            name != __package__ and mw.addonManager.isEnabled(name)
-            for name in mw.addonManager.allAddons()
-        )
+        self.reduce_motion = False
+        self.settings_open = False
         self.pet_pose = None
         self.closing = False
         self.audit_cache = {}
@@ -885,7 +1256,7 @@ class BetterAnki(QObject):
         self.view.set_bridge_command(self.command, self)
         content = '<main id="swiss" class="app b"></main>' + script(
             self.dashboard_prefs(self.prefs()),
-            (*COMMON, *PET_SCRIPTS, "pet-sounds.js", "xp.js", "finder.js", "decks.js", "stats.js", "preview.js", "editor.js", "chord.js", "preferences.js", "app.js"),
+            (*COMMON, "menus.js", *PET_SCRIPTS, "pet-sounds.js", "xp.js", "finder.js", "decks.js", "stats.js", "preview.js", "editor.js", "chord.js", "preferences.js", "app.js"),
         )
         # Fetch static reviewer resources without opening a session, running
         # card scripts or starting audio, timers or scheduler operations.
@@ -895,7 +1266,7 @@ class BetterAnki(QObject):
         )
         self.view.stdHtml(
             content,
-            head=prefetch + style(*CSS, "editor.css", "layout.css", "finder.css", "xp.css")
+            head=prefetch + style(*CSS, "editor.css", "layout.css", "finder.css", "xp.css", "still.css", "native.css")
             + """<script>window.MathJax={startup:{typeset:false},
             tex:{packages:['base','ams','newcommand','noundefined','boldsymbol','mathtools']}}
             </script>""",
@@ -907,6 +1278,9 @@ class BetterAnki(QObject):
         self.state(mw.state, "startup")
         if mw.state == "deckBrowser":
             self.refresh_timer.stop()
+            if self.is_native():
+                mw.toolbar.draw()
+                mw.deckBrowser.refresh()
             self.refresh()
         mw.toolbar.update_sync_status()
         self.configure_sync_timer()
@@ -922,6 +1296,8 @@ class BetterAnki(QObject):
         self.set_finding(False)
         self.close_lookup()
         self.mcp.stop()
+        self.stats_views.clear()
+        self.set_native_backgrounds(None)
         self.drop_cover()
         self.closing = True
         self.open = False
@@ -932,19 +1308,26 @@ class BetterAnki(QObject):
         # Leave the current frame in place while Anki runs its close sequence.
 
     def visible(self, on, *, settings=False):
+        if self.is_native() and not settings:
+            on = False
         page = self.view if on else self.native_host
         page.show()
         self.pages.setCurrentWidget(page)
         page.raise_()
         # A re-shown WebEngine widget can present its last texture even
-        # through a Qt mask on macOS. Leave it mounted and clear its content
-        # in Chromium while the native reviewer owns input.
+        # through a Qt mask on macOS. In Swiss/Still leave it mounted and clear
+        # its content in Chromium while the native reviewer owns input. In
+        # Native mode hide it completely so its transparent overlay never bleeds
+        # over Anki's native views (including DeckBrowser).
         self.view.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, not on)
-        if not on and not self.open:
+        if not on and (not self.open or self.is_native()):
             self.view.hide()
         self.native_host.clearMask()
         if settings:
+            self.native_host.show()
             mw.toolbarWeb.setVisible(not self.hide_study_nav())
+            mw.web.setVisible(True)
+            mw.bottomWeb.setVisible(not (mw.state == "review" and self.pet_overlay))
         else:
             if on:
                 self.native_host.hide()
@@ -952,7 +1335,7 @@ class BetterAnki(QObject):
                 self.send("reviewStarted", None)
             mw.toolbarWeb.setVisible(not on and not self.hide_study_nav())
             mw.web.setVisible(not on)
-            mw.bottomWeb.setVisible(not on and not self.pet_overlay)
+            mw.bottomWeb.setVisible(not on and not (mw.state == "review" and self.pet_overlay))
         if on:
             for s in self.shortcuts:
                 if s.isEnabled():
@@ -967,8 +1350,13 @@ class BetterAnki(QObject):
             self.cover.raise_()
 
     def deck_rendered(self, browser):
-        # AnkiWebView.setHtml() explicitly calls show() after every redraw.
         if self.open and mw.state == "deckBrowser":
+            if self.is_native():
+                self.push_native_deck()
+                if self.last_snapshot is None:
+                    self.refresh()
+                return
+            # AnkiWebView.setHtml() explicitly calls show() after every redraw.
             browser.web.hide()
             mw.bottomWeb.setVisible(False)
             # Both views are reused by the reviewer. An old domDone arriving
@@ -976,8 +1364,8 @@ class BetterAnki(QObject):
             loading = self.loading_deck_views = {browser.web, mw.bottomWeb}
             for web in tuple(loading):
                 web.evalWithCallback("true", lambda _, web=web: loading.discard(web))
-            if not self.conf.get("showDeckOverview", True):
-                QTimer.singleShot(250, self.warm_reviewer)
+            # The dashboard's Study shortcut also bypasses the overview.
+            QTimer.singleShot(250, self.warm_reviewer)
 
     def track_reviewer_document(self, web, is_blank):
         set_html = web.setHtml
@@ -987,7 +1375,7 @@ class BetterAnki(QObject):
             # timer, preference or template falls back to Anki's own load.
             prepared = self.prepared_reviewer.pop(web, None)
             if (self.open and mw.state == "review" and "card" in self.pending_study
-                    and prepared == (html, context)):
+                    and prepared == (html, context) and self.can_warm_reviewer()):
                 return
             set_html(html, context)
             if self.warming_reviewer:
@@ -1008,10 +1396,16 @@ class BetterAnki(QObject):
     def invalidate_reviewer(self):
         self.prepared_reviewer = {}
 
+    def can_warm_reviewer(self):
+        # stdHtml calls webview_will_set_content. Only our own decorator can
+        # safely run here without a card. Check again if hooks change mid-session.
+        return (gui_hooks.webview_will_set_content.count() == 1
+                and not mw.col.conf.get("reviewExtra") and not self.is_native())
+
     def warm_reviewer(self):
-        if (not self.open or self.selecting_deck or not self.can_warm_reviewer or mw.state != "deckBrowser"
+        if (not self.open or self.selecting_deck or mw.state != "deckBrowser"
                 or self.prepared_reviewer or self.loading_deck_views or self.syncing or not mw.col
-                or mw.col.conf.get("reviewExtra") or not self.native_host.isHidden()):
+                or not self.native_host.isHidden() or not self.can_warm_reviewer()):
             return
         self.warming_reviewer = True
         try:
@@ -1021,20 +1415,19 @@ class BetterAnki(QObject):
                 js=["js/reviewer.js"],
                 context=mw.reviewer,
             )
-            if self.pet_enabled(studying=True) and self.shares_dashboard_pet("review"):
-                # Render only the empty native shell. Never assign a card or
-                # invoke showQuestion(), which starts Anki's real timer.
-                idle = SimpleNamespace(card=SimpleNamespace(time_taken=lambda: 0))
-                try:
-                    body = Reviewer._bottomHTML(idle)
-                except (AttributeError, TypeError):
-                    return  # A newer template requires a live reviewer.
-                mw.bottomWeb.stdHtml(
-                    body,
-                    css=["css/toolbar-bottom.css", "css/reviewer-bottom.css"],
-                    js=["js/vendor/jquery.min.js", "js/reviewer-bottom.js"],
-                    context=ReviewerBottomBar(mw.reviewer),
-                )
+            # Render only the empty native shell. Never assign a card or
+            # invoke showQuestion(), which starts Anki's real timer.
+            idle = SimpleNamespace(card=SimpleNamespace(time_taken=lambda: 0))
+            try:
+                body = Reviewer._bottomHTML(idle)
+            except (AttributeError, TypeError):
+                return  # A newer template requires a live reviewer.
+            mw.bottomWeb.stdHtml(
+                body,
+                css=["css/toolbar-bottom.css", "css/reviewer-bottom.css"],
+                js=["js/vendor/jquery.min.js", "js/reviewer-bottom.js"],
+                context=ReviewerBottomBar(mw.reviewer),
+            )
         finally:
             self.warming_reviewer = False
             mw.web.hide()
@@ -1086,6 +1479,25 @@ class BetterAnki(QObject):
     def before_state(self, new, old):
         if not self.open:
             return
+        if self.is_native():
+            if self.pending_page == "Settings":
+                self.send("endOverlay", None)
+            self.transition += 1
+            self.set_finding(False)
+            self.pet_menu = False
+            self.pending_page = None
+            self.pending_study.clear()
+            self.paint_ack = None
+            self.drop_cover()
+            # The footer can present its new buttons while the deck list is
+            # still on screen. Keep the last complete frame until both paint.
+            if old == "deckBrowser" and new == "overview" and self.pending_native_overview:
+                self.cover_frame()
+            if new != "overview":
+                self.pending_native_overview = None
+                self._overview_preloaded = False
+            self.pet_overlay = new == "review" and self.pet_enabled(studying=True)
+            return
         prepared = new == "deckBrowser" and self.pending_page == "Decks"
         if self.pending_page == "Settings":
             self.send("endOverlay", None)
@@ -1125,10 +1537,14 @@ class BetterAnki(QObject):
             # QRegion would remove the clip, so place it outside the host.
             self.native_host.setMask(QRegion(-1, -1, 1, 1))
             self.native_host.stackUnder(self.view)
-            self.native_host.show()
+            # Lay out the children while their parent is still hidden. Otherwise
+            # WebEngine can briefly present the previous window size on first use.
             mw.toolbarWeb.setVisible(not self.hide_study_nav())
             mw.web.setVisible(True)
             mw.bottomWeb.setVisible(not self.pet_overlay)
+            self.native_host.layout().activate()
+            self.study_host.layout().activate()
+            self.native_host.show()
             self.view.raise_()
             # Focus the card before Reviewer.show(): changing focus during
             # _showQuestion re-enters refresh_if_needed and loads it twice.
@@ -1143,6 +1559,7 @@ class BetterAnki(QObject):
         # test pixels into the reviewer, footer or dashboard.
         token = self.transition
         pending = set(range(len(surfaces)))
+        entering_review = mw.state == "review" and "paint" in self.pending_study
 
         def acknowledge(index=None):
             if self.paint_ack is not acknowledge or token != self.transition or not self.open:
@@ -1150,9 +1567,7 @@ class BetterAnki(QObject):
             pending.discard(index)
             if index is None or not pending:
                 self.paint_ack = None
-                # With an inline footer the pet, buttons and content already
-                # share a single texture. Separate bars still need a Qt repaint.
-                if index is None or (self.pending_study and self.pet_overlay):
+                if index is None or entering_review or (self.pending_study and self.pet_overlay):
                     reveal(token)
                     return
                 # Chromium's frame callbacks precede Qt receiving the new
@@ -1163,14 +1578,27 @@ class BetterAnki(QObject):
 
         self.paint_ack = acknowledge
         for index, web in enumerate(surfaces):
-            # The first uploaded canvas can trail its DOM by one compositor
-            # frame. Keep the outgoing pet moving until Qt has that texture.
+            # A new canvas or separate answer bar can trail its DOM by one
+            # composite. Wait for that frame instead of a fixed delay on entry.
             ack = f'pycmd("better-painted:{token}:{index}")'
-            if pet_handoff and web is mw.web:
+            if (pet_handoff and web is mw.web) or (entering_review and not self.pet_overlay):
                 ack = f"requestAnimationFrame(() => {ack})"
-            web.eval(f"""
-                requestAnimationFrame(() => requestAnimationFrame(() => {ack}));
-            """)
+            if entering_review and web is mw.web:
+                width, height = web.width(), web.height()
+                web.eval(f"""(() => {{
+                    let tries = 0;
+                    const ready = () => {{
+                        if ((Math.abs(innerWidth - {width}) <= 1 && Math.abs(innerHeight - {height}) <= 1) || ++tries >= 12)
+                            requestAnimationFrame(() => {ack});
+                        else
+                            requestAnimationFrame(ready);
+                    }};
+                    requestAnimationFrame(ready);
+                }})()""")
+            else:
+                web.eval(f"""
+                    requestAnimationFrame(() => requestAnimationFrame(() => {ack}));
+                """)
         # A hidden or suspended WebEngine document can skip animation frames.
         QTimer.singleShot(800, acknowledge)
 
@@ -1184,8 +1612,6 @@ class BetterAnki(QObject):
             self.pending_study.clear()
             self.visible(False)
             mw.web.setFocus()
-            if self.pet_overlay:
-                mw.bottomWeb.eval("window.baPetBar?.(true)")
             # Keep rebuilding Recent and its artwork out of the first frames
             # of a moving pet. Returning to Decks always requests fresh data.
             if self.pet_overlay and self.shares_dashboard_pet("review"):
@@ -1197,6 +1623,14 @@ class BetterAnki(QObject):
         if new != "review" and self.lookup_panel and not self.lookup_panel.isHidden():
             self.lookup_panel.dismiss()
         if not self.open:
+            return
+        if self.is_native():
+            self.visible(False)
+            self.toolbar()
+            mw.toolbarWeb.adjustHeightToFit()
+            mw.bottomWeb.adjustHeightToFit()
+            if new == "deckBrowser":
+                self.request_refresh()
             return
         dashboard = mw.state == "deckBrowser"
         if self.pending_study:
@@ -1229,7 +1663,7 @@ class BetterAnki(QObject):
         self.finding = active
         # The native bars are separate documents outside the dialog's backdrop.
         for bar in (mw.toolbarWeb, mw.bottomWeb):
-            bar.eval("""(() => {
+            bar.eval(self.web_appearance() + """(() => {
                 const shade = document.createElement("div");
                 shade.id = "ba-finder-shade";
                 shade.onclick = () => pycmd("better-dismiss-finder");
@@ -1243,6 +1677,14 @@ class BetterAnki(QObject):
         def show(data):
             if not self.open or token != self.transition or not data or self.finding:
                 return
+            # Anki's native completion screen bypasses webview_will_set_content.
+            if self.is_native() and mw.web.url().path() == "/congrats":
+                mw.web.eval(self.web_appearance() + f"""if (!document.getElementById("ba-finder-style")) {{
+                    const style = document.createElement("style");
+                    style.id = "ba-finder-style";
+                    style.textContent = {js(asset("finder.css"))};
+                    document.head.append(style);
+                }}""")
             self.set_finding(True)
             mw.web.setFocus()
             mw.web.eval(
@@ -1257,6 +1699,41 @@ class BetterAnki(QObject):
             return
         if target == "Sync":
             return self.sync()
+        if self.is_native():
+            if target == "Decks":
+                mw.moveToState("deckBrowser")
+            elif target == "Add":
+                mw.onAddCard()
+            elif target == "Browse":
+                mw.onBrowse()
+            elif target == "Stats":
+                mw.onStats()
+            elif target == "Find":
+                self.find_deck()
+            elif target == "Settings":
+                if self.pending_page == "Settings":
+                    return
+                self.transition += 1
+                token = self.transition
+                self.pending_page = "Settings"
+                self.drop_cover()
+                # Wake the hidden WebView so Chromium processes prepare() immediately;
+                # #swiss[data-design="native"] > :not(dialog) keeps it completely transparent.
+                self.view.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+                self.view.show()
+                self.view.raise_()
+                def prepare(snapshot):
+                    if self.open and token == self.transition:
+                        self.send("prepare", dict(target="Settings", token=token, petPreview=snapshot))
+                mw.web.page().runJavaScript("window.baPet?.previewState()", prepare)
+            elif target.startswith("overview:"):
+                did = target.split(":", 1)[1]
+                if did.isdecimal():
+                    self.open_native_overview(did)
+            elif target.startswith("deck:"):
+                did = target.split(":", 1)[1]
+                self.study(did, lambda **kw: None)
+            return
         if mw.state == "deckBrowser":
             self.send("navigate", target)
         elif target in ("Decks", "Settings") and self.pending_page == target:
@@ -1289,7 +1766,7 @@ class BetterAnki(QObject):
         if not self.open or token != self.transition or self.pending_page is None:
             return
         target = self.pending_page
-        if target == "Settings" and mw.state in ("review", "overview"):
+        if target == "Settings" and (self.is_native() or mw.state in ("review", "overview")):
             mw.web.eval('window.baPet?.suspend(); document.documentElement.setAttribute("data-ba-settings", "")')
             self.visible(True, settings=True)
             return
@@ -1321,7 +1798,12 @@ class BetterAnki(QObject):
         notice.setTextFormat(Qt.TextFormat.PlainText)
         notice.setText(text)
         background = "#40413e" if self.tone() == "dark" else "#20211f"
-        notice.setStyleSheet(f"background: {background}; color: #f3f2ea; font-size: 14px; padding: 10px 16px;")
+        foreground = "#f3f2ea"
+        if self.conf.get("design") == "still":
+            background, foreground = ("#dadada", "#181818") if self.tone() == "dark" else ("#171717", "#fafafa")
+        elif self.is_native():
+            background, foreground = ("#363636", "#fcfcfc") if self.tone() == "dark" else ("#202020", "#ffffff")
+        notice.setStyleSheet(f"background: {background}; color: {foreground}; font-size: 14px; padding: 10px 16px;")
         notice.setMaximumWidth(int(mw.width() * .9))
         notice.setWordWrap(True)
         notice.adjustSize()
@@ -1346,6 +1828,8 @@ class BetterAnki(QObject):
         if changes.note:
             self.fact_cache = {}
             self.audit_cache = {}
+        if changes.mtime or changes.study_queues or changes.note:
+            self.pending_native_overview = None
         if changes.mtime or changes.study_queues or changes.deck or changes.note:
             self.dashboard_cache = db.DashboardCache()
             self.send("invalidateBrowse", None)
@@ -1372,10 +1856,13 @@ class BetterAnki(QObject):
 
         def success(snapshot):
             if self.open and generation == self.generation and transition == self.transition:
+                self.last_snapshot = snapshot
                 self.run = streak(snapshot["history"])
                 self.send("update", snapshot)
                 self.toolbar()
-                if returning or (self.cover is not None and mw.state == "deckBrowser"):
+                if self.is_native():
+                    self.push_native_deck(snapshot)
+                elif returning or (self.cover is not None and mw.state == "deckBrowser"):
                     self.send("prepare", dict(target="Decks", token=transition))
 
         QueryOp(
@@ -1443,20 +1930,25 @@ class BetterAnki(QObject):
     def resume_study(self, token):
         if self.open and token == self.transition and self.pending_page == "Settings":
             self.pending_page = None
+            if not self.is_native() and mw.state == "deckBrowser":
+                self.visible(True)
+                self.send("endOverlay", True)
+                self.refresh()
+                return
             self.visible(False, settings=True)
-            self.send("endOverlay", None)
+            self.send("endOverlay", False)
             mw.web.setFocus()
 
     def command(self, cmd):
         resume = f"better-resume:{self.transition}:"
-        if (self.open and self.pending_page == "Settings" and mw.state in ("review", "overview")
-                and cmd.startswith(resume)):
+        if self.open and self.pending_page == "Settings" and cmd.startswith(resume):
             scene = json.loads(cmd[len(resume):])
             mw.web.eval(
                 f"window.baPet?.resumeScene({js(scene)});"
                 'document.documentElement.removeAttribute("data-ba-settings")'
             )
-            if scene.get("pose") or scene.get("departures"):
+            if (not self.is_native() and mw.state in ("review", "overview")
+                    and (scene.get("pose") or scene.get("departures"))):
                 self.wait_for_paint((mw.web,), self.resume_study)
             else:
                 self.resume_study(self.transition)
@@ -1471,7 +1963,11 @@ class BetterAnki(QObject):
                 if self.open and self.transition == token:
                     if self.pending_page != "Settings":
                         self.send("present", scene)
-                    self.wait_for_paint((self.view,), self.show_page)
+                    if self.is_native() and self.pending_page == "Settings":
+                        # self.view is hidden in Native mode, so Chromium skips rAF until shown.
+                        self.show_page(token)
+                    else:
+                        self.wait_for_paint((self.view,), self.show_page)
 
             if self.pending_page != "Settings" and self.shares_dashboard_pet(mw.state):
                 mw.web.page().runJavaScript("window.baPet?.previewState()", present)
@@ -1512,8 +2008,15 @@ class BetterAnki(QObject):
                 if pending and pending == p["changes"]:
                     mw.pm.profile.pop("betterankiKeyChanges")
                     mw.pm.save()
+            elif action == "reduceMotion":
+                self.reduce_motion = bool(p["active"])
             elif action == "recording":
                 self.recording = bool(p["active"])
+            elif action == "settingsOpen":
+                self.settings_open = bool(p["open"])
+                if not self.settings_open and self.is_native() and not self.pending_page:
+                    self.visible(False)
+                    mw.web.setFocus()
             elif action == "keys":
                 name, keys = p["name"], p["keys"]
                 if name in KEYS or (name.startswith("deck:") and name[5:].isdigit()):
@@ -1531,7 +2034,7 @@ class BetterAnki(QObject):
                     if p["name"] in lookup.OPTIONS:
                         self.reconcile_shortcuts()
                     mw.addonManager.writeConfig(__package__, self.conf)
-                    self.appearance()
+                    self.appearance(explicit_theme=(p["name"] == "theme"))
                     if p["name"] in ("showXP", "showPinned"):
                         self.refresh()
                     if p["name"] == "autoSyncMinutes":
@@ -1621,11 +2124,28 @@ class BetterAnki(QObject):
         elif name == "add":
             mw.onAddCard()
         elif name == "options":
-            mw.deckBrowser._showOptions(str(int(p["deck"])))
+            rect = p.get("rect")
+            if isinstance(rect, list) and len(rect) == 4 and all(isinstance(v, (int, float)) for v in rect):
+                zoom = self.view.zoomFactor()
+                tl = self.view.mapToGlobal(QPoint(round(rect[0] * zoom), round(rect[1] * zoom)))
+                br = self.view.mapToGlobal(QPoint(round(rect[2] * zoom), round(rect[3] * zoom)))
+                self.pending_deck_menu_rect = QRect(tl, br)
+            try:
+                mw.deckBrowser._showOptions(str(int(p["deck"])))
+            finally:
+                self.pending_deck_menu_rect = None
         elif name == "import":
             mw.onImport()
 
     def toolbar(self):
+        if self.is_native():
+            mw.toolbarWeb.eval(
+                f"""(() => {{
+                    const tray = document.querySelector(".ba-native-tray");
+                    if (tray) tray.outerHTML = {js(native_ui.right_tray_html(self))};
+                }})()"""
+            )
+            return
         mw.toolbarWeb.eval(
             f"window.baNav?.({js(self.prefs())},{self.run},{js(self.busy())})"
         )
@@ -1666,8 +2186,16 @@ class BetterAnki(QObject):
     def overview_rendered(self, overview):
         # Anki's bottom bar calls show() during draw. Give the finished page
         # its final viewport before it lays out the message and pet.
-        if self.open and mw.state == "overview" and self.pet_overlay:
-            mw.bottomWeb.setVisible(False)
+        if self.open and mw.state == "overview":
+            if self.is_native():
+                if self._overview_preloaded:
+                    self._overview_preloaded = False
+                else:
+                    self.push_native_overview()
+                if self.cover is not None:
+                    self.wait_for_paint((mw.web, mw.bottomWeb), self.reveal_covered)
+            elif self.pet_overlay:
+                mw.bottomWeb.setVisible(False)
 
     def finished_controls(self):
         # Keep the native commands and shortcuts, but draw the buttons in
@@ -1705,7 +2233,7 @@ class BetterAnki(QObject):
 
     def pet_prefs(self):
         prefs = self.prefs()
-        result = {key: prefs[key] for key in ("lang", "pet", "petSize", "showPet", "petPages", "petSpeech", "petSounds", "hideStudyNav")}
+        result = {key: prefs[key] for key in ("lang", "pet", "petSize", "showPet", "petPages", "petSpeech", "petSounds", "hideStudyNav", "design")}
         result["nativePet"] = True
         if self.shares_dashboard_pet(mw.state):
             result["petPose"] = self.pet_pose
@@ -1761,7 +2289,7 @@ class BetterAnki(QObject):
                 style.textContent = {js(css)};
                 const prepare = () => {{
                     if (document.head && !style.isConnected) {{
-                        document.documentElement.dataset.ba = {js(self.tone())};
+                        {self.web_appearance()}
                         document.head.append(style);
                     }}
                     if (!document.querySelector(".congrats h1")) return;
@@ -1809,11 +2337,14 @@ class BetterAnki(QObject):
         return False
 
     def decorate(self, content, context):
-        if isinstance(context, (TopToolbar, OverviewBottomBar, ReviewerBottomBar)):
+        if isinstance(context, (TopToolbar, DeckBrowserBottomBar, OverviewBottomBar, ReviewerBottomBar)):
             content.head += style("finder.css")
         if isinstance(context, TopToolbar):
+            if self.is_native():
+                content.head += '<style id="ba-native-toolbar-style">' + asset("native-pages.css") + "</style>"
+                return
             content.head += (
-                style(*CSS)
+                style(*CSS, "still.css")
                 + """<style>
             html,body{padding:0!important;margin:0!important;min-height:0!important;
               border:none!important;overflow:hidden;background:#191a18!important}
@@ -1836,8 +2367,43 @@ class BetterAnki(QObject):
                 new ResizeObserver(()=>window.pycmd?.('better-nav:height')).observe($('#swiss'))
                 """,
             )
+        elif context is getattr(mw, "deckBrowser", None) and context is not None:
+            if not self.is_native():
+                return
+            p = self.native_deck_prefs()
+            init = {"prefs": p}
+            if self.last_snapshot is not None:
+                init["data"] = native_ui.native_deck_data(self.last_snapshot)
+            content.head += '<style id="ba-native-pages-style">' + asset("native-pages.css") + "</style>" + style("finder.css")
+            content.body += (
+                f"<script>{self.web_appearance()} document.body.classList.add('ba-native-deckbrowser'); window.__baNativeInit = {js(init)};</script>"
+                + script(
+                    p,
+                    ("art.js", "locales.js", "shared.js", "xp.js", *PET_SCRIPTS, "native-deck.js"),
+                    "window.baPet = studyPet(false, {startup:true}); window.baReviewSettings = next => { prefs = next; window.baPet.refresh(); };",
+                )
+            )
         elif context is getattr(mw, "overview", None) and context is not None:
             if '<meta name="ba-finished">' in content.head:
+                return
+            if self.is_native():
+                p = self.native_deck_prefs()
+                init = {"prefs": p}
+                did = str(mw.col.decks.get_current_id())
+                if self.pending_native_overview and self.pending_native_overview.get("id") == did:
+                    init["overview"] = self.pending_native_overview
+                    self._overview_preloaded = True
+                else:
+                    self._overview_preloaded = False
+                content.head += '<style id="ba-native-pages-style">' + asset("native-pages.css") + "</style>" + style("finder.css")
+                content.body += (
+                    f"<script>{self.web_appearance()} document.body.classList.add('ba-native-overview-page'); window.__baNativeInit = {js(init)};</script>"
+                    + script(
+                        p,
+                        ("art.js", "locales.js", "shared.js", "xp.js", *PET_SCRIPTS, "native-deck.js"),
+                        "window.baPet = studyPet(false, {startup:false}); window.baReviewSettings = next => { prefs = next; window.baPet.refresh(); };",
+                    )
+                )
                 return
             # Custom Study can replace /congrats with the normal overview
             # without a state change. That page uses Anki's own bottom bar.
@@ -1845,13 +2411,21 @@ class BetterAnki(QObject):
             content.head += style("fonts.css", "finder.css")
             content.body += f'<script>window.addEventListener("load",()=>requestAnimationFrame(()=>pycmd("better-overview:{self.transition}")))</script>'
         elif isinstance(context, OverviewBottomBar):
+            if self.is_native():
+                return
             content.head += "<style>" + self.web_css("finished.css", "finished") + "</style>"
-            content.head += f'<script>document.documentElement.dataset.ba="{self.tone()}"</script>'
+            content.head += f"<script>{self.web_appearance()}</script>"
         elif context is mw.reviewer or isinstance(context, ReviewerBottomBar):
-            content.head += "<style>" + self.web_css("review.css", "review") + "</style>"
+            native_media = "not all" if self.is_native() else "all"
             content.head += (
-                f"<script>document.documentElement.dataset.ba='{self.tone()}'</script>"
+                f'<style id="ba-review-style" media="{native_media}">'
+                + self.web_css("review.css", "review")
+                + "</style>"
+                + '<style id="ba-native-pages-style">'
+                + asset("native-pages.css")
+                + "</style>"
             )
+            content.head += f"<script>{self.web_appearance()}</script>"
             if context is mw.reviewer:
                 content.head += style("finder.css")
                 content.body += """<script>
@@ -1862,7 +2436,7 @@ class BetterAnki(QObject):
                   window.addEventListener(event, cancel, true);
                 document.addEventListener("mouseup", e => {
                   if (!e.isTrusted || e.button !== 0 || e.target.isContentEditable ||
-                      e.target.closest("#ba-pet,#ba-trail,#ba-review-bar,button,a,input,textarea,select,[role=button],.replay-button")) return;
+                      e.target.closest("#ba-pet,#ba-trail,#ba-review-bar,#ba-native-gear,button,a,input,textarea,select,[role=button],.replay-button")) return;
                   const text = getSelection().toString().trim();
                   if (e.detail !== 2 && !text) return;
                   pending = setTimeout(() => {
@@ -1873,7 +2447,10 @@ class BetterAnki(QObject):
                 })();
                 </script>"""
                 # A session can start without a pet and enable one on either side of a card.
-                content.body += '<template id="ba-button-style">' + style("review-buttons.css") + "</template>"
+                content.body += (
+                    '<template id="ba-button-style">' + style("review-buttons.css") + "</template>"
+                    + '<template id="ba-native-button-style">' + style("native-review-buttons.css") + "</template>"
+                )
                 pet = self.pet_prefs()
                 if self.warming_reviewer or "card" in self.pending_study:
                     # The moving scene arrives only after the answer row is measured.
@@ -1881,17 +2458,101 @@ class BetterAnki(QObject):
                     pet["deferPet"] = pet["showPet"] and pet["petPages"] == "all"
                 content.body += script(pet, ("art.js", *PET_SCRIPTS, "review-counts.js", "review-pet.js"))
                 label = self.decks_label()
-                content.body = f"""<div id="ba-trail"><button onclick="pycmd('better-decks')">
+                hidden_attr = " hidden" if self.is_native() else ""
+                content.body = f"""<div id="ba-trail"{hidden_attr}><button onclick="pycmd('better-decks')">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>{label}</button>
                     <div class="ba-path" tabindex="0" aria-describedby="ba-deck-tip"></div>
                     <div id="ba-deck-tip" role="tooltip"></div></div>""" + content.body
             else:
-                content.head += style("review-buttons.css")
-                content.body += script(
-                    self.prefs(), ("locales.js", "shared.js", "review-counts.js", "review.js")
-                )
+                content.head += f'<style id="ba-bottom-style" media="{native_media}">' + asset("review-buttons.css") + "</style>"
+                # Sync status and dashboard history can change between deck
+                # selection and review. Neither affects the answer controls.
+                prefs = self.prefs()
+                controls = {key: prefs[key] for key in (
+                    "lang", "it", "mac", "keys", "showRemaining", "passFail", "showPet", "petPages"
+                )}
+                content.body += script(controls, ("locales.js", "shared.js", "review-counts.js", "review.js"))
 
     def nav_command(self, handled, msg, context):
+        if self.open and isinstance(context, TopToolbar) and msg == "better-native:settings":
+            self.go("Settings")
+            return True, None
+        if self.open and self.is_native() and context is mw.deckBrowser:
+            if msg == "ba-native-open-stats":
+                mw.onStats()
+                return True, None
+            if msg.startswith("ba-native-open:"):
+                did = msg.removeprefix("ba-native-open:")
+                if did.isdecimal():
+                    if self.conf.get("showDeckOverview", True):
+                        self.open_native_overview(did)
+                    else:
+                        self.study(did, lambda **kw: None)
+                return True, None
+            if msg.startswith("open:"):
+                did = msg.removeprefix("open:")
+                if did.isdecimal():
+                    if self.conf.get("showDeckOverview", True):
+                        self.open_native_overview(did)
+                    else:
+                        self.study(did, lambda **kw: None)
+                    return True, None
+        if self.open and self.is_native() and context in (mw.deckBrowser, mw.overview) and msg.startswith("ba-native:"):
+            req = json.loads(msg[10:])
+            req_id, action, p = req["id"], req["action"], req["params"]
+
+            def reply(value=None, error=None):
+                if self.open and context in (mw.deckBrowser, mw.overview):
+                    mw.web.eval(f"window.baNativeResolve?.({js({'id': req_id, 'value': value, 'error': error})})")
+
+            if action == "factShown":
+                history = mw.pm.profile.get("betterankiFacts", [])
+                key = p.get("id")
+                if isinstance(key, str) and len(key) == 24:
+                    mw.pm.profile["betterankiFacts"] = [*history[-49:], key]
+                    mw.pm.save()
+                reply()
+            elif action == "fact" and self.prefs()["showFacts"]:
+                from .facts import ranked_facts
+                language, cache = self.prefs()["lang"], self.fact_cache
+
+                def ranked(rows):
+                    if self.open and cache is self.fact_cache:
+                        mw.pm.profile["betterankiFactScores"] = cache["scores"]
+                    reply(rows)
+
+                QueryOp(parent=mw, op=lambda col: ranked_facts(col, language, cache),
+                        success=ranked).failure(lambda exc: reply(error=str(exc))).run_in_background()
+            elif action == "challenges":
+                QueryOp(parent=mw, op=lambda col: challenge_history(col, p.get("before")),
+                        success=reply).failure(lambda exc: reply(error=str(exc))).run_in_background()
+            elif action == "overview":
+                did = str(mw.col.decks.get_current_id())
+                cache = self.dashboard_cache
+                QueryOp(parent=mw, op=lambda col: db.deck_overview(col, did, cache),
+                        success=reply).failure(lambda exc: reply(error=str(exc))).run_in_background()
+            elif action == "deckData":
+                recent = mw.pm.profile.get("betterankiRecent", [])
+                pins = self.pins() if self.conf.get("showPinned") else []
+                show_xp = self.conf.get("showXP") is True
+                cache = self.dashboard_cache
+                generation = self.generation
+
+                def fetched(snapshot):
+                    if self.open and generation == self.generation:
+                        self.last_snapshot = snapshot
+                        self.run = streak(snapshot["history"])
+                        self.toolbar()
+                        reply({"prefs": self.native_deck_prefs(), "data": native_ui.native_deck_data(snapshot)})
+
+                QueryOp(
+                    parent=mw,
+                    op=lambda col: db.snapshot(col, recent, pins=pins, show_xp=show_xp, cache=cache),
+                    success=fetched,
+                ).failure(lambda exc: reply(error=str(exc))).run_in_background()
+            else:
+                reply(error=f"Unknown action: {action}")
+            return True, None
         # WebEngine can also deliver an activation queued before Qt moved
         # focus. Never dispatch a covered footer command to Anki.
         if (self.open and (self.pending_study or self.cover is not None)
@@ -1903,13 +2564,13 @@ class BetterAnki(QObject):
             if self.paint_ack and len(index) == 1 and index.isdecimal():
                 self.paint_ack(int(index))
             return True, None
-        if self.open and context in (self, mw.reviewer, mw.overview) and msg.startswith("better-pet-sound:"):
+        if self.open and context in (self, mw.reviewer, mw.overview, mw.deckBrowser) and msg.startswith("better-pet-sound:"):
             # Only the foreground view can trigger the shared audio player.
             source = self.view if context is self else self.native_host
             if self.pages.currentWidget() is source and self.conf.get("petSounds") and len(msg) < 70:
                 self.send("petSound", msg.split(":")[1:])
             return True, None
-        if self.open and context in (mw.reviewer, mw.overview) and msg.startswith("better-pet:"):
+        if self.open and context in (mw.reviewer, mw.overview, mw.deckBrowser) and msg.startswith("better-pet:"):
             value = msg.removeprefix("better-pet:")
             if value == "gone" and context is mw.overview and not self.pet_enabled(studying=False):
                 self.pet_overlay = False
@@ -1933,10 +2594,10 @@ class BetterAnki(QObject):
                 self.appearance()
             return True, None
         if self.finding and msg == "better-dismiss-finder" and isinstance(
-                context, (TopToolbar, ReviewerBottomBar, OverviewBottomBar)):
+                context, (TopToolbar, DeckBrowserBottomBar, ReviewerBottomBar, OverviewBottomBar)):
             mw.web.eval("document.querySelector('#ba-finder button')?.click()")
             return True, None
-        if self.finding and context in (mw.reviewer, mw.overview) and msg.startswith("better-found:"):
+        if self.finding and context in (mw.reviewer, mw.overview, mw.deckBrowser) and msg.startswith("better-found:"):
             self.set_finding(False)
             did = msg.split(":", 1)[1]
             if did.isdecimal():
@@ -1971,7 +2632,7 @@ class BetterAnki(QObject):
                 else:
                     self.pending_study.remove(part)
             return True, None
-        if context is mw.reviewer and msg == "better-settings":
+        if context in (mw.reviewer, mw.overview) and msg == "better-settings":
             self.go("Settings")
             return True, None
         if isinstance(context, ReviewerBottomBar) and msg.startswith("better-controls:"):
@@ -2020,7 +2681,8 @@ class BetterAnki(QObject):
     def card_html(self, text, card, kind):
         if kind not in ("reviewQuestion", "reviewAnswer"):
             return text
-        html = text + r"""<script>onUpdateHook.push(() => {
+        html = text + f"""<script>onUpdateHook.push(() => {{
+            window.baStyleQuestion?.({js(kind == "reviewAnswer")});""" + r"""
             // Anki inserts the template stylesheet before the visible card.
             const firstContent = container => Array.from(container.childNodes).find(node => {
                 if (node.nodeType === Node.TEXT_NODE) {
@@ -2095,7 +2757,7 @@ class BetterAnki(QObject):
                 trail.nextElementSibling.textContent = {js(" › ".join(path))};
             }})()"""
         )
-        if not mw.col.conf["dueCounts"] and getattr(mw.reviewer, "_v3", None):
+        if (self.is_native() or not mw.col.conf["dueCounts"]) and getattr(mw.reviewer, "_v3", None):
             index, counts = mw.reviewer._v3.counts()
             mw.bottomWeb.eval(f"window.baCounts?.({js(counts)}, {index})")
         mw.bottomWeb.adjustHeightToFit()

@@ -50,18 +50,18 @@ function shortcuts() {
 function deckGroup(ids, title, icon) {
   const recent = ids.map(id => decks.get(id)).filter(Boolean);
   if (!recent.length) return "";
-  return `<section class="recent"><h3>${ic(icon)}${t(title)}</h3><div class="items">${recent
+  return `<section class="recent"><h3>${ic(icon)}<span>${t(title)}</span></h3><div class="items">${recent
     .map(
       d =>
-        `<button class="go" data-deck="${d.id}" data-deck-tip="${esc(pathOf(d.id))}">${geometric(d.art ?? 0)}<span>${esc(
+        `<button class="go" data-deck="${d.id}" data-deck-tip="${esc(pathOf(d.id))}">${prefs.design === "still" ? "" : geometric(d.art ?? 0)}<span>${esc(
           leaf(d.id)
         )}</span><b>${dueCount(d.counts[0])}</b>${ic("up")}</button>`
     )
     .join("")}</div></section>`;
 }
 function deckOptions(id) {
-  const button = `<button class="gear" data-info="${t("Deck options")}"`;
-  if (!prefs.browser) return `${button} data-opts="${id}">···</button>`;
+  const button = `<button class="gear" aria-label="${t("Deck options")}"`;
+  if (!prefs.browser) return `${button} aria-expanded="false" data-opts="${id}">···</button>`;
   if (!prefs.showPinned) return "";
   const pinned = prefs.pins.includes(id);
   const action = pinned ? "unpin" : "pin";
@@ -118,7 +118,7 @@ function treeRows(kind, expanded, filter = "", selected = "") {
   return roots.map(d => row(d, 0)).join("") || '<div class="empty">' + t("No decks found") + "</div>";
 }
 function home() {
-  return `<div class="page home">${today() + shortcuts() + xpPanel() + factSection()}<section class="decktable"><div class="head"><h2>${t(
+  return `<div class="page home">${today() + xpPanel() + shortcuts() + factSection()}<section class="decktable"><div class="head"><h2>${t(
     "All decks"
   )}</h2><label class="search">${ic("search")}<input type="search" placeholder="${t(
     "Find a deck"

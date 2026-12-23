@@ -1,4 +1,4 @@
-document.body.classList.add("ba-bottom");
+document.body.classList.add(document.documentElement.dataset.baDesign === "native" ? "ba-native-bottom" : "ba-bottom");
 const middle = document.getElementById("middle");
 const counts = document.createElement("div");
 counts.id = "ba-counts";
@@ -11,10 +11,16 @@ window.baCounts = (numbers, active) => {
   publishControls();
 };
 document.getElementById("outer").append(counts);
+window.baSyncBottomClass = () => {
+  const isNative = document.documentElement.dataset.baDesign === "native";
+  document.body.classList.toggle("ba-native-bottom", isNative);
+  document.body.classList.toggle("ba-bottom", !isNative);
+};
 function updateButtons() {
+  const isNative = document.documentElement.dataset.baDesign === "native";
   const ans = middle.querySelector("#ansbut");
   if (ans) {
-    ans.firstChild.nodeValue = t("Show answer");
+    if (!isNative) ans.firstChild.nodeValue = t("Show answer");
     const parts = ["new", "learn", "review"].map(k => ans.querySelector("." + k + "-count"));
     if (parts.every(Boolean))
       return window.baCounts(parts.map(part => part.textContent), parts.findIndex(part => part.querySelector("u")));
@@ -24,10 +30,10 @@ function updateButtons() {
   if (buttons.length < 4) labels.splice(1, 1);
   buttons.forEach((button, i) => {
     button.closest("td").style.display = labels[i] ? "" : "none";
-    if (labels[i]) button.firstChild.nodeValue = labels[i];
+    if (labels[i] && (!isNative || prefs.passFail)) button.firstChild.nodeValue = labels[i];
     const action = ["again", "hard", "good", "easy"][Number(button.dataset.ease)-1];
     const keys = prefs.keys[action] || [];
-    button.removeAttribute("title");
+    if (!isNative) button.removeAttribute("title");
     button.dataset.info = keys.map(keyLabel).join(" / ");
   });
   publishControls();
@@ -58,6 +64,7 @@ function publishControls() {
   }));
 }
 window.baPetBar = enabled => {
+  if (overlay === enabled) return;
   overlay = enabled;
   publishControls();
 };

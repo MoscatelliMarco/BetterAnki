@@ -250,6 +250,12 @@ const italian = {
   "Loading…": "Caricamento…",
   Language: "Lingua",
   Theme: "Tema",
+  "Bold type and color accents": "Tipografia decisa e accenti di colore",
+  "Minimal and monochrome": "Minimalista e monocromatico",
+  "Classic Anki look with BetterAnki features": "Aspetto classico di Anki con le funzioni di BetterAnki",
+  "Card checks": "Controlli delle carte",
+  "Due today": "Da fare oggi",
+  "Color mode": "Modalità colore",
   "Main color": "Colore principale",
   "Orange": "Arancione",
   "Blue": "Blu",
@@ -355,6 +361,7 @@ function showSync(active) {
 function theme() {
   document.documentElement.lang = prefs.lang;
   const app = $("#swiss");
+  if (app.dataset.design !== prefs.design) app.dataset.design = prefs.design;
   if (app.dataset.accent === prefs.accent && app.classList.contains("dark") === prefs.dark) return;
   app.dataset.accent = prefs.accent;
   app.classList.toggle("dark", prefs.dark);
@@ -363,9 +370,9 @@ function theme() {
   const palette = palettes[prefs.accent];
   for (const [role, pair] of Object.entries(palette))
     app.style.setProperty("--" + role, pair[Number(prefs.dark)]);
-  // The navigation uses the same underline and sync indicator in both modes.
+  // Swiss keeps the same underline and sync indicator in both modes.
   app.style.setProperty("--nav-line", palette.hot[1]);
-  app.style.setProperty("--sync-active", palette.progress[0]);
+  app.style.setProperty("--sync-active", palette.progress[Number(prefs.design === "still" && prefs.dark)]);
 }
 
 function keyLabel(key) {
@@ -373,6 +380,19 @@ function keyLabel(key) {
   return key.split("+").map(part => prefs.mac
     ? ({Ctrl:"⌘", Meta:"⌃", Alt:"⌥", Shift:"⇧"}[part] || t(part))
     : t(part)).join(prefs.mac ? "" : "+");
+}
+
+// Use the untransformed size so repositioning mid-animation doesn't shift the anchor.
+function placePopup(panel, box, left, above, gap = 8) {
+  const zoom = panel.currentCSSZoom || 1;
+  const width = panel.offsetWidth * zoom, height = panel.offsetHeight * zoom;
+  const x = Math.max(gap, Math.min(left, innerWidth - width - gap));
+  const top = above ? box.top - height - gap : box.bottom + gap;
+  const y = Math.max(gap, Math.min(top, innerHeight - height - gap));
+  panel.style.left = x / zoom + "px";
+  panel.style.top = y / zoom + "px";
+  const origin = Math.max(0, Math.min(width, box.left + box.width / 2 - x));
+  panel.style.transformOrigin = origin / zoom + "px " + (above ? "bottom" : "top");
 }
 
 let tooltipTimer;
@@ -386,9 +406,11 @@ function showDay(event) {
   if (!cell || cell.dataset.deckTip === "" || cell.dataset.info === "" || cell.contains(event.relatedTarget)) return;
   if (event.type === "focusin" && !cell.matches(":focus-visible")) return;
   hideDay();
+  const baseDelay = cell.dataset.deckTip ? 450 : cell.matches(".infoButton") ? 200 : 100;
+  const delay = cell.matches(".cell[data-date]") || cell.closest(".details") ? baseDelay : baseDelay + 50;
   tooltipTimer = setTimeout(() => {
     if (cell.isConnected && cell.getClientRects().length) showDayTooltip(cell);
-  }, cell.dataset.deckTip ? 450 : cell.matches(".infoButton") ? 200 : 100);
+  }, delay);
 }
 function showDayTooltip(cell) {
   const tip = document.createElement("div");
@@ -407,11 +429,15 @@ function showDayTooltip(cell) {
   }
   (cell.closest("dialog") || $("#swiss") || document.body).append(tip);
   const box = cell.getBoundingClientRect();
-  const left = box.left + (box.width - tip.offsetWidth) / 2;
-  tip.style.left = Math.max(8, Math.min(left, innerWidth - tip.offsetWidth - 8)) + "px";
-  const above = box.top - tip.offsetHeight - 8;
-  const top = above >= 8 ? above : box.bottom + 8;
-  tip.style.top = Math.max(8, Math.min(top, innerHeight - tip.offsetHeight - 8)) + "px";
+  const rect = tip.getBoundingClientRect();
+  const above = box.top >= rect.height + 16 || box.top > innerHeight - box.bottom;
+  placePopup(tip, box, box.left + (box.width - rect.width) / 2, above);
+  if (matchMedia("(prefers-reduced-motion: no-preference)").matches) {
+    tip.animate([
+      {opacity: 0, transform: `translateY(${above ? 3 : -3}px) scale(.96)`},
+      {opacity: 1, transform: "none"}
+    ], {duration: 95, easing: "ease-out"});
+  }
 }
 document.addEventListener("pointerover", showDay);
 document.addEventListener("focusin", showDay);

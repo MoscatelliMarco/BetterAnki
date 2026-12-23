@@ -256,7 +256,8 @@
   letter-spacing: 1px;
 }
 .row:hover .gear,
-.row .gear:focus-visible {
+.row .gear:focus-visible,
+.row .gear[aria-expanded="true"] {
   opacity: 1;
 }
 .row .gear:hover {

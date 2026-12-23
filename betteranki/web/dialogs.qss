@@ -68,7 +68,7 @@ QCheckBox::indicator:unchecked:hover {
 QMenu {
   color: @fg;
   background: @panel;
-  border: 1px solid @line;
+  border: 1px solid @rule;
   border-radius: 5px;
   padding: 5px;
 }

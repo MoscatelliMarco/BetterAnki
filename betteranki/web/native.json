@@ -1,0 +1,19 @@
+{
+  "hot": ["#1d4ed8", "#3b82f6"],
+  "accent-text": ["#1d4ed8", "#93c5fd"],
+  "paint": ["#2563eb", "#60a5fa"],
+  "start-icon": ["#ffffff", "#ffffff"],
+  "spinner": ["#3b82f6", "#93c5fd"],
+  "notice": ["#1d4ed8", "#60a5fa"],
+  "native": ["#1d4ed8", "#60a5fa"],
+  "progress": ["#2563eb", "#60a5fa"],
+  "review": ["#1d4ed8", "#60a5fa"],
+  "finished": ["#16a34a", "#22c55e"],
+  "icon": ["#3b82f6", "#60a5fa"],
+  "count-new": ["#3b82f6", "#93c5fd"],
+  "count-learning": ["#dc2626", "#f87171"],
+  "count-relearning": ["#991b1b", "#ef4444"],
+  "count-mature": ["#16a34a", "#22c55e"],
+  "primary-bg": ["#2f6be8", "#3b82f6"],
+  "primary-fg": ["#ffffff", "#ffffff"]
+}

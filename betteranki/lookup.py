@@ -387,7 +387,7 @@ class Panel(QWidget):
         painter.fillRect(self.rect(), self.background)
         painter.end()
 
-    def __init__(self, host, profile, script, tone, style_menu):
+    def __init__(self, host, profile, script, prefs, style_menu):
         super().__init__(host)
         self.preferred = 490
         self.script = script
@@ -404,24 +404,6 @@ class Panel(QWidget):
         self.timer.setInterval(500)
         self.timer.timeout.connect(self.fill)
         self.style_menu = style_menu
-        dark = tone == "dark"
-        bg, fg, line, field = (("#181917", "#d9dad2", "#343632", "#292a27") if dark else
-                               ("#f6f5ee", "#191a18", "#d3d4ca", "#fffef9"))
-        for widget in (host, self):
-            palette = widget.palette()
-            palette.setColor(QPalette.ColorRole.Window, QColor(bg))
-            widget.setPalette(palette)
-            widget.setAutoFillBackground(True)
-        self.background = QColor(bg)
-        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
-        # Match the widget behind Chromium to its first frame while the renderer starts.
-        self.browser_background = QColor("#1b1c19") if dark else self.background
-        palette = self.browser.palette()
-        for role in (QPalette.ColorRole.Window, QPalette.ColorRole.Base):
-            palette.setColor(role, self.browser_background)
-        self.browser.setPalette(palette)
-        self.browser.setAutoFillBackground(True)
-        self.browser.page().setBackgroundColor(self.browser_background)
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(0)
@@ -436,10 +418,58 @@ class Panel(QWidget):
         bar.setContentsMargins(6, 9, 10, 9)
         bar.setSpacing(8)
         column.addLayout(bar)
-        hover = "#494a45" if dark else "#bdbdb5"
         self.site = AddressBar(self)
         self.site.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.site.setFixedHeight(TOOLBAR_HEIGHT)
+        self.close_button = BrowserButton("Close browser")
+        self.close_button.clicked.connect(self.dismiss)
+        bar.addWidget(self.close_button)
+        bar.addWidget(self.site, 1)
+        controls = QHBoxLayout()
+        controls.setSpacing(4)
+        bar.addLayout(controls)
+        self.controls = {}
+        for name in ("Back", "Forward", "Reload"):
+            button = BrowserButton(name)
+            self.controls[name] = button
+            controls.addWidget(button)
+        self.apply_appearance(prefs)
+        self.bind_controls()
+        column.addWidget(self.browser, 1)
+        host.installEventFilter(self)
+        self.browser.installEventFilter(self)
+
+    def apply_appearance(self, prefs):
+        dark = prefs["dark"]
+        if prefs["design"] == "native":
+            bg, fg, line, field = (("#2c2c2c", "#fcfcfc", "#484848", "#363636") if dark else
+                                   ("#f5f5f5", "#020202", "#c4c4c4", "#ffffff"))
+        elif prefs["design"] == "still":
+            bg, fg, line, field = (("#181818", "#e2e2e2", "#3e3e3e", "#292929") if dark else
+                                   ("#fafafa", "#171717", "#dcdcdc", "#f2f2f2"))
+        else:
+            bg, fg, line, field = (("#181917", "#d9dad2", "#343632", "#292a27") if dark else
+                                   ("#f6f5ee", "#191a18", "#d3d4ca", "#fffef9"))
+        for widget in (self.parentWidget(), self):
+            palette = widget.palette()
+            palette.setColor(QPalette.ColorRole.Window, QColor(bg))
+            widget.setPalette(palette)
+            widget.setAutoFillBackground(True)
+        self.background = QColor(bg)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+        # Match the widget behind Chromium to its first frame while the renderer starts.
+        self.browser_background = QColor("#1b1c19") if dark and prefs["design"] == "swiss" else self.background
+        palette = self.browser.palette()
+        for role in (QPalette.ColorRole.Window, QPalette.ColorRole.Base):
+            palette.setColor(role, self.browser_background)
+        self.browser.setPalette(palette)
+        self.browser.setAutoFillBackground(True)
+        self.browser.page().setBackgroundColor(self.browser_background)
+        hover = "#494a45" if dark else "#bdbdb5"
+        if prefs["design"] == "native":
+            hover = "#60a5fa" if dark else "#3b82f6"
+        elif prefs["design"] == "still":
+            hover = "#666666" if dark else "#aaaaaa"
         self.site.setStyleSheet(f"""
             QLineEdit {{ background: {field}; color: {fg}; border: 1px solid {line};
               border-radius: 11px; font-size: 13px; font-weight: 400; padding: 0 10px; }}
@@ -450,24 +480,8 @@ class Panel(QWidget):
               margin: 0; padding: 0; border-radius: 11px; }}
             QPushButton:hover, QPushButton:focus {{ border-color: {hover}; }}
         """
-        close = BrowserButton("Close browser")
-        close.setStyleSheet(button_style)
-        close.clicked.connect(self.dismiss)
-        bar.addWidget(close)
-        bar.addWidget(self.site, 1)
-        controls = QHBoxLayout()
-        controls.setSpacing(4)
-        bar.addLayout(controls)
-        self.controls = {}
-        for name in ("Back", "Forward", "Reload"):
-            button = BrowserButton(name)
+        for button in (self.close_button, *self.controls.values()):
             button.setStyleSheet(button_style)
-            self.controls[name] = button
-            controls.addWidget(button)
-        self.bind_controls()
-        column.addWidget(self.browser, 1)
-        host.installEventFilter(self)
-        self.browser.installEventFilter(self)
 
     def bind_controls(self):
         for name, button in self.controls.items():
@@ -492,7 +506,10 @@ class Panel(QWidget):
             menu.addAction("Insert draft", self.start_fill)
             menu.addAction("Copy prompt", lambda: mw.app.clipboard().setText(self.prompt))
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        menu.popup(self.site.mapToGlobal(QPoint(0, self.site.height() + 5)))
+        anchor = self.site.mapToGlobal(QPoint(0, self.site.height() + 5))
+        menu.setProperty("betterAnkiMenu", True)
+        menu.setProperty("betterAnkiAnchor", anchor)
+        menu.popup(anchor)
 
     def eventFilter(self, obj, event):
         if obj is self.browser and event.type() in (QEvent.Type.Move, QEvent.Type.Resize):

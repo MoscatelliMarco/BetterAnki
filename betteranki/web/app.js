@@ -41,60 +41,7 @@ const errors = {
   busy: "Wait for sync to finish"
 };
 window.addEventListener("unhandledrejection", e => toast(t(errors[e.reason.message] ?? e.reason.message)));
-function dropdown(key, value, choices) {
-  const label = s => (key === "model" ? esc(s) : t(s));
-  return `<div class="dropdown"><button class="range${key === "size" ? " miniLink" : ""}" data-drop="${key}" aria-expanded="false"><span>${label(
-    choices.find(([id]) => id === value)?.[1]
-  )}</span>${ic("right")}</button>
- <div class="dropmenu" popover="manual" hidden>${choices
-   .map(
-     ([id, text]) =>
-       `<button data-choice="${id}" class="${id === value ? "selected" : ""}">${label(text)}</button>`
-   )
-   .join("")}</div></div>`;
-}
-function positionMenu(menu) {
-  const box = menu.previousElementSibling.getBoundingClientRect();
-  const gap = 8;
-  const zoom = menu.currentCSSZoom || 1;
-  const width = (innerWidth - 2 * gap) / zoom;
-  menu.style.minWidth = Math.min(width, Math.max(box.width / zoom, menu.closest(".browseFooter") ? 124 : 165)) + "px";
-  menu.style.maxWidth = Math.min(width, 400) + "px";
-  menu.style.maxHeight = "";
-  const above = box.top - 2 * gap;
-  const below = innerHeight - box.bottom - 2 * gap;
-  const up = menu.getBoundingClientRect().height > below && above > below;
-  const room = up ? above : below;
-  if (room >= 40) menu.style.maxHeight = Math.min(290, room / zoom) + "px";
-  const rect = menu.getBoundingClientRect();
-  const left = menu.closest(".editor, .sortbar") ? box.left : box.right - rect.width;
-  const top = up ? box.top - gap - rect.height : box.bottom + gap;
-  menu.style.left = Math.max(gap, Math.min(left, innerWidth - rect.width - gap)) / zoom + "px";
-  menu.style.top = Math.max(gap, Math.min(top, innerHeight - rect.height - gap)) / zoom + "px";
-}
-function repositionMenu() {
-  const menu = $(".dropmenu:not([hidden])");
-  if (menu) positionMenu(menu);
-}
-window.addEventListener("resize", repositionMenu);
-document.addEventListener("scroll", event => {
-  if (!event.target.closest?.(".dropmenu")) repositionMenu();
-}, true);
-function closeMenus() {
-  document.querySelectorAll(".dropmenu").forEach(el => {
-    el.hidePopover();
-    el.hidden = true;
-    el.previousElementSibling.setAttribute("aria-expanded", "false");
-  });
-}
-function infoButton(text) {
-  const hint = esc(t(text));
-  return `<button type="button" class="infoButton" aria-label="${hint}" data-info="${hint}">ⓘ</button>`;
-}
 let toolsExpanded = false, copyTimer;
-function promptLabel(copied) {
-  return copied ? ic("check") + t("Copied") : ic("copy") + t("Copy setup prompt");
-}
 function mcpSettings() {
   const {enabled, tools} = prefs.mcp;
   const count = read => tools.filter(tool => tool.enabled && tool.read === read).length;
@@ -102,7 +49,7 @@ function mcpSettings() {
     <label class="prefToggle"><span>${t("MCP server")}</span>
       <input type="checkbox" role="switch" data-mcp="server" ${prefs.browser ? "disabled" : ""} ${enabled ? "checked" : ""}></label>
     <div class="mcpSetup"><span>${prefs.browser ? "Tool preferences are saved in this browser. Start the server in Anki Desktop." : t("Connect a local AI client to this profile while Anki is open.")}<code>${esc(prefs.mcp.url)}</code></span>
-      <button data-copy-mcp aria-live="polite">${promptLabel(false)}</button></div>
+      <button data-copy-mcp aria-live="polite"><span class="copyIcons" aria-hidden="true">${ic("copy")}${ic("check")}</span><span>${t("Copy setup prompt")}</span></button></div>
     <button class="mcpSummary" data-mcp-expand aria-expanded="${toolsExpanded}" aria-controls="mcpTools">
       ${ic("right")} ${t("Tool permissions")}
       <span>${count(true)} ${t("Read")} · ${count(false)} ${t("Write")}</span>
@@ -133,8 +80,26 @@ function pinnedSetting(label) {
     <input id="showPinned" type="checkbox" role="switch" data-toggle-pref="showPinned" ${enabled ? "checked" : ""}></div></div>
     ${hasPins ? `<div id="pinList" ${expanded ? "" : "inert"}><div>${rows}</div></div>` : ""}`;
 }
+function themeSetting() {
+  const designs = [
+    ["swiss", "Swiss", "Bold type and color accents",
+      '<path fill="currentColor" d="M2 2h13v13H2zM2 30l13-13v13zM17 17h13v13H17z"/><circle cx="23.5" cy="8.5" r="6.5" fill="var(--hot)"/>'],
+    ["still", "Still", "Minimal and monochrome",
+      '<path d="M2 19h28M6 24h20M12 29h8M6 19a10 10 0 0 1 20 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>']
+  ];
+  if (!prefs.browser) {
+    designs.push(["native", "Native", "Classic Anki look with BetterAnki features",
+      '<path fill="var(--native-star, #3b82f6)" d="M13.64 5.90Q14.29 2.97 15.90 5.50L18.44 9.47Q19.41 10.99 21.20 10.82L25.89 10.37Q28.87 10.08 26.97 12.40L23.97 16.04Q22.83 17.43 23.54 19.08L25.42 23.40Q26.61 26.15 23.82 25.05L19.44 23.33Q17.76 22.67 16.42 23.86L12.89 26.98Q10.64 28.97 10.82 25.97L11.10 21.27Q11.21 19.47 9.66 18.56L5.61 16.17Q3.02 14.64 5.93 13.89L10.49 12.71Q12.23 12.26 12.62 10.50Z"/>']);
+  }
+  return `<section><h3>${t("Theme")}</h3><div class="themeChoices">${designs.map(([id, name, description, art]) =>
+    `<button data-pref="design" data-value="${id}" aria-pressed="${prefs.design === id}">
+      <svg viewBox="0 0 32 32" aria-hidden="true">${art}</svg>
+      <span><strong>${name}</strong><small>${t(description)}</small></span>
+      ${ic("check")}
+    </button>`).join("")}</div></section>`;
+}
 function settings() {
-  const options = [
+  const general = [
     [
       "language",
       "Language",
@@ -150,16 +115,17 @@ function settings() {
         ["pl", "Polski"]
       ]
     ],
+    ["design"],
     [
       "theme",
-      "Theme",
+      "Color mode",
       [
         ["system", "System"],
         ["dark", "Dark"],
         ["light", "Light"]
       ]
     ],
-    ["accent", "Main color", Object.keys(palettes).map(key => [key, key[0].toUpperCase() + key.slice(1)])],
+    ["accent", "Main color", Object.keys(palettes).filter(key => key !== "still" && key !== "native").map(key => [key, key[0].toUpperCase() + key.slice(1)])],
     [
       "icon",
       "App icon",
@@ -169,7 +135,9 @@ function settings() {
         ["light", "Light"],
         ["dark", "Dark"]
       ]
-    ],
+    ]
+  ];
+  const study = [
     [
       "showRemaining",
       "Show remaining cards",
@@ -182,9 +150,10 @@ function settings() {
     ]
   ];
   const hidden = tab => category === tab ? "" : "hidden";
-  const sections = options.map(
-     ([k, label, options]) =>
-       `<section><h3>${t(label)} ${k === "icon" ? infoButton(prefs.browser ? "Changes the study tab icon." : "The app icon changes only while Anki is open.") : ""}</h3><div class="choices">${options
+  const sections = groups => groups.map(([k, label, options]) => {
+    if (k === "design") return themeSetting();
+    if (k === "accent" && (prefs.design === "still" || prefs.design === "native")) return "";
+    return `<section><h3>${t(label)} ${k === "icon" ? infoButton(prefs.browser ? "Changes the study tab icon." : "The app icon changes only while Anki is open.") : ""}</h3><div class="choices">${options
          .map(
            ([v, name]) =>
              `<button data-pref="${k}" data-value="${v}" aria-pressed="${v === prefs[k]}"
@@ -195,11 +164,11 @@ function settings() {
              }${t(name)}</button>`
          )
          .join("")}</div>
-         ${prefs.browser && k === "autoSyncMinutes" ? '<p class="muted">AnkiWeb sync requires Anki Desktop. This choice is saved locally.</p>' : ""}</section>`
-   );
-  return `<div ${hidden("General")}>${sections.slice(0, 4).join("")}</div>
+         ${prefs.browser && k === "autoSyncMinutes" ? '<p class="muted">AnkiWeb sync requires Anki Desktop. This choice is saved locally.</p>' : ""}</section>`;
+  }).join("");
+  return `<div ${hidden("General")}>${sections(general)}</div>
  <div ${hidden("Study")}>
- ${sections.slice(4).join("")}
+ ${sections(study)}
  ${[
    ["showXP", "Show XP and daily challenges"],
    ["showFacts", "Show fun facts"],
@@ -225,6 +194,11 @@ function render(preserve = false, prepared = null) {
   hideDay();
   if (!data) return;
   if (prefs.browser && $(".webReview")) return;
+  if (prefs.design === "native") {
+    $(".startup")?.remove();
+    theme();
+    return;
+  }
   const y = preserve ? $(".screen")?.scrollTop : 0;
   const html = prepared || { Decks: home, Deck: deckPage, Stats: details, Browse: browserPage, Add: addPage }[
     screen
@@ -455,11 +429,14 @@ async function click(e) {
   if ("xp" in d) return showXP();
   if ("copyMcp" in d) {
     await rpc("copyMCP");
+    if (!el.isConnected) return;
     clearTimeout(copyTimer);
     el.style.minWidth = el.offsetWidth + "px";
-    el.innerHTML = promptLabel(true);
+    el.classList.add("copied");
+    el.lastElementChild.textContent = t("Copied");
     copyTimer = setTimeout(() => {
-      el.innerHTML = promptLabel(false);
+      el.classList.remove("copied");
+      el.lastElementChild.textContent = t("Copy setup prompt");
       el.style.minWidth = "";
     }, 2000);
     return;
@@ -491,7 +468,13 @@ async function click(e) {
   if (d.extra) return rpc("pref", { name: "also"+d.extra, value: !prefs["also"+d.extra] });
   if (d.pref) return rpc("pref", { name: d.pref, value: d.value });
   if (d.start) return study(d.start);
-  if (d.opts) return rpc("native", { name: "options", deck: d.opts });
+  if (d.opts) {
+    hideDay();
+    document.querySelectorAll('.row .gear[aria-expanded="true"]').forEach(b => b.setAttribute("aria-expanded", "false"));
+    el.setAttribute("aria-expanded", "true");
+    const box = el.getBoundingClientRect();
+    return rpc("native", { name: "options", deck: d.opts, rect: [box.left, box.top, box.right, box.bottom] });
+  }
   if (d.expand) return toggleTree(el);
   if (d.picker) return pickDeck(d.picker);
   if ("dismiss" in d) return $("#popup").close();
@@ -516,19 +499,7 @@ async function click(e) {
     else return study(d.deck);
     return;
   }
-  if (d.drop) {
-    const menu = el.nextElementSibling,
-      show = menu.hidden;
-    closeMenus();
-    if (show) {
-      el.setAttribute("aria-expanded", "true");
-      menu.hidden = false;
-      menu.showPopover();
-      positionMenu(menu);
-      menu.querySelector(".selected, [data-pin], [data-unpin]")?.focus({ preventScroll: true });
-    }
-    return;
-  }
+  if (d.drop) return toggleMenu(el);
   if ("choice" in d) {
     const key = el.closest(".dropdown").firstElementChild.dataset.drop;
     closeMenus();
@@ -730,7 +701,7 @@ window.BA = {
     if (!sameRevision || !sameDashboard) browseCache = statsCache = null;
     warmDashboard();
     if (!sameRevision || !sameDashboard) loadFact();
-    if (sameDashboard && (sameRevision || !["Browse", "Stats", "Deck"].includes(screen))) return;
+    if (sameDashboard && $(".screen") && (sameRevision || !["Browse", "Stats", "Deck"].includes(screen))) return;
     indexTree();
     streak = streaks(series(data.history, 0))[0];
     if (!decks.has(filters.deck)) filters.deck = "";
@@ -767,27 +738,59 @@ window.BA = {
       if ($("#preferences").dataset.reviewToken) overlayChanged = true;
       drawSettings();
       if (changed) $(".shortcutNotice")?.scrollIntoView({block:"nearest", container:"nearest"});
-    } else if (!dirty && !saving) render(true);
+    } else if (!dirty && !saving) {
+      if (prefs.design === "native") $(".startup")?.remove();
+      else render(true);
+    }
   },
   navigate: name => navigate(name),
-  endOverlay() {
-    if (!$("#swiss").classList.contains("nativeStudy")) return;
-    $("#preferences")?.close();
+  enterNativeSettings() {
+    if ($("#preferences")?.open) {
+      $("#swiss").classList.add("nativeStudy");
+      companion.settings(null);
+    }
+  },
+  leaveNativeSettings() {
+    $("#swiss").classList.remove("nativeStudy");
+    if (prefs.design !== "native" && !dirty && !saving) {
+      render(true);
+      companion.settings($("#preferences")?.open && category === "Study" ? $("#preferences") : null);
+    }
+  },
+  endOverlay(resumePet = false) {
+    const dialog = $("#preferences");
+    if (!$("#swiss").classList.contains("nativeStudy") && !dialog?.dataset.reviewToken) return;
+    if (dialog) {
+      const hadOverlay = !!dialog.dataset.reviewToken;
+      dialog.onclose = null;
+      if (dialog.open) dialog.close();
+      shortcutNotice = [];
+      stopRecording();
+      dialog.remove();
+      if (!hadOverlay) rpc("settingsOpen", {open: false});
+    }
     companion.endPreview();
-    if (overlayChanged && !dirty && !saving) render(true);
+    // Keep the dashboard transparent until present() can draw it and the
+    // returning pet together. Closing settings can also return straight home.
+    $("#swiss").classList.toggle("nativeStudy", !resumePet && prefs.design !== "native");
+    if (overlayChanged && !dirty && !saving && prefs.design !== "native") render(true);
+    if (resumePet && prefs.design !== "native") {
+      companion.resumeScene({});
+      companion.settings(null);
+    }
     overlayChanged = false;
   },
   async prepare({ target, token, petPreview }) {
     try {
       if (target === "Settings") {
         $("#swiss").classList.add("nativeStudy");
-        category = "Study";
+        if (prefs.design !== "native") category = "Study";
         openSettings({token, petPreview});
       } else if (target.startsWith("overview:")) await chooseDeck(target.slice(9));
       else await navigate(target.startsWith("deck:") ? "Decks" : target);
     } finally {
       if (screen === target || target === "Settings" || target.startsWith("overview:") || target.startsWith("deck:")) {
-        void $(".screen").offsetHeight;
+        if ($(".screen")) void $(".screen").offsetHeight;
         await document.fonts.ready;
         // The native host already waits for the final paint after presentation.
         pycmd("better-page:" + token);
@@ -815,6 +818,14 @@ window.BA = {
   }
 };
 theme();
-$("#swiss").insertAdjacentHTML("afterbegin",
-  `<div class="startup"><img alt="" src="${prefs.icons[prefs.dark ? "dark" : "light"]}">Anki</div>`
-);
+if (!prefs.browser) {
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  const syncMotion = () => rpc("reduceMotion", {active: reduced.matches});
+  reduced.addEventListener("change", syncMotion);
+  if (reduced.matches) syncMotion();
+}
+if (prefs.design !== "native") {
+  $("#swiss").insertAdjacentHTML("afterbegin",
+    `<div class="startup"><img alt="" src="${prefs.icons[prefs.dark ? "dark" : "light"]}">Anki</div>`
+  );
+}

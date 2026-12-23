@@ -1,0 +1,196 @@
+/* Settings overlay and shared dialogs when the Native (Anki) theme is active. */
+#swiss[data-design="native"] {
+  --bg: #f5f5f5;
+  --fg: #020202;
+  --sub: #737373;
+  --rule: #e4e4e4;
+  --line: #c4c4c4;
+  --cardbg: #ffffff;
+  --tint: #eaeaea;
+  --choice-active: #e2e8f0;
+  --heat-empty: #ebebeb;
+  --ring: #3b82f6;
+  --ink: var(--fg);
+  --art: var(--fg);
+  --group: var(--tint);
+  --btn: #fcfcfc;
+  --picker-selected: rgba(37, 99, 235, 0.14);
+  --link-hover: #1d4ed8;
+  --nav: #f5f5f5;
+  --navfg: var(--fg);
+  --press: #306bec;
+  --pressTxt: #ffffff;
+  --f: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --radius2: 5px;
+  --dialog-radius: 12px;
+  --red: #1d4ed8;
+  --hot: #3b82f6;
+  --accent-text: #1d4ed8;
+  --primary-bg: #306bec;
+  --primary-fg: #ffffff;
+  font-family: var(--f);
+
+  &.dark {
+    --bg: #2c2c2c;
+    --fg: #fcfcfc;
+    --sub: #8f8f8f;
+    --rule: #252525;
+    --line: #484848;
+    --cardbg: #363636;
+    --tint: #404040;
+    --choice-active: #474747;
+    --heat-empty: #3a3a3a;
+    --ring: #60a5fa;
+    --btn: #404040;
+    --picker-selected: rgba(96, 165, 250, 0.2);
+    --link-hover: #93c5fd;
+    --nav: #2c2c2c;
+    --press: #3b82f6;
+    --pressTxt: #ffffff;
+    --red: #93c5fd;
+    --hot: #60a5fa;
+    --accent-text: #93c5fd;
+    --primary-bg: #3b82f6;
+    --primary-fg: #ffffff;
+  }
+
+  /* Keep the underlying Anki window fully visible in Native mode.
+     Never render the Swiss dashboard behind or over Anki's native views. */
+  background: transparent;
+  &:not(.ba-native-stats-app) > :not(dialog) {
+    display: none !important;
+  }
+
+  :is(button, select, input):focus-visible { outline-color: var(--ring); }
+  #preferences, #popup {
+    background: var(--cardbg);
+    color: var(--fg);
+    border: 1px solid var(--line);
+    border-radius: var(--dialog-radius);
+    font-family: var(--f);
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.2);
+  }
+  .prefNav {
+    background: var(--bg);
+    border-right: 1px solid var(--rule);
+  }
+  #preferences::backdrop, #popup::backdrop {
+    background: rgba(0, 0, 0, 0.35);
+  }
+  #preferences .prefNav [aria-pressed=true] {
+    background: color-mix(in srgb, var(--hot) 15%, var(--bg));
+    box-shadow: none;
+    color: var(--accent-text);
+    font-weight: 600;
+  }
+  #preferences .themeChoices button {
+    background: var(--cardbg);
+    border: 1px solid var(--rule);
+    border-radius: 12px;
+  }
+  #preferences .themeChoices button:hover {
+    background: var(--tint);
+  }
+  #preferences .themeChoices button[aria-pressed=true] {
+    background: color-mix(in srgb, var(--hot) 10%, var(--cardbg));
+    border-color: var(--hot);
+    box-shadow: none;
+  }
+  #preferences .choices button {
+    background: var(--btn);
+    border: 1px solid var(--line);
+    color: var(--fg);
+    border-radius: 5px;
+    padding: 7px 12px;
+    min-height: 36px;
+    font-size: 14px;
+  }
+  #preferences .choices button:hover {
+    background: var(--tint);
+    opacity: 1;
+  }
+  #preferences .choices [aria-pressed=true] {
+    transform: none;
+    color: var(--primary-fg);
+    background: var(--primary-bg);
+    border-color: var(--primary-bg);
+    box-shadow: none;
+  }
+  #preferences [role=switch]:checked {
+    background: var(--primary-bg);
+  }
+  #preferences [role=switch]::before {
+    background: #ffffff;
+  }
+  .settings .github {
+    background: var(--btn);
+    color: var(--fg);
+    border: 1px solid var(--line);
+  }
+}
+
+body:has(> #swiss[data-design="native"]) > [data-ba-pet] {
+  display: none !important;
+}
+
+/* Native-mode Stats dialog (BetterAnki tab inside NewDeckStats). */
+body.ba-native-stats {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--bg);
+}
+#swiss[data-design="native"].ba-native-stats-app {
+  background: var(--bg);
+  height: 100%;
+  --count-new: #3b82f6;
+  --count-learning: #dc2626;
+  --count-relearning: #991b1b;
+  --count-mature: #16a34a;
+  --count-young: #4ade80;
+  --count-suspended: #eab308;
+  --count-buried: #a3a3a3;
+}
+#swiss[data-design="native"].ba-native-stats-app.dark {
+  --count-new: #93c5fd;
+  --count-learning: #f87171;
+  --count-relearning: #ef4444;
+  --count-mature: #22c55e;
+  --count-young: #86efac;
+  --count-suspended: #fde047;
+  --count-buried: #737373;
+}
+#swiss[data-design="native"].ba-native-stats-app .details {
+  padding: 20px 24px 36px;
+  max-width: 980px;
+  width: 100%;
+  zoom: 1;
+}
+#swiss[data-design="native"].ba-native-stats-app .panel {
+  border-radius: 10px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+#swiss[data-design="native"].ba-native-stats-app .s0 { --fill: var(--state-learn, #dc2626); }
+#swiss[data-design="native"].ba-native-stats-app .s1 { --fill: #f59e0b; }
+#swiss[data-design="native"].ba-native-stats-app .s2 { --fill: var(--state-review, #16a34a); }
+#swiss[data-design="native"].ba-native-stats-app .s3 { --fill: var(--state-new, #3b82f6); }
+#swiss[data-design="native"].ba-native-stats-app .details .title h1 {
+  font-size: 24px;
+  letter-spacing: -0.02em;
+}
+#swiss[data-design="native"].ba-native-stats-app .details .panel :is(h2, h3) {
+  font-size: 16px;
+  letter-spacing: -0.01em;
+}
+#swiss[data-design="native"].ba-native-stats-app .xpPanel .leaderArt {
+  --art: var(--fg);
+  --paint: var(--hot);
+  --paper: var(--cardbg);
+}
+#swiss[data-design="native"].ba-native-stats-app .cell {
+  background: color-mix(in srgb, var(--hot) var(--pct), var(--heat-empty));
+  border-radius: 2px;
+}
+#swiss[data-design="native"].ba-native-stats-app .months .partial {
+  visibility: hidden;
+}

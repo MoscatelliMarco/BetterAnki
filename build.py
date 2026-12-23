@@ -22,6 +22,7 @@ def build():
             "facts.py",
             "facts.txt",
             "desktop.py",
+            "native.py",
             "lookup.py",
             "mcp_server.py",
             "mcp_tools.py",

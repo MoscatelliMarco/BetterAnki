@@ -41,6 +41,7 @@ const rankOutfits = {
 
 // Geometric busts share the decks' ink, paper and vermilion palette.
 function leaderArt(rank) {
+  if (prefs.design === "still") return "";
   const headgear = [
     "M18 29 47 12 70 29Z",
     "M9 29 44 10 79 29Z",

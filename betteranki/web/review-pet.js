@@ -4,7 +4,16 @@ window.baPet = studyPet(true, {suspended:prefs.deferPet});
 const bar = document.createElement("ba-review-bar");
 bar.id = "ba-review-bar";
 const root = bar.attachShadow({mode:"open"});
-root.append(document.getElementById("ba-button-style").content.cloneNode(true));
+const barStyleId = () => document.documentElement.dataset.baDesign === "native" ? "ba-native-button-style" : "ba-button-style";
+const barStyle = document.createElement("style");
+barStyle.id = "ba-shadow-style";
+function syncBarStyle() {
+  const tpl = document.getElementById(barStyleId()) || document.getElementById("ba-button-style");
+  const css = tpl?.content.querySelector("style")?.textContent || "";
+  if (barStyle.textContent !== css) barStyle.textContent = css;
+}
+syncBarStyle();
+root.append(barStyle);
 const panel = document.createElement("div");
 root.append(panel);
 panel.className = "ba-bottom";
@@ -65,18 +74,77 @@ window.baReviewControls = ({actions,sides,totals,current,remaining}) => {
   measureButtons();
 };
 window.baHideReviewControls = () => bar.remove();
+
+// Emphasize a simple front on both sides, without rebuilding a template
+// or moving its answer divider, media, scripts or interactive elements.
+let answerSide = false;
+window.baStyleQuestion = (answer = answerSide) => {
+  answerSide = answer;
+  const qa = document.getElementById("qa");
+  if (!qa) return;
+  const prompt = qa.querySelector(":scope > [data-ba-prompt]");
+  if (document.documentElement.dataset.baDesign !== "still") {
+    if (prompt?.dataset.baPrompt === "wrapped") prompt.replaceWith(...prompt.childNodes);
+    else prompt?.removeAttribute("data-ba-prompt");
+    return;
+  }
+  if (prompt || (answer && !qa.querySelector(":scope > #answer"))) return;
+  const nodes = [];
+  for (const node of qa.childNodes) {
+    if (node.id === "answer") break;
+    if (node.nodeType === Node.TEXT_NODE && node.textContent.trim()) nodes.push(node);
+    if (node.nodeType === Node.ELEMENT_NODE && !node.matches("style,script,link,template")) nodes.push(node);
+  }
+  if (nodes.length !== 1) return;
+  const [front] = nodes;
+  if (front.nodeType === Node.TEXT_NODE) {
+    const span = document.createElement("span");
+    span.dataset.baPrompt = "wrapped";
+    front.before(span);
+    span.append(front);
+  } else if (front.matches(":is(p,div):not([style],[class],[id])") && !front.childElementCount) {
+    front.dataset.baPrompt = "block";
+  }
+};
+
 window.baReviewSettings = next => {
+  window.baStyleQuestion();
+  syncBarStyle();
+  requestAnimationFrame(measureButtons);
   prefs = next;
   window.baPet.refresh();
+  const isNative = document.documentElement.dataset.baDesign === "native";
+  const trail = document.getElementById("ba-trail");
+  if (trail) trail.hidden = isNative;
   const gear = document.getElementById("ba-settings");
-  if (!prefs.hideStudyNav) return gear?.remove();
+  const nativeGear = document.getElementById("ba-native-gear");
+  if (!prefs.hideStudyNav) {
+    gear?.remove();
+    nativeGear?.remove();
+    return;
+  }
+  const label = ({it:"Impostazioni",es:"Ajustes",fr:"Paramètres",pt:"Configurações",de:"Einstellungen",hu:"Beállítások",pl:"Ustawienia"})[prefs.lang] || "Settings";
+  if (isNative) {
+    gear?.remove();
+    if (!nativeGear) {
+      const button = document.createElement("button");
+      button.id = "ba-native-gear";
+      button.ariaLabel = label;
+      button.title = label;
+      button.innerHTML = ic("settings");
+      button.onclick = () => pycmd("better-settings");
+      document.body.append(button);
+    }
+    return;
+  }
+  nativeGear?.remove();
   if (!gear) {
     const button = document.createElement("button");
     button.id = "ba-settings";
-    button.ariaLabel = ({it:"Impostazioni",es:"Ajustes",fr:"Paramètres",pt:"Configurações",de:"Einstellungen",hu:"Beállítások",pl:"Ustawienia"})[prefs.lang] || "Settings";
+    button.ariaLabel = label;
     button.innerHTML = ic("settings");
     button.onclick = () => pycmd("better-settings");
-    document.getElementById("ba-trail").append(button);
+    trail?.append(button);
   }
 };
 window.baReviewSettings(prefs);

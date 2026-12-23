@@ -167,8 +167,18 @@ function drawSettings(reset = false) {
     </div></div>`;
   // Keep the live pet mounted while the settings controls are redrawn.
   const panel = dialog.querySelector(".prefWindow");
+  // The settings reply replaces the clicked control before its first paint.
+  const toggled = !reset && panel && [...panel.querySelectorAll("[role=switch]")]
+    .find(input => input.checked !== input.defaultChecked);
+  const restoreFocus = toggled && toggled === document.activeElement;
   if (panel) panel.outerHTML = markup;
   else dialog.insertAdjacentHTML("afterbegin", markup);
+  if (toggled) {
+    const key = toggled.dataset.mcp ? "mcp" : "toggle-pref";
+    const next = dialog.querySelector(`[data-${key}="${CSS.escape(toggled.getAttribute("data-" + key))}"]`);
+    if (next?.checked === toggled.checked) next.classList.add("switching");
+    if (restoreFocus) next?.focus({preventScroll: true});
+  }
   if (category === "Shortcuts" && prefs.keyChanges?.length) {
     const changes = prefs.keyChanges;
     const status = dialog.querySelector("#keyStatus");
@@ -205,6 +215,12 @@ function closeSettings() {
 function openSettings(overlay) {
   pinsExpanded = false;
   let dialog = $("#preferences");
+  if (dialog && (overlay || dialog.inert || dialog.dataset.reviewToken)) {
+    dialog.onclose = null;
+    if (dialog.open) dialog.close();
+    dialog.remove();
+    dialog = null;
+  }
   if (!dialog) {
     dialog = document.createElement("dialog");
     dialog.id = "preferences";
@@ -221,11 +237,17 @@ function openSettings(overlay) {
       shortcutNotice = [];
       stopRecording();
       dialog.remove();
+      if (!overlay) rpc("settingsOpen", {open:false});
       if (overlay) return;
       companion.settings(null);
+      if (prefs.design === "native") {
+        $("#swiss").classList.remove("nativeStudy");
+        return;
+      }
       if (!dirty && !saving) render(true);
     };
   }
+  if (!overlay) rpc("settingsOpen", {open:true});
   drawSettings(true);
   dialog.showModal();
   // Let Tab enter the controls without highlighting General on opening Study.

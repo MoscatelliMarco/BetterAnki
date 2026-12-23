@@ -131,7 +131,8 @@ function calendar(days, end) {
   }${days
     .map((r, j) => {
       const n = end + days.length - j - 1;
-      return `<div class="cell" style="--pct:${shade(r[0])}%" ${dayAttributes(n, r)}><span>${dateText(n, { day: "numeric" })}</span><b>${fmt(r[0])}</b></div>`;
+      const intensity = shade(r[0]);
+      return `<div class="cell${intensity > 50 ? " high" : ""}" style="--pct:${intensity}%" ${dayAttributes(n, r)}><span>${dateText(n, { day: "numeric" })}</span><b>${fmt(r[0])}</b></div>`;
     })
     .join("")}</div></div></div>
  <div class="legend"><span>${end < 0 ? dueCount(sum(days, 0)) : reviewCount(sum(days, 0))}</span>${historyControls()}
@@ -152,7 +153,9 @@ function heat(days, end) {
     if (!(j % 7) && d.getUTCMonth() !== prev) {
       const m = dateText(n, { month: "short" });
       prev = d.getUTCMonth();
-      if (n - end >= 11) months += '<span style="grid-column:' + (j / 7 + 1) + '">' + m + "</span>";
+      // A partial first month can leave just one column before the next label.
+      const partial = !months && d.getUTCDate() > 14;
+      if (n - end >= 11) months += `<span class="${partial ? "partial" : ""}" style="grid-column:${j / 7 + 1}">${m}</span>`;
     }
     const c = r[0];
     cells += `<i class="cell" style="--pct:${shade(c)}%" ${dayAttributes(n, r)}></i>`;

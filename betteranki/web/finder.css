@@ -86,3 +86,43 @@
   #ba-finder[open] { animation: baFinderIn 130ms ease-out; }
   @keyframes baFinderIn { from { opacity: 0; transform: translateY(-6px); } }
 }
+:is([data-design="still"], [data-ba-design="still"]) #ba-finder::backdrop,
+:is([data-design="still"], [data-ba-design="still"]) #ba-finder-shade {
+  background: rgb(0 0 0 / 45%);
+}
+:is([data-design="still"], [data-ba-design="still"]) #ba-finder mark {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+:is([data-design="native"], [data-ba-design="native"]) #ba-finder {
+  width: min(500px, 94vw);
+  font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  background: var(--canvas-overlay, var(--cardbg));
+  border-color: var(--border, var(--line));
+  border-radius: var(--border-radius-medium, 12px);
+  box-shadow: 0 12px 36px rgb(0 0 0 / 20%);
+
+  & header { padding: 12px 14px; gap: 10px; border-color: var(--border-subtle, var(--rule)); }
+  & input { font: inherit; font-size: 16px; }
+  & svg { width: 17px; height: 17px; }
+  & button {
+    font: inherit;
+    font-size: 12px;
+    background: var(--canvas-elevated, var(--tint));
+    border-color: var(--border, var(--line));
+    box-shadow: none;
+    min-width: 0;
+  }
+  & button:hover { color: var(--fg); }
+  & #ba-matches { padding: 6px; }
+  & [role=option] { padding: 8px 10px; margin: 0; border-radius: 6px; }
+  & [role=option]:hover { background: var(--tint); }
+  & [aria-selected=true] { background: color-mix(in srgb, var(--red) 15%, var(--cardbg)); }
+  & strong { font-weight: 600; }
+  & small { font-size: 12px; color: color-mix(in srgb, var(--fg) 35%, var(--sub)); }
+  & small mark { color: var(--red); }
+}
+:is([data-design="native"], [data-ba-design="native"]) #ba-finder::backdrop,
+:is([data-design="native"], [data-ba-design="native"]) #ba-finder-shade {
+  background: rgb(0 0 0 / 35%);
+}

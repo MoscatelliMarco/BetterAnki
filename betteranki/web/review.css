@@ -129,7 +129,14 @@ body.card {
 .ba-path:is(:hover, :focus-visible) + #ba-deck-tip {
   visibility: visible;
   opacity: 1;
-  transition: opacity 120ms ease-out 450ms;
+  transition: opacity 0s 500ms;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #ba-deck-tip { transform-origin: right top; transform: translateY(-3px) scale(.96); }
+  .ba-path:is(:hover, :focus-visible) + #ba-deck-tip {
+    transform: none;
+    transition: opacity 95ms ease-out 500ms, transform 95ms ease-out 500ms;
+  }
 }
 .ba-path {
   justify-self: end;
