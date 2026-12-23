@@ -13,3 +13,7 @@ __pycache__/
 /build/
 /dist/
 *.egg-info/
+
+# Local agent / tool config
+.gemini/
+.impeccable/
