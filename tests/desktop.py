@@ -746,10 +746,20 @@ def check_study_click(addon):
         for state, values in samples.items():
             print(f"{state} click to native page switch (ms) {values}, median {median(values)}")
         return
-    with patch.object(mw.web, "stdHtml", wraps=mw.web.stdHtml) as load:
-        with patch.object(addon, "can_warm_reviewer", False):
+    # A content hook can require a real card. Register one after startup to
+    # ensure the decision is based on the hooks present at preparation time.
+    def needs_card(content, context):
+        raise AssertionError("Ran a third-party content hook before review")
+
+    addon.invalidate_reviewer()
+    aqt.gui_hooks.webview_will_set_content.append(needs_card)
+    try:
+        with patch.object(mw.web, "stdHtml", wraps=mw.web.stdHtml) as load:
             addon.warm_reviewer()
-        load.assert_not_called()
+            load.assert_not_called()
+    finally:
+        aqt.gui_hooks.webview_will_set_content.remove(needs_card)
+    assert addon.can_warm_reviewer()
     did = mw.col.decks.by_name("Knowledge Base::SWE")["id"]
     children = mw.col.decks.deck_and_child_ids(did)
     cards = [mw.col.get_card(cid) for cid in mw.col.find_cards('"deck:Knowledge Base::SWE"')]
@@ -798,6 +808,20 @@ def check_study_click(addon):
             assert js("!!document.querySelector('.home') && !document.querySelector('.deckOverview')")
             check_transition("#ba-decks", mw.web)
             assert mw.state == "deckBrowser" and js("!!document.querySelector('.home')")
+    # With the pet off, the answer bar is a separate, visible WebEngine
+    # surface. A sync indicator update must not cause either view to reload.
+    addon.conf.update(design="still", showPet=False)
+    addon.appearance()
+    pump(600)
+    mouse(f'.row .name[data-deck="{parent}"]', wait=400)
+    assert set(addon.prepared_reviewer) == {mw.web, mw.bottomWeb}
+    for web in (mw.web, mw.bottomWeb):
+        js("window.baWarmMarker = true", web)
+    addon.sync_pending = not addon.sync_pending
+    check_transition(".deckStudy button[data-start]", view)
+    assert mw.state == "review" and not addon.pending_study and mw.bottomWeb.isVisible()
+    assert js("window.baWarmMarker && document.querySelector('#qa').innerText.includes('stack')", mw.web)
+    assert js("window.baWarmMarker && !!document.querySelector('#ansbut')", mw.bottomWeb)
     print("Study Now mouse checks passed")
 
 
@@ -1013,13 +1037,106 @@ def check_finished_back(addon):
     print("Finished deck Back shortcut OK")
 
 
+def check_motion(addon):
+    from aqt.stats import NewDeckStats
+    from unittest.mock import patch
+    from aqt.qt import QMenu, QPoint, QCursor
+
+    reduced = js("matchMedia('(prefers-reduced-motion: reduce)').matches")
+    for design in ("swiss", "still", "native"):
+        addon.conf.update(design=design)
+        addon.appearance()
+        pump(650)
+        menu = QMenu(mw)
+        addon.style_deck_menu(menu, 1)
+        menu.addAction("Options")
+        anchor = mw.mapToGlobal(QPoint(180, 140))
+        with patch.object(QCursor, "pos", return_value=anchor):
+            menu.popup(anchor)
+            pump(220)
+            assert menu.windowOpacity() == 1
+            menu.hide()
+        if addon.is_native():
+            addon.go("Stats")
+            pump(600)
+            stats = next(w for w in app.topLevelWidgets() if isinstance(w, NewDeckStats) and w.isVisible())
+            stats._ba_tabs.setCurrentIndex(1)
+            pump(900)
+            click("[data-drop=period]", stats._ba_web)
+            assert js("document.querySelector('.dropmenu:popover-open').offsetWidth > 0", stats._ba_web)
+            click('[data-choice="30"]', stats._ba_web)
+            assert js("document.querySelectorAll('.details .heat .cell').length === 30", stats._ba_web)
+            stats.reject()
+            pump(250)
+        else:
+            click("[data-view=Stats]", wait=550)
+            assert js("""(() => {
+                const trigger = document.querySelector('[data-drop=period]');
+                trigger.click();
+                const menu = trigger.nextElementSibling;
+                return menu.matches(':popover-open') && (matchMedia('(prefers-reduced-motion: reduce)').matches ||
+                    menu.getAnimations().some(a => a.transitionProperty === 'transform'));
+            })()""")
+            pump(220)
+            assert js("""(() => {
+                const menu = document.querySelector('.dropmenu:popover-open');
+                const trigger = menu.previousElementSibling;
+                for (const x of ['left', 'right']) for (const y of ['top', 'bottom']) {
+                    trigger.style.cssText = 'position:fixed;width:100px;' + x + ':0;' + y + ':0';
+                    window.dispatchEvent(new Event('resize'));
+                    const r = menu.getBoundingClientRect(), b = trigger.getBoundingClientRect();
+                    const [ox, oy] = getComputedStyle(menu).transformOrigin.split(' ').map(parseFloat);
+                    const zoom = menu.currentCSSZoom || 1;
+                    if (Math.abs(r.left + ox * zoom - b.left - b.width / 2) > 2 ||
+                        Math.abs(oy * zoom - (y === 'top' ? 0 : r.height)) > 2) return false;
+                }
+                trigger.removeAttribute('style');
+                trigger.click();
+                return !menu.matches(':popover-open');
+            })()""")
+            click("[data-view=Decks]")
+        addon.go("Settings")
+        pump(500)
+        click("[data-category=Study]")
+        js("""document.querySelector('label[for=passFail] + .infoButton')
+            .dispatchEvent(new PointerEvent('pointerover', {bubbles:true}))""")
+        pump(290)
+        assert js("""(() => {
+            const tip = document.querySelector('#dayTooltip');
+            const r = tip.getBoundingClientRect();
+            const b = document.querySelector('label[for=passFail] + .infoButton').getBoundingClientRect();
+            const [x,y] = getComputedStyle(tip).transformOrigin.split(' ').map(parseFloat);
+            return Math.abs(x + parseFloat(tip.style.left) - b.left - b.width / 2) < 2 &&
+                Math.abs(y - (r.top < b.top ? tip.offsetHeight : 0)) < 2;
+        })()""")
+        for checked in (True, False):
+            click("#passFail", wait=65)
+            assert js("document.querySelector('#passFail').checked") == checked
+            assert js("getComputedStyle(document.querySelector('#passFail'),'::before').animationName") == (
+                "none" if reduced else "toggleSquash")
+            pump(170)
+        click('[data-category="MCP server"]')
+        with patch.object(mw.app, "clipboard") as clipboard:
+            click("[data-copy-mcp]", wait=230)
+            clipboard.return_value.setText.assert_called_once()
+        assert js("""(() => {
+            const btn = document.querySelector('[data-copy-mcp]');
+            const [copy, check] = btn.querySelectorAll('svg');
+            return btn.textContent.trim() === 'Copied' && getComputedStyle(copy).opacity === '0' &&
+                getComputedStyle(copy).filter.includes('blur') && getComputedStyle(check).opacity === '1' &&
+                copy.getBoundingClientRect().x < check.getBoundingClientRect().right;
+        })()""")
+        click("[data-close-settings]", wait=450)
+        print(design, "motion OK")
+
+
 def check_finder(addon):
     from aqt.qt import Qt
     from PyQt6.QtTest import QTest
 
-    def find(web, query):
+    def find(web, query, modifier=Qt.KeyboardModifier.ControlModifier):
         web.setFocus()
-        QTest.keyClick(web.focusProxy(), Qt.Key.Key_D, Qt.KeyboardModifier.ControlModifier)
+        QTest.keyClick(web.focusProxy(), Qt.Key.Key_D, modifier)
         pump(300)
         assert js("document.activeElement.matches('#ba-finder input')", web)
         QTest.keyClicks(web.focusProxy(), query)
@@ -1028,6 +1145,58 @@ def check_finder(addon):
         assert js("document.querySelector('#ba-matches [aria-selected=true] strong').textContent", web) == "Python"
 
     python_id = str(mw.col.decks.by_name("Knowledge Base::SWE::Python")["id"])
+    if os.getenv("BA_TEST_NATIVE_FINDER"):
+        addon.conf.update(design="still", theme="dark")
+        addon.appearance()
+        pump(300)
+        find(view, "pyt")
+        QTest.keyClick(view.focusProxy(), Qt.Key.Key_Escape)
+        pump(200)
+        addon.conf.update(design="native", showDeckOverview=True)
+        addon.appearance()
+        pump(800)
+        assert not view.isVisible()
+        find(mw.web, "swe pyt")
+        assert addon.finding
+        assert js("""(() => {
+            const dialog = document.querySelector('#ba-finder');
+            return getComputedStyle(dialog).fontSize === '14px' &&
+                getComputedStyle(dialog, '::backdrop').backgroundColor === 'rgba(0, 0, 0, 0.35)';
+        })()""", mw.web)
+        shot("native-finder-dark")
+        for bar in (mw.toolbarWeb, mw.bottomWeb):
+            assert js("getComputedStyle(document.getElementById('ba-finder-shade')).backgroundColor === 'rgba(0, 0, 0, 0.35)'", bar)
+        click("#ba-finder-shade", mw.bottomWeb)
+        assert not addon.finding and mw.state == "deckBrowser"
+        find(mw.web, "pyt", Qt.KeyboardModifier.MetaModifier if sys.platform == "darwin" else Qt.KeyboardModifier.ControlModifier)
+        QTest.keyClick(mw.web.focusProxy(), Qt.Key.Key_Return)
+        pump(1100)
+        assert not addon.finding and mw.state == "overview"
+        assert str(mw.col.decks.get_current_id()) == python_id
+        find(mw.web, "pyt")
+        QTest.keyClick(mw.web.focusProxy(), Qt.Key.Key_Escape)
+        pump(250)
+        assert not addon.finding and mw.state == "overview"
+        click("#study", mw.web, 1200)
+        card = mw.reviewer.card.id
+        find(mw.web, "python")
+        QTest.keyClick(mw.web.focusProxy(), Qt.Key.Key_Escape)
+        pump(250)
+        assert not addon.finding and mw.state == "review" and mw.reviewer.card.id == card
+        addon.conf.update(theme="light", showDeckOverview=False)
+        addon.appearance(explicit_theme=True)
+        pump(500)
+        addon.study(str(mw.col.decks.id("Empty")), lambda: None)
+        pump(1400)
+        assert mw.state == "overview" and mw.web.url().path() == "/congrats"
+        find(mw.web, "pyt")
+        shot("native-finder-light")
+        assert js("getComputedStyle(document.getElementById('ba-finder')).fontSize === '14px'", mw.web)
+        QTest.keyClick(mw.web.focusProxy(), Qt.Key.Key_Return)
+        pump(1400)
+        assert not addon.finding and mw.state == "review" and str(mw.reviewer.card.did) == python_id
+        print("Native finder OK")
+        return
     addon.conf.update(theme="light")
     addon.appearance()
     pump(200)
@@ -1529,7 +1698,7 @@ def check_lookup(addon):
         click(f"[data-toggle-pref={feature}]")
     for key in ("webSearch", "askAI"):
         js(f"document.querySelector('label[for={key}] + [data-info]').dispatchEvent(new PointerEvent('pointerover', {{bubbles:true}}))")
-        pump(130)
+        pump(180)
         assert js("!document.querySelector('#dayTooltip')")
         pump(130)
         assert js("!!document.querySelector('#dayTooltip.infoTip')")
@@ -1838,6 +2007,537 @@ def check_field_styles():
     })()""")
 
 
+def check_themes(addon):
+    addon.conf.pop("design", None)
+    assert addon.prefs()["design"] == "swiss"
+    click(".brand")
+    assert js("document.querySelector('[data-pref=design][aria-pressed=true]').dataset.value") == "swiss"
+    click("[data-pref=theme][data-value=light]")
+    click("[data-pref=design][data-value=still]")
+    saved = mw.addonManager.getConfig("betteranki")
+    assert saved["design"] == "still" and saved["theme"] == "light"
+    assert js("getComputedStyle(document.querySelector('#swiss')).backgroundColor") == "rgb(250, 250, 250)"
+    shot("still-settings")
+    click("[data-category=Study]")
+    click("[data-toggle-pref=showFacts]")
+    click("[data-toggle-pref=showXP]")
+    click("[data-close-settings]")
+    assert js("!!document.querySelector('.funFact') && !!document.querySelector('.xpPanel')")
+    mw.pm.profile["betterankiRecent"] = [
+        str(mw.col.decks.id(name))
+        for name in ("Languages::Portuguese", "Languages", "Knowledge Base::Linear Algebra", "Knowledge Base::Economics")
+    ]
+    mw.pm.save()
+    addon.refresh()
+    pump(400)
+    click(".row .twisty")
+    for target, selector in (("Add", ".editor"), ("Browse", ".cardList [data-card]"),
+                             ("Stats", ".details .forecast"), ("Decks", ".decktable")):
+        click(f".tabs [data-view={target}]", wait=500)
+        assert js(f"!!document.querySelector('[data-design=still] {selector}')")
+        if target == "Decks":
+            # Verify Today/date sits visibly to the left of Due/New/Learning counts.
+            today_geom = js("""(() => {
+                const date = document.querySelector('.today > div:first-child').getBoundingClientRect();
+                const counts = document.querySelector('.today .counts').getBoundingClientRect();
+                const items = [...document.querySelectorAll('.recent .go')].map(el => el.getBoundingClientRect());
+                return { dateW: date.width, dateRight: date.right, countsLeft: counts.left, itemCount: items.length };
+            })()""")
+            assert today_geom["dateW"] > 80 and today_geom["dateRight"] <= today_geom["countsLeft"] + 2, today_geom
+            assert today_geom["itemCount"] >= 4, today_geom
+        shot("still-" + target.lower())
+        mw.resize(390, 750)
+        pump(250)
+        assert js("document.querySelector('.screen').scrollWidth <= document.querySelector('.screen').clientWidth"), target
+        mw.resize(1280, 860)
+        pump(250)
+    click("[data-start=auto]", wait=1200)
+    card = mw.reviewer.card
+    assert js("document.querySelector('#swiss').dataset.design", mw.toolbarWeb) == "still"
+    assert js("getComputedStyle(document.querySelector('#ansbut')).borderRadius", mw.bottomWeb) == "999px"
+    top = js("document.querySelector('[data-ba-prompt]').getBoundingClientRect().top", mw.web)
+    shot("still-question")
+    click("#ansbut", mw.bottomWeb, wait=500)
+    assert js("document.querySelector('[data-ba-prompt]').getBoundingClientRect().top", mw.web) == top
+    assert js("!!document.querySelector('[data-ba-prompt] + #answer') && scrollY === 0", mw.web)
+    assert js("document.querySelectorAll('button[data-ease]').length", mw.bottomWeb) == 4
+    shot("still-answer")
+    click(".brand", mw.toolbarWeb, wait=650)
+    click("#passFail")
+    click("#showPet")
+    click("[data-category=General]")
+    click("[data-pref=theme][data-value=dark]")
+    click("[data-close-settings]", wait=800)
+    assert mw.reviewer.card is card and mw.reviewer.state == "answer"
+    assert js("getComputedStyle(document.body).backgroundColor", mw.web) == "rgb(24, 24, 24)"
+    assert js(f"[...{REVIEW_ROOT}.querySelectorAll('[data-ease]')].map(b => b.dataset.ease)", mw.web) == ["1", "3"]
+    good = f"{REVIEW_ROOT}.querySelector('[data-ease=\"3\"]')"
+    assert js(f"getComputedStyle({good}).backgroundColor", mw.web) == "rgb(218, 218, 218)"
+    shot("still-pass-fail")
+    click(".brand", mw.toolbarWeb, wait=650)
+    click("[data-category=General]")
+    click("[data-pref=design][data-value=swiss]")
+    click("[data-close-settings]", wait=600)
+    assert mw.reviewer.card is card and mw.reviewer.state == "answer"
+    assert not js("!!document.querySelector('[data-ba-prompt]')", mw.web)
+    assert js(f"getComputedStyle({good}).borderRadius", mw.web) == "5px"
+    saved = mw.addonManager.getConfig("betteranki")
+    assert saved["design"] == "swiss" and saved["theme"] == "dark"
+    assert all(saved[k] for k in ("passFail", "showPet", "showFacts", "showXP", "petSpeech"))
+    click("#ba-trail button", mw.web, wait=750)
+    click(".brand")
+    click("[data-pref=design][data-value=still]")
+    click("[data-close-settings]")
+    empty = mw.col.decks.id("Empty")
+    addon.study(str(empty), lambda: None)
+    pump(1200)
+    assert js("!!document.querySelector('[data-ba-design=still] #ba-decks')", mw.web)
+    shot("still-finished")
+    click(".brand", mw.toolbarWeb, wait=600)
+    click("[data-category=General]")
+    click("[data-pref=theme][data-value=light]")
+    click("[data-close-settings]", wait=600)
+    for web in (mw.web, mw.bottomWeb):
+        assert js("getComputedStyle(document.body).backgroundColor", web) == "rgb(250, 250, 250)"
+    print("Theme checks passed")
+
+
+def check_native_theme(addon):
+    from aqt.browser import Browser
+    from aqt.stats import NewDeckStats
+    from aqt.qt import QMenu, Qt
+
+    # Switch from Swiss to Native via Settings UI while on Decks.
+    click(".brand")
+    assert js("document.querySelector('[data-pref=design][data-value=native]')?.textContent.includes('Native')")
+    click("[data-pref=design][data-value=native]", wait=500)
+    assert addon.is_native()
+    assert js("!document.querySelector('[data-pref=accent]')")
+    assert mw.addonManager.getConfig("betteranki")["design"] == "native"
+    # Settings stays open transparently over Anki's native DeckBrowser.
+    assert js("document.querySelector('#preferences').open && document.querySelector('#swiss').classList.contains('nativeStudy')")
+    assert mw.web.isVisible() and mw.bottomWeb.isVisible()
+    shot("native-settings")
+    # Enable all extra features so we can verify every single one on native pages.
+    click("[data-category=Study]")
+    for key in ("showXP", "showFacts", "showPinned", "passFail", "showPet"):
+        click(f"[data-toggle-pref={key}]", wait=120)
+    click("[data-pref=petPages][data-value=all]", wait=120)
+    click("[data-close-settings]", wait=500)
+    assert addon.native_host.isVisible()
+    assert not view.isVisible()
+    assert not js("document.querySelector('#preferences')?.open")
+    assert js("!!document.querySelector('.ba-native-settings-link')", mw.toolbarWeb)
+    assert js("!!document.querySelector('a.deck')", mw.web)
+    # "Studied ... today" sits under the heatmap on native DeckBrowser.
+    assert js("!!document.getElementById('studiedToday')", mw.web)
+    assert js("""(() => {
+        const slot = document.getElementById('ba-native-bottom-slot');
+        const studied = document.getElementById('studiedToday');
+        return !!slot && !!studied && (slot.compareDocumentPosition(studied) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    })()""", mw.web)
+    # Native Settings link keeps transparent background on hover and shifts text/icon grayer.
+    hover_css = js("""(() => {
+        const sheets = [...document.styleSheets];
+        const rules = sheets.flatMap(s => { try { return [...s.cssRules]; } catch { return []; } });
+        const hover = rules.find(r => r.selectorText?.includes('.ba-native-settings-link:hover'));
+        return hover ? { bg: hover.style.background || hover.style.backgroundColor, color: hover.style.color } : null;
+    })()""", mw.toolbarWeb)
+    assert hover_css and hover_css["bg"] == "transparent" and hover_css["color"], hover_css
+
+    # Pin a deck (as deck options menu does) and ensure it shows on native DeckBrowser.
+    py_did = str(mw.col.decks.id("Knowledge Base::SWE::Python"))
+    menu = QMenu()
+    addon.style_deck_menu(menu, int(py_did))
+    assert any(a.text() == "Pin" for a in menu.actions())
+    assert menu.styleSheet() == ""
+    addon.set_pin(py_did, True)
+    pump(500)
+    # Seed a recent deck and ensure DeckBrowser shows Pinned, Recent, XP, Daily challenge, Fun fact.
+    mw.pm.profile["betterankiRecent"] = [py_did]
+    mw.pm.save()
+    addon.refresh()
+    pump(600)
+    assert js("!!document.querySelector('#ba-native-top-slot .ba-native-chip')", mw.web)
+    assert js("document.querySelector('#ba-native-top-slot').textContent.includes('Pinned')", mw.web)
+    assert js("document.querySelector('#ba-native-top-slot').textContent.includes('Recent')", mw.web)
+    assert js("!!document.querySelector('.ba-native-xp-btn[data-xp]')", mw.web)
+    assert js("!!document.querySelector('.ba-native-xp-btn[data-challenges]')", mw.web)
+    assert js("!!document.querySelector('#ba-native-top-slot .ba-native-fact p')", mw.web)
+    assert js("!!document.querySelector('#ba-native-bottom-slot .ba-native-heat')", mw.web)
+    assert js("!!document.querySelector('#ba-native-bottom-slot [data-ba-stats]')", mw.web)
+    # Fun fact sits above the native deck table, and every card shares the exact same width.
+    geom = js("""(() => {
+        const recent = document.querySelector('#ba-native-top-slot .ba-native-card').getBoundingClientRect();
+        const fact = document.querySelector('#ba-native-top-slot .ba-native-fact').getBoundingClientRect();
+        const table = document.querySelector('table:has(tr.deck)').getBoundingClientRect();
+        const xp = document.querySelector('#ba-native-bottom-slot .ba-native-xp').getBoundingClientRect();
+        const heat = document.querySelector('#ba-native-bottom-slot .ba-native-activity').closest('.ba-native-card').getBoundingClientRect();
+        return {
+            factAboveDeck: fact.bottom <= table.top + 1,
+            studiedBelowHeat: document.getElementById('studiedToday').getBoundingClientRect().top >= heat.bottom - 1,
+            statsLinkStyle: (() => {
+                const s = getComputedStyle(document.querySelector('[data-ba-stats]'));
+                return { weight: s.fontWeight, border: s.borderTopWidth, shadow: s.boxShadow };
+            })(),
+            widths: [recent.width, fact.width, table.width, xp.width, heat.width].map(Math.round),
+            lefts: [recent.left, fact.left, table.left, xp.left, heat.left].map(Math.round)
+        };
+    })()""", mw.web)
+    assert geom["factAboveDeck"], geom
+    assert geom["studiedBelowHeat"], geom
+    assert geom["statsLinkStyle"] == {"weight": "400", "border": "0px", "shadow": "none"}, geom
+    assert max(geom["widths"]) - min(geom["widths"]) <= 2, geom
+    assert max(geom["lefts"]) - min(geom["lefts"]) <= 2, geom
+    assert geom["widths"][0] >= 700, geom
+    shot("native-decks")
+
+    # XP breakdown & Daily challenges dialogs + Fun fact refresh on native DeckBrowser.
+    click(".ba-native-xp-btn[data-xp]", mw.web, wait=250)
+    assert js("!!document.querySelector('dialog#popup[open] .xpBreakdown')", mw.web)
+    click("dialog#popup [data-dismiss]", mw.web, wait=150)
+    click(".ba-native-xp-btn[data-challenges]", mw.web, wait=350)
+    assert js("!!document.querySelector('dialog#popup[open] .challengeList')", mw.web)
+    click("dialog#popup [data-dismiss]", mw.web, wait=150)
+    fact_before = js("document.querySelector('.ba-native-fact p').textContent", mw.web)
+    click(".ba-native-fact-refresh", mw.web, wait=150)
+    assert js("document.querySelector('.ba-native-fact p').textContent", mw.web) != fact_before
+
+    # Open native Overview via pinned chip and verify the single unified card.
+    click("[data-ba-deck]", mw.web, wait=700)
+    assert mw.state == "overview"
+    assert js("!!document.querySelector('#ba-native-overview-slot #study')", mw.web)
+    assert js("document.getElementById('ba-native-overview-orig')?.hidden === true", mw.web)
+    assert js("!!document.querySelector('.ba-native-overview .ba-native-due-row')", mw.web)
+    assert js("!!document.querySelector('.ba-native-overview .ba-native-mix-bar')", mw.web)
+    assert js("!!document.querySelector('.ba-native-overview .ba-native-heat')", mw.web)
+    assert js("document.querySelector('.ba-native-overview').textContent.includes('Due today')", mw.web)
+    assert js("document.querySelector('.ba-native-overview').textContent.includes('All cards')", mw.web)
+    assert js("document.querySelector('.ba-native-overview').textContent.includes('Retention')", mw.web)
+    assert js("document.querySelector('.ba-native-overview').textContent.includes('Toughest cards')", mw.web)
+    assert js("document.querySelector('.ba-native-overview').textContent.includes('Finished today')", mw.web)
+    # Verify native Overview opens preloaded (via open:<did> on native deck row) with zero empty frame.
+    mw.moveToState("deckBrowser")
+    pump(500)
+    assert js("!!document.querySelector('a.deck')", mw.web)
+    if os.getenv("BA_TEST_NATIVE"):
+        # Sample the deck content and footer together, excluding the moving pet.
+        def deck_frame():
+            frame = mw.grab().toImage().scaled(480, 320)
+            return frame.copy(130, 24, 220, 100), frame.copy(130, 304, 220, 16)
+
+        frames = [deck_frame()]
+        mw.web.eval("document.querySelector('a.deck').click()")
+        for _ in range(45):
+            pump(10)
+            frame = deck_frame()
+            if frame != frames[-1]:
+                frames.append(frame)
+        assert len(frames) == 2 and all(a != b for a, b in zip(*frames)), len(frames)
+    else:
+        js("document.querySelector('a.deck').click()", mw.web)
+        pump(50)
+    for _ in range(30):
+        if mw.state == "overview" and js("!!document.getElementById('ba-native-overview-slot')", mw.web):
+            break
+        pump(30)
+    assert mw.state == "overview"
+    assert js("!!window.__baNativeInit?.overview", mw.web)
+    assert js("!!document.querySelector('#ba-native-overview-slot .ba-native-overview #study')", mw.web)
+    # Re-opening Overview repeatedly and refreshing directly must always render the card.
+    mw.moveToState("deckBrowser")
+    pump(500)
+    lang_did = str(mw.col.decks.id("Languages::Italian"))
+    click(f'[data-ba-deck="{lang_did}"]', mw.web, wait=700) if js(f'!!document.querySelector(\'[data-ba-deck="{lang_did}"]\')', mw.web) else (mw.col.decks.select(int(lang_did)), mw.moveToState("overview"), pump(700))
+    assert js("!!document.querySelector('#ba-native-overview-slot #study')", mw.web)
+    mw.overview.refresh()
+    pump(700)
+    assert js("!!document.querySelector('#ba-native-overview-slot #study')", mw.web)
+    # Verify Due today vs All cards with a realistic mixed deck and capture screenshot.
+    mix_did = mw.col.decks.id("Mixed Deck")
+    for i in range(18):
+        note = mw.col.new_note(mw.col.models.current())
+        note.fields[:2] = [f"Mixed question {i}", f"Mixed answer {i}"]
+        mw.col.add_note(note, mix_did)
+    mix_cards = mw.col.find_cards('deck:"Mixed Deck"')
+    for idx, cid in enumerate(mix_cards):
+        c = mw.col.get_card(cid)
+        if idx < 10:
+            c.type, c.queue, c.ivl = 2, 2, 10
+            c.due = mw.col.sched.today + (idx % 3)  # 4 due today, 6 future
+        elif idx < 12:
+            c.type, c.queue, c.due = 1, 1, int(time.time()) - 60  # 2 learning due
+        mw.col.update_card(c)
+    mw.col.decks.select(mix_did)
+    mw.overview.refresh()
+    pump(800)
+    due_vals = js("[...document.querySelectorAll('.ba-native-due-item strong')].map(el => el.textContent.trim())", mw.web)
+    all_vals = js("[...document.querySelectorAll('.ba-native-mix-item small')].map(el => el.textContent.trim())", mw.web)
+    orig_vals = js("['new-count','learn-count','review-count'].map(c => document.querySelector('#ba-native-overview-orig .' + c)?.textContent.trim() || '0')", mw.web)
+    assert due_vals == orig_vals == ["6", "2", "4"], (due_vals, orig_vals)
+    assert all_vals == ["6", "2", "10"], all_vals
+    assert js("document.querySelector('.ba-native-mix-head small')?.textContent.includes('18')", mw.web)
+    shot("native-overview-unified")
+    # Return to Python deck for the rest of the checks.
+    mw.col.decks.select(int(py_did))
+    mw.overview.refresh()
+    pump(700)
+    shot("native-overview")
+
+    # Study Now -> Native Reviewer with Pass/Fail and Study pet using native-styled bar.
+    click("#study", mw.web, wait=900)
+    assert mw.state == "review"
+    assert js("document.getElementById('ba-review-style')?.media === 'not all'", mw.web)
+    assert js("document.getElementById('ba-trail')?.hidden === true", mw.web)
+    assert js("!!document.getElementById('ba-review-bar')", mw.web)
+    assert js("!!document.querySelector('[data-ba-pet]')", mw.web)
+    js(f"{REVIEW_ROOT}.querySelector('#ansbut').click()", mw.web)
+    pump(500)
+    assert mw.reviewer.state == "answer"
+    assert js(f"[...{REVIEW_ROOT}.querySelectorAll('[data-ease]')].map(b => b.dataset.ease)", mw.web) == ["1", "3"]
+    assert js(f"[...{REVIEW_ROOT}.querySelectorAll('[data-ease]')].map(b => b.firstChild.nodeValue)", mw.web) == ["Fail", "Pass"]
+    card = mw.reviewer.card
+    shot("native-review")
+
+    # Live switch Native -> Swiss -> Native mid-answer without losing the card.
+    click(".ba-native-settings-link", mw.toolbarWeb, wait=600)
+    click("[data-category=General]")
+    click("[data-pref=design][data-value=swiss]", wait=400)
+    assert not addon.is_native()
+    assert js("document.getElementById('ba-review-style')?.media === 'all'", mw.web)
+    assert js("document.getElementById('ba-trail')?.hidden === false", mw.web)
+    click("[data-pref=design][data-value=native]", wait=400)
+    assert addon.is_native()
+    assert js("document.getElementById('ba-review-style')?.media === 'not all'", mw.web)
+    assert js("document.getElementById('ba-trail')?.hidden === true", mw.web)
+    click("[data-close-settings]", wait=500)
+    assert not view.isVisible()
+    assert mw.reviewer.card is card and mw.reviewer.state == "answer"
+
+    # Toggle hideStudyNav and confirm subtle native gear appears.
+    click(".ba-native-settings-link", mw.toolbarWeb, wait=600)
+    click("[data-category=Study]")
+    click("[data-toggle-pref=hideStudyNav]", wait=200)
+    click("[data-close-settings]", wait=400)
+    assert not mw.toolbarWeb.isVisible()
+    assert js("!!document.getElementById('ba-native-gear')", mw.web)
+    click("#ba-native-gear", mw.web, wait=500)
+    click("[data-toggle-pref=hideStudyNav]", wait=200)
+    click("[data-close-settings]", wait=400)
+    assert mw.toolbarWeb.isVisible()
+
+    # Check native Stats dialog opens with Anki + BetterAnki tabs and MCP usage chart.
+    addon.mcp.configure("server", True)
+    addon.go("Stats")
+    pump(600)
+    stats_dlg = next(w for w in app.topLevelWidgets() if isinstance(w, NewDeckStats) and w.isVisible())
+    tabs = stats_dlg._ba_tabs
+    assert tabs.count() == 2 and tabs.tabText(0) == "Anki" and tabs.tabText(1) == "BetterAnki"
+    tabs.setCurrentIndex(1)
+    pump(900)
+    ba_stats = stats_dlg._ba_web
+    assert js("!!document.querySelector('.details .forecast')", ba_stats)
+    assert js("!!document.querySelector('.details .xpPanel')", ba_stats)
+    assert js("!!document.querySelector('.details .mcpUsage')", ba_stats)
+    if folder := os.environ.get("BETTERANKI_SHOTS"):
+        stats_dlg.grab().save(str(Path(folder) / "native-stats.png"))
+    stats_dlg.reject()
+    addon.mcp.configure("server", False)
+    pump(200)
+
+    # Check native Browser opens with Pinned, Recent and Card checks in sidebar + Pin menu.
+    from aqt.browser import SidebarStage
+    addon.go("Browse")
+    pump(600)
+    browser_dlg = next(w for w in app.topLevelWidgets() if isinstance(w, Browser) and w.isVisible())
+    sidebar = browser_dlg.sidebar
+    model = sidebar.model()
+    top_names = [model.item_for_index(model.index(i, 0)).name for i in range(model.rowCount())]
+    assert "Pinned" in top_names, top_names
+    assert "Recent" in top_names, top_names
+    assert "Card checks" in top_names, top_names
+    # Verify card check search expansion works.
+    from aqt.browser.table import SearchContext
+    ctx = SearchContext(search="ba-check:toughest ba-check:duplicates ba-check:inconsistencies", browser=browser_dlg, order=False, reverse=False)
+    addon.native_browser_search(ctx)
+    assert "ba-check:" not in ctx.search and "cid:" in ctx.search and "nid:" in ctx.search, ctx.search
+    # Verify Pin/Unpin action in Browser sidebar context menu for a tag item.
+    from aqt.browser import SidebarItem, SidebarItemType
+    from aqt.qt import QModelIndex
+    tag_item = SidebarItem("sample-tag", "icons:tag-outline.svg", item_type=SidebarItemType.TAG)
+    tag_item.full_name = "sample-tag"
+    ctx_menu = QMenu()
+    addon.native_browser_sidebar_menu(sidebar, ctx_menu, tag_item, QModelIndex())
+    pin_action = next(a for a in ctx_menu.actions() if a.text() == "Pin")
+    pin_action.trigger()
+    assert any(p.get("id") == "sample-tag" for p in mw.pm.profile.get("betterankiBrowserPins", []))
+    ctx_menu2 = QMenu()
+    addon.native_browser_sidebar_menu(sidebar, ctx_menu2, tag_item, QModelIndex())
+    unpin_action = next(a for a in ctx_menu2.actions() if a.text() == "Unpin")
+    unpin_action.trigger()
+    assert not any(p.get("id") == "sample-tag" for p in mw.pm.profile.get("betterankiBrowserPins", []))
+    if folder := os.environ.get("BETTERANKI_SHOTS"):
+        browser_dlg.grab().save(str(Path(folder) / "native-browser.png"))
+    browser_dlg.close()
+    pump(200)
+
+    # Verify native Add Cards dialog opens cleanly.
+    from aqt.addcards import AddCards
+    addon.go("Add")
+    pump(400)
+    add_dlg = next(w for w in app.topLevelWidgets() if isinstance(w, AddCards) and w.isVisible())
+    add_dlg.close()
+    pump(200)
+
+    # Verify native /congrats page stays native (no Swiss #ba-decks).
+    empty = mw.col.decks.id("NativeEmpty")
+    mw.col.decks.select(empty)
+    mw.moveToState("overview")
+    pump(700)
+    assert js("!!document.querySelector('.congrats')", mw.web)
+    assert not js("!!document.getElementById('ba-decks')", mw.web)
+    shot("native-finished")
+
+    # Verify Color mode (light / dark / system) syncs with Anki's actual theme in Native mode.
+    from aqt.theme import Theme, theme_manager
+    mw.moveToState("deckBrowser")
+    pump(400)
+    click(".ba-native-settings-link", mw.toolbarWeb, wait=500)
+    click("[data-category=General]")
+    click("[data-pref=theme][data-value=dark]", wait=500)
+    assert mw.pm.theme() == Theme.DARK and theme_manager.night_mode is True
+    assert js("document.documentElement.classList.contains('night-mode')", mw.web)
+    assert js("document.documentElement.classList.contains('night-mode')", mw.toolbarWeb)
+    assert js("document.documentElement.dataset.ba === 'dark'", mw.web)
+    assert js("document.documentElement.dataset.ba === 'dark'", mw.toolbarWeb)
+    click("[data-close-settings]", wait=400)
+    shot("native-decks-dark")
+    click(".ba-native-settings-link", mw.toolbarWeb, wait=500)
+    click("[data-pref=theme][data-value=light]", wait=500)
+    assert mw.pm.theme() == Theme.LIGHT and theme_manager.night_mode is False
+    assert js("!document.documentElement.classList.contains('night-mode')", mw.web)
+    assert js("!document.documentElement.classList.contains('night-mode')", mw.toolbarWeb)
+    assert js("document.documentElement.dataset.ba === 'light'", mw.web)
+    assert js("document.documentElement.dataset.ba === 'light'", mw.toolbarWeb)
+    click("[data-close-settings]", wait=400)
+    shot("native-decks-light")
+    click(".ba-native-settings-link", mw.toolbarWeb, wait=500)
+    click("[data-pref=theme][data-value=system]", wait=400)
+    assert mw.pm.theme() == Theme.FOLLOW_SYSTEM
+    click("[data-close-settings]", wait=300)
+
+    # Verify showDeckOverview=False skips overview when clicking deck on DeckBrowser.
+    mw.moveToState("deckBrowser")
+    pump(400)
+    addon.conf["showDeckOverview"] = False
+    mw.addonManager.writeConfig("betteranki", addon.conf)
+    addon.appearance()
+    pump(300)
+    click(f'[data-ba-deck="{py_did}"]', mw.web, wait=700)
+    assert mw.state == "review"
+    addon.conf["showDeckOverview"] = True
+    mw.addonManager.writeConfig("betteranki", addon.conf)
+
+    # Verify switching Native -> Swiss/Still and back and forth on DeckBrowser
+    # never leaves a blank screen, unclickable dialog, or stuck pet.
+    mw.moveToState("deckBrowser")
+    pump(500)
+    # 1) Opened from Native: Native -> Swiss -> Still -> Native -> Swiss -> Close
+    click(".ba-native-settings-link", mw.toolbarWeb, wait=500)
+    assert js("!!document.querySelector('#preferences')?.open")
+    click("[data-pref=design][data-value=swiss]", wait=400)
+    assert not addon.is_native()
+    assert not addon.native_host.isVisible()
+    assert js("!document.querySelector('#swiss').classList.contains('nativeStudy')")
+    assert js("!!document.querySelector('.screen .decktable') && !!document.querySelector('.nav')")
+    click("[data-pref=design][data-value=still]", wait=300)
+    assert js("document.querySelector('#swiss').dataset.design === 'still'")
+    assert js("!!document.querySelector('.screen .decktable')")
+    click("[data-pref=design][data-value=native]", wait=400)
+    assert addon.is_native() and addon.native_host.isVisible()
+    assert js("document.querySelector('#swiss').classList.contains('nativeStudy')")
+    click("[data-pref=design][data-value=swiss]", wait=400)
+    assert not addon.is_native() and not addon.native_host.isVisible()
+    assert js("!document.querySelector('#swiss').classList.contains('nativeStudy')")
+    assert js("!!document.querySelector('.screen .decktable')")
+    click("[data-close-settings]", wait=400)
+    assert not js("!!document.querySelector('#preferences')?.open")
+    assert view.isVisible() and not addon.native_host.isVisible()
+    assert not view.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    assert js("getComputedStyle(document.querySelector('#swiss')).backgroundColor !== 'rgba(0, 0, 0, 0)'")
+    assert js("!!document.querySelector('.screen .decktable') && !!document.querySelector('[data-ba-pet]')")
+
+    # 2) Opened from Swiss: Swiss -> Native -> Swiss -> Close
+    click(".brand", wait=400)
+    assert js("!!document.querySelector('#preferences')?.open")
+    click("[data-pref=design][data-value=native]", wait=400)
+    assert addon.is_native() and addon.native_host.isVisible()
+    assert js("document.querySelector('#swiss').classList.contains('nativeStudy')")
+    click("[data-pref=design][data-value=still]", wait=400)
+    assert not addon.is_native() and not addon.native_host.isVisible()
+    assert js("!document.querySelector('#swiss').classList.contains('nativeStudy')")
+    assert js("!!document.querySelector('.screen .decktable')")
+    click("[data-close-settings]", wait=400)
+    assert not js("!!document.querySelector('#preferences')?.open")
+    assert view.isVisible() and not addon.native_host.isVisible()
+    assert js("!document.querySelector('#swiss').classList.contains('nativeStudy')")
+    assert js("!!document.querySelector('.screen .decktable')")
+
+    # 3) Opened from Swiss -> Native -> Close (returns cleanly to Native DeckBrowser)
+    click(".brand", wait=400)
+    click("[data-pref=design][data-value=native]", wait=400)
+    click("[data-close-settings]", wait=400)
+    assert not js("!!document.querySelector('#preferences')?.open")
+    assert not view.isVisible() and addon.native_host.isVisible()
+    assert js("!!document.querySelector('a.deck')", mw.web)
+    # "Studied ... today" sits under the heatmap on native DeckBrowser.
+    assert js("!!document.getElementById('studiedToday')", mw.web)
+    assert js("""(() => {
+        const slot = document.getElementById('ba-native-bottom-slot');
+        const studied = document.getElementById('studiedToday');
+        return !!slot && !!studied && (slot.compareDocumentPosition(studied) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    })()""", mw.web)
+    # Native Settings link keeps transparent background on hover and shifts text/icon grayer.
+    hover_css = js("""(() => {
+        const sheets = [...document.styleSheets];
+        const rules = sheets.flatMap(s => { try { return [...s.cssRules]; } catch { return []; } });
+        const hover = rules.find(r => r.selectorText?.includes('.ba-native-settings-link:hover'));
+        return hover ? { bg: hover.style.background || hover.style.backgroundColor, color: hover.style.color } : null;
+    })()""", mw.toolbarWeb)
+    assert hover_css and hover_css["bg"] == "transparent" and hover_css["color"], hover_css
+
+    # 4) Native -> Still -> Close (confirm still works and elements stay interactive)
+    click(".ba-native-settings-link", mw.toolbarWeb, wait=500)
+    click("[data-pref=design][data-value=still]", wait=400)
+    click("[data-close-settings]", wait=400)
+    assert not js("!!document.querySelector('#preferences')?.open")
+    assert view.isVisible() and not addon.native_host.isVisible()
+    click("[data-view=Stats]", wait=500)
+    assert js("!!document.querySelector('.details')")
+    click("[data-view=Decks]", wait=400)
+    assert js("!!document.querySelector('.screen .decktable')")
+
+    # 5) Back on /congrats: Native -> Swiss -> Native must not leak #ba-decks
+    mw.col.decks.select(empty)
+    mw.moveToState("overview")
+    pump(700)
+    click(".brand", mw.toolbarWeb, wait=500)
+    click("[data-pref=design][data-value=native]", wait=700)
+    click("[data-close-settings]", wait=500)
+    assert js("!!document.querySelector('.congrats')", mw.web)
+    assert not js("!!document.getElementById('ba-decks')", mw.web)
+    assert not mw.web.page().scripts().find("betteranki-finished")
+    # Also verify Native -> Swiss -> Native while staying on /congrats.
+    click(".ba-native-settings-link", mw.toolbarWeb, wait=500)
+    click("[data-pref=design][data-value=swiss]", wait=700)
+    click("[data-pref=design][data-value=native]", wait=700)
+    click("[data-close-settings]", wait=500)
+    assert js("!!document.querySelector('.congrats')", mw.web)
+    assert not js("!!document.getElementById('ba-decks')", mw.web)
+    assert not mw.web.page().scripts().find("betteranki-finished")
+    print("Native theme checks passed")
+
+
 def check():
     global view
     pump(1500)
@@ -1854,6 +2554,10 @@ def check():
     pump(600)
     assert js("document.querySelectorAll('.row.parent').length") == 2, js("document.body.innerText")
     assert js("!!document.querySelector('.brand')", mw.toolbarWeb)
+    if os.getenv("BA_TEST_THEMES"):
+        return check_themes(addon)
+    if os.getenv("BA_TEST_NATIVE_THEME"):
+        return check_native_theme(addon)
     if os.getenv("BA_TEST_DECK_SYNC"):
         assert endpoint
         mw.pm.profile.update(syncKey=auth.hkey, customSyncUrl=endpoint, syncMedia=False)
@@ -1903,7 +2607,9 @@ def check():
         return check_study_keys(addon)
     if os.getenv("BA_TEST_FINISHED_BACK"):
         return check_finished_back(addon)
-    if os.getenv("BA_TEST_FINDER"):
+    if os.getenv("BA_TEST_MOTION"):
+        return check_motion(addon)
+    if os.getenv("BA_TEST_FINDER") or os.getenv("BA_TEST_NATIVE_FINDER"):
         return check_finder(addon)
     if os.getenv("BA_TEST_PETS"):
         return check_pets(addon)
@@ -2298,7 +3004,7 @@ def check():
     pump(80)
     assert js("document.querySelector('#message')?.textContent.length > 0")
     js("document.querySelector('#preferences .infoButton').dispatchEvent(new PointerEvent('pointerover',{bubbles:true}))")
-    pump(260)
+    pump(310)
     assert js("!!document.querySelector('#dayTooltip.infoTip')")
     click("[data-value=match]")
     assert not mw.app.windowIcon().pixmap(128, 128).isNull()
@@ -2822,7 +3528,7 @@ def check():
         deck.querySelector('span').dispatchEvent(new PointerEvent('pointerover', {bubbles:true}));
         return !document.querySelector('#dayTooltip.deckTip');
     })()""")
-    pump(330)
+    pump(380)
     assert js("!document.querySelector('#dayTooltip.deckTip')")
     pump(220)
     assert js("""(() => {
