@@ -226,6 +226,9 @@ function drawReview(reveal = false) {
   $(".nav").hidden = prefs.hideStudyNav;
   dismissLookupMenu();
   session.revealed = reveal;
+  const isNative = prefs.design === "native";
+  $("#swiss").classList.toggle("nativeWebReview", isNative);
+  $("#swiss").classList.remove("ba-native-stats-app");
   surface.innerHTML = '<section class="webReview"><div class="webTrail"><button data-exit></button><span></span></div><article></article><div class="webAnswers"></div></section>';
   $("[data-exit]").innerHTML = ic("left") + t("Decks");
   const trail = $(".webTrail span");
@@ -234,8 +237,11 @@ function drawReview(reveal = false) {
   trail.textContent = leafName.length > 20 ? leafName.slice(0, 20) + "…" : leafName;
   trail.dataset.deckTip = deckName;
   trail.tabIndex = 0;
-  if (prefs.hideStudyNav) trail.insertAdjacentHTML("afterend",
-    `<button data-view="Settings" aria-label="${t("Settings")}">${ic("settings")}</button>`);
+  if (prefs.hideStudyNav) {
+    trail.insertAdjacentHTML("afterend", isNative
+      ? `<button id="ba-native-gear" type="button" data-view="Settings" aria-label="${esc(t("Settings"))}">${nativeGearSvg}</button>`
+      : `<button data-view="Settings" aria-label="${t("Settings")}">${ic("settings")}</button>`);
+  }
   const article = $(".webReview article");
   const controls = $(".webAnswers");
   if (!card) {
@@ -252,11 +258,24 @@ function drawReview(reveal = false) {
   front.className = "webPrompt";
   front.append(previewTree(card.fields[0]));
   article.append(front);
-  if (reveal) article.append(document.createElement("hr"), previewTree(card.fields[1]));
+  if (reveal) {
+    const hr = document.createElement("hr");
+    if (isNative) hr.id = "answer";
+    article.append(hr, previewTree(card.fields[1]));
+  }
   controls.dataset.remaining = prefs.showRemaining;
-  const counts = countStates(session.queue, ["New", "Learning", "Review"]);
-  controls.innerHTML = '<span class="webRemaining">' + counts.join(" · ") + '</span>';
-  if (!reveal) controls.innerHTML += '<button data-reveal>' + t("Show answer") + '</button>';
+  if (isNative) controls.classList.add("ba-native-bottom");
+  const states = ["New", "Learning", "Review"];
+  const counts = countStates(session.queue, states);
+  if (isNative) {
+    const stateClasses = ["is-new", "is-learn", "is-review"];
+    controls.innerHTML = '<span id="ba-counts" class="webRemaining">' +
+      counts.map((n, i) => `<b class="${stateClasses[i]}${card.state === states[i] ? " current" : ""}">${fmt(n)}</b>`).join(" · ") +
+      '</span>';
+  } else {
+    controls.innerHTML = '<span class="webRemaining">' + counts.join(" · ") + '</span>';
+  }
+  if (!reveal) controls.innerHTML += '<button data-reveal id="ansbut">' + t("Show answer") + '</button>';
   else intervals(card).forEach((ms, index) => {
     const label = reviewRatings()[index];
     if (!label) return;
@@ -264,7 +283,9 @@ function drawReview(reveal = false) {
     const button = document.createElement("button");
     button.dataset.rating = index;
     button.dataset.info = prefs.keys[answerActions[index]].map(keyLabel).join(" / ");
-    button.innerHTML = label + "<small>" + interval + "</small>";
+    button.innerHTML = isNative
+      ? `<span class="nobold">${interval}</span>${label}`
+      : label + "<small>" + interval + "</small>";
     controls.append(button);
   });
   companion.review(true);
@@ -294,6 +315,7 @@ function exitReview() {
   companion.review(false);
   dismissLookupMenu();
   session = null;
+  $("#swiss").classList.remove("nativeWebReview");
   $(".webReview")?.remove();
   $(".nav").hidden = false;
   window.BA.update(snapshot());
@@ -347,10 +369,11 @@ document.addEventListener("keydown", event => {
 function applyBrowserPreferences() {
   const next = browserPrefs();
   if (session && !$("#preferences")?.open) {
-    const changed = prefs.lang !== next.lang;
+    const changed = prefs.lang !== next.lang || prefs.design !== next.design;
     prefs = next;
     theme();
     companion.refresh();
+    updateNav("Decks", streak, busy);
     if (changed) {
       const start = session.start;
       drawReview(session.revealed);

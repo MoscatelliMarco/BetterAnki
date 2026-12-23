@@ -82,6 +82,15 @@ const demoStrings = {
   "Shortcuts cleared due to conflicts": ["Scorciatoie rimosse per conflitti","Atajos eliminados por conflictos","Raccourcis supprimés pour cause de conflit","Atalhos removidos por conflitos","Wegen Konflikten entfernte Kürzel","Ütközés miatt törölt parancsok","Skróty usunięte z powodu konfliktów"],
   "Selected": ["Selezionati","Seleccionados","Sélectionnés","Selecionados","Ausgewählt","Kiválasztva","Wybrano"],
   "Selected text takes priority when shortcuts match.": ["A parità di scorciatoia ha la precedenza il testo selezionato.","Si los atajos coinciden, se prioriza el texto seleccionado.","Si les raccourcis sont identiques, la sélection est prioritaire.","Se os atalhos forem iguais, a seleção tem prioridade.","Bei gleichen Kürzeln hat der markierte Text Vorrang.","Azonos billentyűparancsnál a kijelölt szöveg élvez elsőbbséget.","Przy identycznych skrótach pierwszeństwo ma zaznaczony tekst."],
+  "Learn": ["Appr.","Apr.","App.","Apr.","Lernen","Tan.","Nauka"],
+  "Studied {n} cards in {time} today ({avg}s/card)": [
+    "Studiate {n} carte in {time} oggi ({avg}s/carta)",
+    "Estudiadas {n} tarjetas en {time} hoy ({avg}s/tarjeta)",
+    "{n} cartes étudiées en {time} aujourd’hui ({avg}s/carte)",
+    "Estudados {n} cartões em {time} hoje ({avg}s/cartão)",
+    "Heute {n} Karten in {time} gelernt ({avg}s/Karte)",
+    "Ma {n} kártyát tanultál {time} alatt ({avg}s/kártya)",
+    "Dziś powtórzono {n} kart w {time} ({avg}s/kartę)"],
   "Demo only · Changes stay in this browser. AnkiWeb sync requires Anki Desktop.": ["Demo · Modifiche salvate nel browser. Per sincronizzare con AnkiWeb serve Anki Desktop.","Demo · Cambios guardados en el navegador. La sincronización con AnkiWeb requiere Anki Desktop.","Démo · Modifications conservées dans le navigateur. La synchronisation AnkiWeb nécessite Anki Desktop.","Demonstração · Alterações salvas no navegador. A sincronização com AnkiWeb requer o Anki Desktop.","Demo · Änderungen bleiben im Browser. Zur Synchronisierung mit AnkiWeb ist Anki Desktop erforderlich.","Bemutató · A módosítások a böngészőben maradnak. Az AnkiWeb szinkronizálásához Anki Desktop szükséges.","Demo · Zmiany pozostają w przeglądarce. Synchronizacja z AnkiWeb wymaga Anki Desktop."]
 };
 function demoText(key) {
