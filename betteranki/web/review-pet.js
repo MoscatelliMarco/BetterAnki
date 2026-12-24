@@ -23,11 +23,20 @@ panel.innerHTML = `<div id="outer"><div id="innertable">
   <div class="stat"><button data-command="more"></button></div>
 </div><div id="ba-counts"></div></div>`;
 const middle = root.getElementById("middle");
+let barTarget = null, barRevision = 0;
+function barFits(target) {
+  return !target || (Math.abs(innerWidth - target[0]) <= 1 && Math.abs(innerHeight - target[1]) <= 1);
+}
 function measureButtons() {
-  if (!bar.isConnected) return;
+  if (!bar.isConnected || bar.style.visibility === "hidden") return;
   const boxes = [...middle.children].map(button => button.getBoundingClientRect());
   if (!boxes[0]?.width) return;
-  window.baPet.buttons(innerWidth, innerHeight - boxes[0].top, boxes.flatMap(r => [r.left,r.right]));
+  const height = innerHeight - boxes[0].top;
+  const edges = boxes.flatMap(r => [r.left,r.right]);
+  window.baPet.buttons(innerWidth, height, edges);
+  if (document.documentElement.hasAttribute("data-ba-settings")) {
+    pycmd("better-pet-bar:" + JSON.stringify({width:innerWidth, height, edges}));
+  }
 }
 new ResizeObserver(measureButtons).observe(bar);
 // A prepared WebView can still report its hidden size when the first
@@ -43,9 +52,13 @@ root.addEventListener("click", event => {
   const button = event.target.closest("button");
   if (button) pycmd(button.dataset.command);
 });
-window.baReviewControls = ({actions,sides,totals,current,remaining}) => {
+window.baReviewControls = ({actions,sides,totals,current,remaining}, target, readyToken) => {
   const mount = !bar.isConnected;
-  if (mount) document.body.append(bar);
+  if (Array.isArray(target) && target.length === 2) barTarget = target;
+  if (mount) {
+    bar.style.visibility = "hidden";
+    document.body.append(bar);
+  }
   panel.dataset.remaining = remaining;
   for (const [i,button] of root.querySelectorAll(".stat button").entries()) {
     button.textContent = sides[i]?.label || "";
@@ -53,8 +66,17 @@ window.baReviewControls = ({actions,sides,totals,current,remaining}) => {
   }
   drawCounts(root.getElementById("ba-counts"), totals, current);
   // Timer ticks must preserve hover, focus and a mouse press in progress.
+  const waiting = bar.style.visibility === "hidden";
   const signature = JSON.stringify(actions);
-  if (!mount && middle.dataset.actions === signature) return;
+  const ack = () => {
+    if (readyToken != null) {
+      requestAnimationFrame(() => requestAnimationFrame(() => pycmd("better-pet-bar-ready:" + readyToken)));
+    }
+  };
+  if (!mount && middle.dataset.actions === signature) {
+    if (!waiting) ack();
+    return;
+  }
   middle.dataset.actions = signature;
   middle.replaceChildren(...actions.map(({ease,label,interval,title}) => {
     const button = document.createElement("button");
@@ -71,9 +93,36 @@ window.baReviewControls = ({actions,sides,totals,current,remaining}) => {
     }
     return button;
   }));
-  measureButtons();
+  if (!waiting) {
+    measureButtons();
+    ack();
+    return;
+  }
+  if (barFits(barTarget)) {
+    bar.style.visibility = "";
+    measureButtons();
+    ack();
+    return;
+  }
+  const rev = ++barRevision;
+  (async () => {
+    for (let frame = 0; frame < 12; frame++) {
+      if (rev !== barRevision || !bar.isConnected) return;
+      if (barFits(barTarget)) break;
+      await new Promise(requestAnimationFrame);
+    }
+    if (rev !== barRevision || !bar.isConnected) return;
+    bar.style.visibility = "";
+    measureButtons();
+    ack();
+  })();
 };
-window.baHideReviewControls = () => bar.remove();
+window.baHideReviewControls = () => {
+  ++barRevision;
+  barTarget = null;
+  bar.style.visibility = "";
+  bar.remove();
+};
 
 // Emphasize a simple front on both sides, without rebuilding a template
 // or moving its answer divider, media, scripts or interactive elements.

@@ -1560,14 +1560,44 @@ def check_pets(addon):
     click("[data-pref=petPages][data-value=other]")
     click("[data-close-settings]")
     assert js("!!" + pet)
-    click('[data-start="auto"]', wait=900)
+    js("window.BA.restorePet({kind:'dog',fraction:.30})")
+    click('[data-start="auto"]', wait=100)
+    for _ in range(30):
+        if js("!!document.querySelector('[data-ba-pet=dog]')", mw.web):
+            break
+        pump(30)
     assert mw.state == "review" and not js("!!" + pet, mw.web)
+    assert js("['dig','run','hop'].includes(document.querySelector('[data-ba-pet=dog]')?.dataset.motion)", mw.web), (
+        addon.pet_overlay, addon.pet_leaving, addon.pending_study,
+        js("({motion:document.querySelector('[data-ba-pet=dog]')?.dataset.motion,scene:window.baPet?.previewState()})", mw.web),
+    )
+    for _ in range(30):
+        if not addon.pet_overlay and not js("!!document.querySelector('[data-ba-pet=dog]')", mw.web):
+            break
+        pump(100)
     assert not addon.pet_overlay and mw.bottomWeb.mask().isEmpty()
     # Enable, resize, and disable the pet in an existing review.
     card = mw.reviewer.card
     click(".brand", mw.toolbarWeb, wait=600)
     assert js("document.querySelector('#showPet').getBoundingClientRect().width > 0")
-    click("[data-pref=petPages][data-value=study]")
+    assert not js("!!document.querySelector('[data-ba-pet]')")
+    assert not addon.pet_overlay
+    # Verify switching other -> study in light mode shows no black stripe across the answer bar.
+    addon.conf.update(theme="light")
+    addon.appearance()
+    pump(200)
+    click("[data-pref=petPages][data-value=study]", wait=50)
+    for step_idx in range(15):
+        img = mw.grab().toImage()
+        scale = img.devicePixelRatio()
+        y = img.height() - round(40 * scale)
+        sample = [img.pixelColor(round(img.width() * f), y) for f in (0.1, 0.25, 0.75, 0.9)]
+        assert all(c.red() + c.green() + c.blue() > 90 for c in sample), (step_idx, [(c.red(), c.green(), c.blue()) for c in sample])
+        if js("!!document.querySelector('#ba-review-bar') && getComputedStyle(document.querySelector('#ba-review-bar')).visibility === 'visible'", mw.web):
+            break
+        pump(30)
+    assert js(f"{REVIEW_ROOT}.querySelector('#ansbut').getBoundingClientRect().top === innerHeight-80", mw.web)
+    assert addon.bar_cover is None or not addon.bar_cover.isVisible()
     click("[data-pref=petSize][data-value=regular]")
     click("[data-pref=showRemaining][data-value=always]")
     click("[data-toggle-pref=hideStudyNav]")
@@ -1618,12 +1648,15 @@ def check_pets(addon):
     })()""")
     click("#showPet")
     assert addon.conf["showPet"] and all(addon.conf[key] == value for key, value in saved_pet.items())
-    click("[data-pref=petPages][data-value=other]")
+    js("window.BA.restorePet({kind:'dog',fraction:.30})")
+    click("[data-pref=petPages][data-value=other]", wait=120)
+    assert addon.pet_overlay
+    assert js("['dig','run','hop'].includes(document.querySelector('[data-ba-pet=dog]')?.dataset.motion)")
     click("[data-pref=petSize][data-value=small]")
     click("[data-toggle-pref=hideStudyNav]")
-    click("[data-close-settings]", wait=500)
+    click("[data-close-settings]", wait=2200)
     assert mw.reviewer.card is card and not addon.pet_overlay
-    assert not js("!!" + pet, mw.web)
+    assert not js("!!document.querySelector('[data-ba-pet]')", mw.web)
     click("#ba-trail button", mw.web, wait=700)
     assert js("!!" + pet)
     # Force a line into the normal flight path, then reveal during the flight.

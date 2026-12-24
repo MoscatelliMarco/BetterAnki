@@ -252,7 +252,7 @@ function openSettings(overlay) {
   dialog.showModal();
   // Let Tab enter the controls without highlighting General on opening Study.
   dialog.focus({preventScroll:true});
-  if (overlay) companion.previewReview(dialog, overlay.petPreview);
+  if (overlay) companion.previewReview(dialog, overlay.petPreview, overlay.studying);
   else companion.settings(category === "Study" ? dialog : null);
   revealCategory(dialog);
 }

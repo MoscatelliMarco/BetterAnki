@@ -660,6 +660,10 @@ window.BA = {
   petSound: petAudio.play,
   petPose: companion.pose,
   petScene: () => companion.previewState(false),
+  petButtons({width, height, edges} = {}) {
+    if (width > 0 && height > 0 && Array.isArray(edges) && edges.every(Number.isFinite))
+      companion.buttons(innerWidth, height, edges.map(edge => edge * innerWidth / width));
+  },
   restorePet: companion.restore,
   studyDeck(id) {
     if (decks.has(id)) study(id);
@@ -780,12 +784,12 @@ window.BA = {
     }
     overlayChanged = false;
   },
-  async prepare({ target, token, petPreview }) {
+  async prepare({ target, token, petPreview, studying }) {
     try {
       if (target === "Settings") {
         $("#swiss").classList.add("nativeStudy");
         if (prefs.design !== "native") category = "Study";
-        openSettings({token, petPreview});
+        openSettings({token, petPreview, studying});
       } else if (target.startsWith("overview:")) await chooseDeck(target.slice(9));
       else await navigate(target.startsWith("deck:") ? "Decks" : target);
     } finally {

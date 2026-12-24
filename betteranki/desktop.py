@@ -35,6 +35,7 @@ from aqt.qt import (
     QIcon,
     QObject,
     QPainter,
+    QPalette,
     QParallelAnimationGroup,
     QPixmap,
     QPropertyAnimation,
@@ -273,6 +274,12 @@ class BetterAnki(QObject):
         study.addWidget(mw.web, 0, 0)
         study.addWidget(mw.bottomWeb, 1, 0)
         self.pet_overlay = False
+        self.bar_cover = None
+        self.bar_cover_token = 0
+        self.bar_cover_pending = set()
+        self.pet_exit_scene = None
+        self.pet_leaving = False
+        self.study_host.installEventFilter(self)
         # Settings overlays the reviewer. Ordinary pages are mutually exclusive.
         self.pages = QStackedLayout()
         self.pages.setStackingMode(QStackedLayout.StackingMode.StackAll)
@@ -912,6 +919,9 @@ class BetterAnki(QObject):
         return accepted
 
     def eventFilter(self, obj, event):
+        if obj is self.study_host and event.type() == QEvent.Type.Resize and self.bar_cover is not None:
+            self.drop_bar_cover()
+            return False
         if (self.lookup_panel and isinstance(obj, QWidget)
                 and event.type() in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress)
                 and (obj is self.lookup_panel or self.lookup_panel.isAncestorOf(obj))):
@@ -1134,10 +1144,18 @@ class BetterAnki(QObject):
         self.active_design = p["design"]
         if now_native:
             self.set_native_backgrounds(None)
+            host_bg = QColor(("#f5f5f5", "#2c2c2c")[p["dark"]])
         elif p["design"] == "still":
-            self.set_native_backgrounds(QColor(("#fafafa", "#181818")[p["dark"]]))
+            host_bg = QColor(("#fafafa", "#181818")[p["dark"]])
+            self.set_native_backgrounds(host_bg)
         else:
-            self.set_native_backgrounds(QColor(("#fafaf7", "#181917")[p["dark"]]))
+            host_bg = QColor(("#fafaf7", "#181917")[p["dark"]])
+            self.set_native_backgrounds(host_bg)
+        for host in (self.native_host, self.study_host):
+            palette = host.palette()
+            palette.setColor(QPalette.ColorRole.Window, host_bg)
+            host.setPalette(palette)
+            host.setAutoFillBackground(True)
         if self.lookup_panel:
             self.lookup_panel.apply_appearance(p)
             self.lookup_panel.engine = p["engine"] if p["webSearch"] else None
@@ -1233,14 +1251,15 @@ class BetterAnki(QObject):
             mw.web.eval(f"window.baReviewSettings?.({js(self.pet_prefs())})")
         if mw.state == "review":
             # Keep the floor at the same height through the last exit frame.
-            if p["showPet"] or not self.pet_overlay:
+            if not self.pet_overlay:
                 self.set_pet_overlay(self.pet_enabled(studying=True))
             mw.bottomWeb.eval(
                 f"document.body.dataset.remaining = {js(p['showRemaining'])};"
                 f"window.baPassFail?.({js(p['passFail'])});"
                 f"window.baPetBar?.({js(self.pet_overlay)})"
             )
-            mw.bottomWeb.adjustHeightToFit()
+            if not self.pet_overlay:
+                mw.bottomWeb.adjustHeightToFit()
 
     def tone(self):
         return "dark" if self.prefs()["dark"] else "light"
@@ -1313,6 +1332,7 @@ class BetterAnki(QObject):
         self.stats_views.clear()
         self.set_native_backgrounds(None)
         self.drop_cover()
+        self.drop_bar_cover()
         self.closing = True
         self.open = False
         self.invalidate_reviewer()
@@ -1490,9 +1510,50 @@ class BetterAnki(QObject):
                 mw.web.setFocus()
             self.drop_cover()
 
+    def drop_bar_cover(self):
+        self.bar_cover_token += 1
+        self.bar_cover_pending.clear()
+        if self.bar_cover is not None:
+            self.bar_cover.hide()
+            self.bar_cover.deleteLater()
+            self.bar_cover = None
+
+    def cover_bar(self):
+        self.drop_bar_cover()
+        token = self.bar_cover_token
+        self.bar_cover = QLabel(self.study_host)
+        self.bar_cover.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.bar_cover.setPixmap(self.study_host.grab())
+        self.bar_cover.setScaledContents(True)
+        self.bar_cover.setGeometry(self.study_host.rect())
+        self.bar_cover.show()
+        self.bar_cover.raise_()
+        QTimer.singleShot(800, lambda: self.drop_bar_cover() if token == self.bar_cover_token else None)
+        return token
+
+    def exit_scene(self, scene):
+        if not isinstance(scene, dict):
+            return None
+        departures = [*(scene.get("departures") or [])]
+        if scene.get("pose"):
+            departures.append(scene["pose"])
+        if not departures:
+            return None
+        return {"pose": None, "departures": departures}
+
     def before_state(self, new, old):
         if not self.open:
             return
+        self.drop_bar_cover()
+        leaving = (
+            new == "review"
+            and old in ("deckBrowser", "overview")
+            and bool(self.conf.get("showPet"))
+            and self.conf.get("petPages", "study") == "other"
+            and (bool(self.pet_exit_scene) if (self.is_native() or old == "overview") else bool(self.pet_pose))
+        )
+        if new != "review":
+            self.pet_exit_scene = None
         if self.is_native():
             if self.pending_page == "Settings":
                 self.send("endOverlay", None)
@@ -1510,7 +1571,8 @@ class BetterAnki(QObject):
             if new != "overview":
                 self.pending_native_overview = None
                 self._overview_preloaded = False
-            self.pet_overlay = new == "review" and self.pet_enabled(studying=True)
+            self.pet_leaving = leaving
+            self.pet_overlay = new == "review" and (self.pet_enabled(studying=True) or leaving)
             return
         prepared = new == "deckBrowser" and self.pending_page == "Decks"
         if self.pending_page == "Settings":
@@ -1536,7 +1598,8 @@ class BetterAnki(QObject):
                     if new == "deckBrowser":
                         self.send("restorePet", pose)
             mw.web.page().runJavaScript("window.baPet?.pose()", return_pet)
-        self.pet_overlay = new == "review" and self.pet_enabled(studying=True)
+        self.pet_leaving = leaving
+        self.pet_overlay = new == "review" and (self.pet_enabled(studying=True) or leaving)
         if new == "deckBrowser":
             self.visible(True)
         elif from_dashboard and new in ("review", "overview"):
@@ -1738,7 +1801,7 @@ class BetterAnki(QObject):
                 self.view.raise_()
                 def prepare(snapshot):
                     if self.open and token == self.transition:
-                        self.send("prepare", dict(target="Settings", token=token, petPreview=snapshot))
+                        self.send("prepare", dict(target="Settings", token=token, petPreview=snapshot, studying=(mw.state == "review")))
                 mw.web.page().runJavaScript("window.baPet?.previewState()", prepare)
             elif target.startswith("overview:"):
                 did = target.split(":", 1)[1]
@@ -1767,7 +1830,7 @@ class BetterAnki(QObject):
             elif target == "Settings":
                 def prepare(snapshot):
                     if self.open and token == self.transition:
-                        self.send("prepare", dict(target=target, token=token, petPreview=snapshot))
+                        self.send("prepare", dict(target=target, token=token, petPreview=snapshot, studying=(mw.state == "review")))
                 mw.web.page().runJavaScript("window.baPet?.previewState()", prepare)
             else:
                 self.send("prepare", dict(target=target, token=token))
@@ -1897,12 +1960,25 @@ class BetterAnki(QObject):
                 mw.pm.profile.get("betterankiRecent", []), did
             )
             mw.pm.save()
-            if available:
-                mw.col.startTimebox()
-            mw.moveToState("review" if available else "overview")
-            if not available and mw.state == "overview":
-                self.finished_request = self.transition
-            reply()
+            def enter():
+                if not self.open or token != self.transition:
+                    return reply()
+                if available:
+                    mw.col.startTimebox()
+                mw.moveToState("review" if available else "overview")
+                if not available and mw.state == "overview":
+                    self.finished_request = self.transition
+                reply()
+            if (available and self.conf.get("showPet") and self.conf.get("petPages", "study") == "other"
+                    and (self.is_native() or mw.state == "overview")):
+                def captured(scene):
+                    if not self.open or token != self.transition:
+                        return reply()
+                    self.pet_exit_scene = self.exit_scene(scene)
+                    enter()
+                mw.web.page().runJavaScript("window.baPet?.previewState()", captured)
+                return
+            enter()
 
         def fail(exc):
             self.selecting_deck = False
@@ -2178,11 +2254,18 @@ class BetterAnki(QObject):
     def set_pet_overlay(self, overlay):
         if self.pet_overlay == overlay:
             return
+        cover = mw.state == "review" and not self.pending_study and self.study_host.isVisible()
+        token = self.cover_bar() if cover else None
         self.pet_overlay = overlay
         if mw.state == "review":
             mw.bottomWeb.setVisible(not overlay)
+            self.study_host.layout().activate()
             if not overlay:
                 mw.web.eval("window.baHideReviewControls?.()")
+                if token is not None:
+                    self.bar_cover_pending = {"web", "bottom"}
+                    mw.web.eval(f'requestAnimationFrame(() => requestAnimationFrame(() => pycmd("better-pet-bar-ready:{token}:web")))')
+                    mw.bottomWeb.eval(f'requestAnimationFrame(() => requestAnimationFrame(() => pycmd("better-pet-bar-ready:{token}:bottom")))')
 
     def review_controls(self, payload):
         if mw.state != "review" or not self.pet_overlay or len(payload) > 8192:
@@ -2193,7 +2276,10 @@ class BetterAnki(QObject):
             return
         if not isinstance(controls, dict) or not controls.get("actions"):
             return
-        mw.web.eval(f"window.baReviewControls?.({js(controls)})")
+        zoom = mw.web.zoomFactor()
+        size = [mw.web.width() / zoom, mw.web.height() / zoom]
+        ready_token = self.bar_cover_token if self.bar_cover is not None else None
+        mw.web.eval(f"window.baReviewControls?.({js(controls)}, {js(size)}, {js(ready_token)})")
         if "buttons" in self.pending_study:
             self.wait_for_bar(mw.web, "buttons")
 
@@ -2451,7 +2537,7 @@ class BetterAnki(QObject):
                 if self.warming_reviewer or "card" in self.pending_study:
                     # The moving scene arrives only after the answer row is measured.
                     pet.pop("petPose", None)
-                    pet["deferPet"] = pet["showPet"] and pet["petPages"] == "all"
+                    pet["deferPet"] = pet["showPet"] and (pet["petPages"] == "all" or self.pet_leaving)
                 content.body += script(pet, ("art.js", *PET_SCRIPTS, "review-counts.js", "review-pet.js"))
                 label = self.decks_label()
                 hidden_attr = " hidden" if self.is_native() else ""
@@ -2566,6 +2652,26 @@ class BetterAnki(QObject):
             if self.pages.currentWidget() is source and self.conf.get("petSounds") and len(msg) < 70:
                 self.send("petSound", msg.split(":")[1:])
             return True, None
+        if self.open and (context is mw.reviewer or isinstance(context, ReviewerBottomBar)) and msg.startswith("better-pet-bar-ready:"):
+            parts = msg.split(":")
+            if len(parts) >= 2 and parts[1] == str(self.bar_cover_token):
+                if len(parts) == 3:
+                    self.bar_cover_pending.discard(parts[2])
+                    if not self.bar_cover_pending:
+                        self.drop_bar_cover()
+                else:
+                    self.drop_bar_cover()
+            return True, None
+        if self.open and context is mw.reviewer and self.pending_page == "Settings" and msg.startswith("better-pet-bar:"):
+            payload = msg.removeprefix("better-pet-bar:")
+            if len(payload) <= 2048:
+                try:
+                    bar = json.loads(payload)
+                except ValueError:
+                    bar = None
+                if isinstance(bar, dict):
+                    self.send("petButtons", bar)
+            return True, None
         if self.open and context in (mw.reviewer, mw.overview, mw.deckBrowser) and msg.startswith("better-pet:"):
             value = msg.removeprefix("better-pet:")
             if value == "gone" and context is mw.overview and not self.pet_enabled(studying=False):
@@ -2649,16 +2755,27 @@ class BetterAnki(QObject):
         if not self.hide_study_nav():
             surfaces.append(mw.toolbarWeb)
 
-        handoff = bool(self.pending_study and self.pet_overlay and self.shares_dashboard_pet(mw.state))
+        leaving = bool(self.pending_study and mw.state == "review" and self.pet_overlay and self.pet_leaving)
+        handoff = bool(self.pending_study and self.pet_overlay and (self.shares_dashboard_pet(mw.state) or leaving))
 
         def transfer(scene):
             if self.open and token == self.transition:
                 if handoff:
-                    mw.web.eval(f"window.baPet?.resumeScene({js(scene or {})})")
+                    payload = (self.exit_scene(scene) if leaving else scene) or {}
+                    mw.web.eval(f"window.baPet?.resumeScene({js(payload)})")
+                    if leaving:
+                        self.pet_leaving = False
+                        self.pet_exit_scene = None
                 self.wait_for_paint(surfaces, reveal, pet_handoff=handoff and mw.state == "review")
 
         if handoff:
-            self.view.page().runJavaScript("window.BA?.petScene()", transfer)
+            if leaving and self.pet_exit_scene:
+                scene, self.pet_exit_scene = self.pet_exit_scene, None
+                self.pet_leaving = False
+                mw.web.eval(f"window.baPet?.resumeScene({js(scene)})")
+                self.wait_for_paint(surfaces, reveal, pet_handoff=True)
+            else:
+                self.view.page().runJavaScript("window.BA?.petScene()", transfer)
         else:
             transfer(None)
 
@@ -2745,6 +2862,10 @@ class BetterAnki(QObject):
             index, counts = mw.reviewer._v3.counts()
             mw.bottomWeb.eval(f"window.baCounts?.({js(counts)}, {index})")
         mw.bottomWeb.adjustHeightToFit()
+        if self.pet_leaving and self.pet_exit_scene:
+            scene, self.pet_exit_scene = self.pet_exit_scene, None
+            self.pet_leaving = False
+            mw.web.eval(f"window.baPet?.resumeScene({js(scene)})")
         if self.pet_overlay:
             mw.bottomWeb.setVisible(False)
             mw.bottomWeb.eval("window.baPetBar?.(true)")

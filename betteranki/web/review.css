@@ -151,12 +151,12 @@ body.card {
   object-fit: contain;
 }
 /* Reserve room for the overlaid controls at the end of long answers. */
-body:has(#ba-review-bar) #qa { padding-bottom: calc(104px + var(--pet-size)); }
+body:has(#ba-review-bar) #qa { padding-bottom: calc(104px + var(--pet-size, 0px)); }
 body:has(#ba-review-bar)::after {
   content: "";
   position: fixed;
   inset: auto 0 0;
-  height: calc(98px + var(--pet-size));
+  height: calc(98px + var(--pet-size, 0px));
   pointer-events: none;
   background: linear-gradient(transparent, var(--ba-bg) 18px);
 }

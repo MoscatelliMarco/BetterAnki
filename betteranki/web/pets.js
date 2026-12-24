@@ -45,36 +45,67 @@ function petBounds(studying, preview, nativeBar) {
     right:buttons.at(-1)?.right, top:buttons[0]?.top};
 }
 
+function normalDelay(min, max, mean, std) {
+  const u = Math.max(1e-12, 1 - Math.random());
+  const normal = Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * Math.random());
+  return Math.max(min, Math.min(max, mean + std * normal));
+}
+
 // A selection owns one live instance per species. Retiring pets keep their
 // existing canvas, position and animation clock until they reach an exit.
 function studyPet(studying, {startup = false, suspended = false} = {}) {
+  const baseStudying = studying;
   const stage = {studying, suspended};
   const pets = new Map();
   let active, initial = true;
   // Only delay the saved dashboard pet. Settings previews and review handoffs
   // take precedence, while background preference refreshes keep the same timer.
-  let entrance = null;
+  let entrance = null, returnTimer = null, returnAt = 0;
   const savedKind = prefs.pet;
+  let lastPetPages = prefs.petPages;
   if (startup && prefs.showPet && prefs.petPages !== "study") {
-    const normal = Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
-    const delay = Math.max(500, Math.min(3000, 1750 + 500 * normal));
+    const delay = normalDelay(500, 3000, 1750, 500);
     entrance = setTimeout(() => {
       entrance = null;
       refresh();
     }, delay);
   }
-  function notifyGone() {
-    if (!stage.suspended && !pets.size && prefs.nativePet && !prefs.showPet) pycmd("better-pet:gone");
+  function cancelReturn() {
+    if (returnTimer !== null) {
+      clearTimeout(returnTimer);
+      returnTimer = null;
+      returnAt = 0;
+    }
   }
-  function finished(kind) {
+  function scheduleReturn(delay = normalDelay(500, 1500, 1000, 250)) {
+    cancelReturn();
+    returnAt = performance.now() + delay;
+    returnTimer = setTimeout(() => {
+      returnTimer = null;
+      returnAt = 0;
+      refresh();
+    }, delay);
+  }
+  function notifyGone() {
+    if (!stage.suspended && !pets.size && prefs.nativePet && !selection()) pycmd("better-pet:gone");
+  }
+  function finished(kind, hadPageExit = false) {
     pets.delete(kind);
     notifyGone();
+    if (!stage.suspended && selection() && !active) {
+      if (hadPageExit && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        if (returnTimer === null) scheduleReturn();
+      } else {
+        refresh();
+      }
+    }
   }
   function selection() {
     const allowed = prefs.petPages === "all" || prefs.petPages === (stage.studying ? "study" : "other");
-    return prefs.showPet && (allowed || stage.preview) ? prefs.pet : null;
+    const preview = stage.preview && !(stage.studying && prefs.petPages === "other");
+    return prefs.showPet && (allowed || preview) ? prefs.pet : null;
   }
-  function refresh() {
+  function refresh(departOnHide = false) {
     if (stage.suspended) return;
     const selected = selection();
     // The card and the controls load independently. Start in the measured
@@ -85,21 +116,30 @@ function studyPet(studying, {startup = false, suspended = false} = {}) {
       clearTimeout(entrance);
       entrance = null;
     }
+    const pagesChanged = prefs.petPages !== lastPetPages;
+    lastPetPages = prefs.petPages;
+    if (!selected) cancelReturn();
     if (active && active.kind !== selected) {
       const previous = active;
       active = null;
-      if (selected || !prefs.showPet) previous.depart();
+      const forPages = !selected && prefs.showPet && pagesChanged;
+      if (selected || !prefs.showPet || pagesChanged || departOnHide) previous.depart(undefined, forPages);
       else previous.dispose();
     }
-    if (!selected && prefs.showPet) {
-      for (const actor of pets.values()) actor.dispose();
+    if (!selected && prefs.showPet && !pagesChanged && !departOnHide) {
+      for (const actor of pets.values()) if (!actor.departing) actor.dispose();
     }
     if (selected && !active) {
-      active = pets.get(selected);
-      if (active) active.resume();
-      else {
-        active = createPet(stage,selected,initial,finished);
-        pets.set(selected,active);
+      const existing = pets.get(selected);
+      if (!existing?.pageExit) {
+        if (existing) {
+          cancelReturn();
+          active = existing;
+          active.resume();
+        } else if (returnTimer === null) {
+          active = createPet(stage,selected,initial,finished);
+          pets.set(selected,active);
+        }
       }
     }
     initial = false;
@@ -107,18 +147,20 @@ function studyPet(studying, {startup = false, suspended = false} = {}) {
   }
   // Only the foreground document runs the scene. A retiring pet no longer
   // has an active ID, but its path and clock still belong to that scene.
-  function resumeScene({pose, departures = []} = {}) {
+  function resumeScene({pose, departures = [], returnIn = 0} = {}) {
     stage.suspended = true;
+    cancelReturn();
     if (pose && entrance !== null) {
       clearTimeout(entrance);
       entrance = null;
     }
     const selected = selection();
-    const exiting = new Map(departures.filter(p => p.kind !== selected).map(p => [p.kind,p]));
+    const exiting = new Map(departures.filter(p => p.kind !== selected || p.pageExit).map(p => [p.kind,p]));
     for (const actor of pets.values()) {
-      if (actor.kind !== selected && !exiting.has(actor.kind)) actor.dispose();
+      if ((actor.kind !== selected || actor.pageExit) && !exiting.has(actor.kind)) actor.dispose();
     }
     active = pets.get(selected);
+    if (active && (active.pageExit || exiting.has(active.kind))) active = null;
     if (active && active.departing) active.resume();
     for (const [kind,saved] of exiting) {
       const actor = pets.get(kind) || createPet(stage,kind,false,finished);
@@ -126,6 +168,11 @@ function studyPet(studying, {startup = false, suspended = false} = {}) {
       actor.depart(saved);
     }
     stage.suspended = false;
+    lastPetPages = prefs.petPages;
+    if (!pose && returnIn > 0 && selected && !active && !exiting.has(selected) &&
+        !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      scheduleReturn(Math.min(1500, returnIn));
+    }
     refresh();
     active?.restore(pose);
     notifyGone();
@@ -138,12 +185,14 @@ function studyPet(studying, {startup = false, suspended = false} = {}) {
     previewState(forSettings = true) {
       const bar = stage.nativeBar;
       const departures = [...pets.values()].filter(actor => actor.departing).map(actor => actor.pose(true));
-      return {pose:active?.pose(forSettings), departures, height:bar?.height, edges:bar?.edges, width:bar?.width};
+      const returnIn = returnTimer !== null ? Math.max(0, returnAt - performance.now()) : 0;
+      return {pose:active?.pose(forSettings), departures, ...(returnIn > 0 ? {returnIn} : {}), height:bar?.height, edges:bar?.edges, width:bar?.width};
     },
-    suspend() { stage.suspended = true; },
+    suspend() { stage.suspended = true; cancelReturn(); },
     resumeScene,
-    previewReview(dialog, scene) {
+    previewReview(dialog, scene, isStudying = false) {
       stage.preview = dialog;
+      stage.studying = Boolean(isStudying);
       const {height,edges,width} = scene || {};
       if (width>0 && height>0 && Array.isArray(edges) && edges.every(Number.isFinite)) {
         stage.nativeBar = {width:innerWidth,height,edges:edges.map(edge => edge*innerWidth/width)};
@@ -152,7 +201,9 @@ function studyPet(studying, {startup = false, suspended = false} = {}) {
     },
     endPreview() {
       stage.suspended = true;
+      cancelReturn();
       stage.nativeBar = stage.preview = null;
+      stage.studying = baseStudying;
       // Detach from the closing dialog. The next scene supplies any exits
       // that are still in progress, so never replay a cached departure.
       for (const actor of pets.values()) {
@@ -181,16 +232,17 @@ function studyPet(studying, {startup = false, suspended = false} = {}) {
     },
     review(value) {
       active?.closeMenu();
-      if (value && !stage.studying) active?.beginReview();
+      const entering = value && !stage.studying;
+      if (entering) active?.beginReview();
       stage.studying = value;
-      refresh();
+      refresh(entering);
     }
   };
 }
 
 function createPet(stage,kind,initial,finished) {
   let {studying,preview,nativeBar} = stage;
-  let departing = false;
+  let departing = false, pageExit = false;
 
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   // WebEngine documents have different time origins. Keep motion deadlines,
@@ -482,7 +534,8 @@ function createPet(stage,kind,initial,finished) {
       animation,
       flight:flying ? {target:motion.target/bounds.width, velocity:flightSpeed(), leaving:motion.leaving} : null,
       away:motion.mode === "away" ? Math.max(.1,motion.until-now()) : 0,
-      perched:!forSettings && !studying && overRow(x) && Math.abs(y-bounds.top)<2};
+      perched:!forSettings && !studying && overRow(x) && Math.abs(y-bounds.top)<2,
+      ...(pageExit ? {pageExit:true} : {})};
   }
 
   function continueMotion(saved) {
@@ -581,9 +634,10 @@ function createPet(stage,kind,initial,finished) {
     window.removeEventListener("resize",layout);
     if (kind === "bird") document.removeEventListener("toggle",panelOpened,true);
     reduced.removeEventListener("change",layout);
+    const wasPageExit = pageExit;
     host.remove();
     host = null;
-    finished(kind);
+    finished(kind, wasPageExit);
   }
 
   function sprint(side) {
@@ -618,18 +672,30 @@ function createPet(stage,kind,initial,finished) {
     fly(side<0 ? -half : bounds.width+half,true,airborne ? 310 : 0);
   }
 
-  function depart(saved) {
+  function depart(saved, forPages = false) {
     closeMenu();
     departing = true;
+    pageExit = forPages || Boolean(saved?.pageExit);
     drag = resizing = strokes = reaction = null;
     stunned = 0;
+    queuedBump = false;
     host.removeAttribute("id");
     host.setAttribute("aria-hidden","true");
     host.style.pointerEvents = "none";
     host.style.zIndex = "79";
     bubble.hidden = true;
     if (saved?.animation && !reduced.matches) {
-      return restore(saved);
+      const mode = saved.animation.motion?.mode;
+      const alreadyExiting = kind === "bird"
+        ? Boolean(saved.animation.motion?.leaving)
+        : ["peek","dig","run","away"].includes(mode);
+      restore(saved);
+      if (!alreadyExiting) {
+        if (kind === "bird") exitBird();
+        else exitGround();
+        layout();
+      }
+      return;
     }
     if (reduced.matches || motion.mode === "away") return dispose();
     if (kind === "bird") exitBird();
@@ -639,6 +705,7 @@ function createPet(stage,kind,initial,finished) {
 
   function resume() {
     departing = false;
+    pageExit = false;
     host.id = "ba-pet";
     host.removeAttribute("aria-hidden");
     host.style.zIndex = "80";
@@ -1381,5 +1448,6 @@ function createPet(stage,kind,initial,finished) {
   start();
   return {kind, sync, depart, resume, dispose, rate, layout, pose, restore, closeMenu,
     get departing() { return departing; },
+    get pageExit() { return pageExit; },
     beginReview() { if (!reduced.matches) queuedBump = pose()?.perched; }};
 }

@@ -41,6 +41,9 @@ for (random of [.1, .5, .99]) {
   check(host()?.dataset.baPet === "cat", "Pet should appear after startup or manual activation");
   prefs.petPages = "study";
   dashboard.refresh();
+  for (let i=0;i<100 && document.querySelector("[data-ba-pet]");i++) step(40);
+  check(!document.querySelector("[data-ba-pet]"), "Dashboard pet should depart when hidden by petPages");
+  dashboard.suspend();
   prefs.petPages = "all";
 }
 random = .5;
@@ -343,6 +346,130 @@ try {
   pet.refresh();
   later(5000);
   check(!document.querySelector("[data-ba-pet]"),"Removed bird came back from offscreen");
+
+  // Changing "show on pages" departs first, and only re-enters after finishing.
+  prefs.showPet = true;
+  prefs.petPages = "all";
+  for (const [kind, departMode, enterMode, pick] of [["dog","dig","walk",.1], ["cat","run","peek",.9], ["bird","fly","fly",.5]]) {
+    random = pick;
+    prefs.pet = kind;
+    pet.refresh();
+    place(.82);
+    const outgoing = host();
+    prefs.petPages = "other";
+    pet.refresh();
+    step(40);
+    check(!host() && outgoing.isConnected && outgoing.dataset.motion === departMode,
+      kind + " should " + departMode + " when hidden by petPages, got " + outgoing.dataset.motion);
+    prefs.petPages = "all";
+    pet.refresh();
+    step(40);
+    check(!host() && outgoing.isConnected && outgoing.dataset.motion === departMode,
+      kind + " should finish departing before re-entering");
+    for (let i=0;i<100 && outgoing.isConnected;i++) step(40);
+    check(!outgoing.isConnected, kind + " departure should finish");
+    check(!host() && timeoutDelay >= 500 && timeoutDelay <= 1500,
+      kind + " should wait 0.5-1.5s before coming back, got " + timeoutDelay);
+    for (let i=0;i<40 && !host();i++) step(40);
+    check(host()?.dataset.baPet === kind && mode() === enterMode,
+      kind + " should enter after return delay, got " + host()?.dataset.motion);
+    // Switching back to "other" mid-departure cancels the return.
+    place(.82);
+    const cancelled = host();
+    prefs.petPages = "other";
+    pet.refresh();
+    step(40);
+    prefs.petPages = "all";
+    pet.refresh();
+    prefs.petPages = "other";
+    pet.refresh();
+    later(3500);
+    check(!cancelled.isConnected && !document.querySelector("[data-ba-pet]"),
+      kind + " should not return after switching back to other");
+    prefs.petPages = "all";
+  }
+
+  // Entering the study page when petPages === "other" departs with an animation.
+  random = .1;
+  prefs.pet = "dog";
+  prefs.petPages = "other";
+  const navPet = studyPet(false);
+  try {
+    navPet.restore({kind:"dog", fraction:.82, height:0});
+    step(10);
+    const leaving = host();
+    check(leaving?.dataset.baPet === "dog", "Pet should exist before entering study");
+    navPet.review(true);
+    step(40);
+    check(!host() && leaving.isConnected && leaving.dataset.motion === "dig",
+      "Entering study with petPages=other should animate departure, got " + leaving.dataset.motion);
+    for (let i=0;i<100 && leaving.isConnected;i++) step(40);
+    check(!leaving.isConnected && !document.querySelector("[data-ba-pet=dog]"),
+      "Pet should be gone after study-entry departure completes");
+    navPet.suspend();
+  } finally {
+    navPet.suspend();
+  }
+  prefs.petPages = "all";
+
+  // Settings opened over a study page obeys petPages === "other" and preserves pageExit departures.
+  const overlayDialog = document.createElement("div");
+  overlayDialog.showPopover = () => {};
+  document.body.append(overlayDialog);
+  const beforeOverlay = new Set(document.querySelectorAll("[data-ba-pet]"));
+  const overlay = studyPet(false);
+  try {
+    random = .1;
+    prefs.pet = "dog";
+    prefs.petPages = "other";
+    overlay.previewReview(overlayDialog, {}, true);
+    check(!overlayDialog.querySelector("[data-ba-pet]"),
+      "Pet should stay hidden in settings over a study page when petPages is other");
+    prefs.petPages = "all";
+    overlay.refresh();
+    step(40);
+    const shown = overlayDialog.querySelector("#ba-pet");
+    check(shown?.dataset.baPet === "dog", "Pet should appear when switching petPages to all in settings");
+    overlay.restore({kind:"dog", fraction:.82, height:0});
+    step(10);
+    prefs.petPages = "other";
+    overlay.refresh();
+    step(40);
+    const saved = overlay.previewState();
+    check(saved.departures.length === 1 && saved.departures[0].pageExit === true &&
+      overlayDialog.querySelector("[data-ba-pet=dog]").dataset.motion === "dig",
+      "Settings over study page should record pageExit departure");
+    prefs.petPages = "all";
+    overlay.refresh();
+    const stillExiting = overlay.previewState();
+    check(!stillExiting.pose && stillExiting.departures[0]?.pageExit === true,
+      "Switching back to all should keep the pageExit departure until finished");
+    overlay.endPreview();
+    pet.resumeScene(stillExiting);
+    step(40);
+    check(!host() && document.querySelector("[data-ba-pet=dog]")?.dataset.motion === "dig",
+      "Resumed study page should finish the pageExit departure before re-entering");
+    for (let i=0;i<100 && document.querySelector("[data-ba-pet=dog]");i++) step(40);
+    check(!host(), "Resumed study page should wait before returning after departure");
+    for (let i=0;i<40 && !host();i++) step(40);
+    check(host()?.dataset.baPet === "dog" && mode() === "walk",
+      "Resumed study page should walk back in after departure and delay");
+    // A pending returnIn delay survives resumeScene handoff.
+    prefs.showPet = false;
+    pet.resumeScene({});
+    prefs.showPet = true;
+    pet.resumeScene({pose:null, departures:[], returnIn:750});
+    check(!host() && timeoutDelay === 750, "Should keep handed-off returnIn delay, got " + timeoutDelay);
+    step(750);
+    check(host()?.dataset.baPet === "dog" && mode() === "walk",
+      "Should walk back in after handed-off returnIn elapses");
+  } finally {
+    overlay.endPreview();
+    for (const el of document.querySelectorAll("[data-ba-pet]")) {
+      if (!beforeOverlay.has(el) && el !== host()) el.remove();
+    }
+    overlayDialog.remove();
+  }
 
   prefs.showPet = prefs.petSpeech = true;
   random = .5;
