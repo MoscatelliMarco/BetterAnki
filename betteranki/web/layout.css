@@ -1278,6 +1278,38 @@ button:disabled {
   font-weight: 400;
   font-size: 14px;
 }
+#swiss :is(.primary[data-start], .editor [data-save]) {
+  transition: transform 110ms cubic-bezier(.2, .8, .2, 1), filter 140ms ease;
+}
+#swiss :is(.primary[data-start], .editor [data-save]):active {
+  transform: scale(0.98);
+}
+@media (prefers-reduced-motion: reduce) {
+  #swiss :is(.primary[data-start], .editor [data-save]) {
+    transition: none;
+  }
+  #swiss :is(.primary[data-start], .editor [data-save]):active {
+    transform: none;
+  }
+}
+#swiss .addpage .tagBox {
+  padding: 5px 10px;
+  align-items: center;
+  gap: 6px;
+}
+#swiss .addpage .tagChip {
+  font-size: 16px;
+  padding: 2px 6px 2px 9px;
+  line-height: 1.35;
+}
+#swiss .addpage .tagBox #tags {
+  font-size: 16.5px;
+  line-height: 1.4;
+  padding: 2px 2px;
+}
+#swiss .addpage .tagBox #tags::placeholder {
+  font-size: 16.5px;
+}
 #swiss .addpage .editor [data-save] {
   height: 45px;
   font-size: 16px;

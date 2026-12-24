@@ -278,7 +278,18 @@
   padding: 0;
 }
 .bottomStats .activity {
-  grid-template-columns: minmax(0, 2fr) minmax(370px, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(270px, 310px);
+  gap: 14px 24px;
+}
+.bottomStats .activity .metric {
+  padding: 10px 0 10px 18px;
+  gap: 5px;
+}
+.bottomStats .metric b {
+  font-size: 26px;
+}
+.bottomStats .metric span {
+  font-size: 13px;
 }
 .bottomStats .heat {
   --h: 108px;
@@ -299,9 +310,11 @@
 .miniLink:hover {
   color: var(--red);
 }
-.details .title,
-.details > .hint {
+.details .title {
   padding: 0 11px;
+}
+.details > .hint {
+  padding: 0;
 }
 .details .title {
   align-items: end;
@@ -414,11 +427,11 @@
     width: calc(100% - 86px);
   }
   .bottomStats .activity {
-    gap: 14px 24px;
-    grid-template-columns: minmax(0, 2fr) minmax(316px, 1fr);
+    gap: 12px 18px;
+    grid-template-columns: minmax(0, 1fr) minmax(248px, 276px);
   }
   .bottomStats .activity .metric {
-    padding-left: 17px;
+    padding-left: 14px;
   }
   .bottomStats .charts {
     grid-template-columns: minmax(0, 1fr) 125px;
@@ -879,9 +892,11 @@
   .app .details h2 {
     font-size: 19px;
   }
-  .details .title,
-  .details > .hint {
+  .details .title {
     padding: 0 5px;
+  }
+  .details > .hint {
+    padding: 0;
   }
   .details .title .flex {
     gap: 6px;
