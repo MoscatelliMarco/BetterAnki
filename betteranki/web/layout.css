@@ -1678,10 +1678,7 @@ button:disabled {
 .copyIcons { display: grid; }
 .copyIcons svg { grid-area: 1 / 1; }
 [data-copy-mcp]:not(.copied) svg:last-child,
-[data-copy-mcp].copied svg:first-child { opacity: 0; filter: blur(3px); transform: scale(.75); }
-@media (prefers-reduced-motion: no-preference) {
-  .copyIcons svg { transition: opacity 140ms, filter 160ms ease-out, transform 160ms ease-out; }
-}
+[data-copy-mcp].copied svg:first-child { opacity: 0; }
 .mcpTool + .mcpTool { border-top: 1px solid var(--rule); }
 .mcpSettings .mcpSummary, .mcpTool {
   width: 100%;
