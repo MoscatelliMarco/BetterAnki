@@ -71,6 +71,8 @@ QMenu {
   border: 1px solid @rule;
   border-radius: 5px;
   padding: 5px;
+  margin: 0;
+  outline: none;
 }
 QMenu::item {
   border-radius: 4px;

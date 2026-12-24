@@ -557,7 +557,13 @@ class BetterAnki(QObject):
     def style_deck_menu(self, menu, did):
         menu.setProperty("betterAnkiMenu", True)
         if not self.is_native():
-            menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+            menu.setWindowFlags(
+                menu.windowFlags()
+                | Qt.WindowType.FramelessWindowHint
+                | Qt.WindowType.NoDropShadowWindowHint
+            )
+            menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+            menu.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
             self.style_dialog(menu)
             menu.setProperty("betterAnkiDeckMenu", True)
             rect = self.pending_deck_menu_rect
@@ -597,7 +603,13 @@ class BetterAnki(QObject):
         if not self.open or web is not mw.web or mw.state != "review":
             return
         if not self.is_native():
-            menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+            menu.setWindowFlags(
+                menu.windowFlags()
+                | Qt.WindowType.FramelessWindowHint
+                | Qt.WindowType.NoDropShadowWindowHint
+            )
+            menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+            menu.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
             self.style_dialog(menu)
         anchor = QCursor.pos()
         web.page().runJavaScript("""(() => {
