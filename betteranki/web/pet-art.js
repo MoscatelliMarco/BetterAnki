@@ -421,7 +421,13 @@ const petStyles = `
     background:color-mix(in srgb,#e64a38 12%,transparent); color:#e64a38 }
   .dropmenu svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.75;
     stroke-linejoin:round; stroke-linecap:round }
-  span { position:absolute; z-index:1; width:max-content; max-width:155px; border:1px solid #42343433;
-    padding:7px 11px; background:#fffaf0; color:#342931; border-radius:14px; box-shadow:0 3px 12px #0002;
-    font:600 13px/1.35 "DM Sans",sans-serif; text-align:center; pointer-events:none }
+  span { position:absolute; z-index:1; width:max-content; max-width:158px;
+    border:1px solid var(--ba-pet-line,var(--line,var(--ba-line,#d3d4ca)));
+    padding:7px 11px;
+    background:var(--ba-pet-bg,var(--cardbg,var(--ba-panel,var(--ba-bg,#fffef9))));
+    color:var(--ba-pet-fg,var(--fg,var(--ba-fg,#191a18)));
+    border-radius:var(--ba-pet-radius,var(--radius2,10px));
+    box-shadow:0 4px 14px var(--ba-pet-shadow,rgb(0 0 0 / 16%));
+    font:500 13px/1.35 var(--ba-pet-font,var(--f,"DM Sans",sans-serif));
+    text-align:center; pointer-events:none }
 `;

@@ -559,6 +559,7 @@ function createPet(stage,kind,initial,finished) {
 
   function sync() {
     ({studying,preview,nativeBar} = stage);
+    syncTheme();
     if (!departing) {
       const nextSize = petSizes[prefs.petSize] || petSizes.small;
       if ((resizing?.to ?? size) !== nextSize) {
@@ -688,13 +689,46 @@ function createPet(stage,kind,initial,finished) {
     layout();
   }
 
+  function syncTheme() {
+    if (!host) return;
+    const surface = document.getElementById("swiss");
+    const dark = surface ? surface.classList.contains("dark") : document.documentElement.dataset.ba === "dark";
+    if (surface) {
+      const cs = getComputedStyle(surface);
+      const isStill = surface.dataset.design === "still";
+      const isNative = surface.dataset.design === "native";
+      for (const name of ["--cardbg", "--fg", "--line", "--tint", "--hot", "--radius2"]) {
+        const val = cs.getPropertyValue(name).trim();
+        if (val) host.style.setProperty(name, val);
+      }
+      const bg = cs.getPropertyValue("--cardbg").trim();
+      const fg = cs.getPropertyValue("--fg").trim();
+      const line = cs.getPropertyValue(isStill ? "--rule" : "--line").trim();
+      if (bg) host.style.setProperty("--ba-pet-bg", bg);
+      if (fg) host.style.setProperty("--ba-pet-fg", fg);
+      if (line) host.style.setProperty("--ba-pet-line", line);
+      host.style.setProperty("--ba-pet-radius", isStill ? "12px" : isNative ? "8px" : "6px");
+      host.style.setProperty("--ba-pet-font", isNative
+        ? '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif'
+        : '"DM Sans", sans-serif');
+    } else {
+      host.style.setProperty("--ba-pet-radius", document.documentElement.dataset.baDesign === "still" ? "12px" : "8px");
+      host.style.setProperty("--ba-pet-font", document.documentElement.dataset.baDesign === "native"
+        ? '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif'
+        : '"DM Sans", sans-serif');
+    }
+    host.style.setProperty("--ba-pet-shadow", dark ? "rgb(0 0 0 / 42%)" : "rgb(0 0 0 / 12%)");
+  }
+
   function mount() {
     const parent = preview || document.body;
-    if (host.parentNode === parent) return;
-    if (preview) host.popover = "manual";
-    else host.removeAttribute("popover");
-    parent.append(host);
-    if (preview) host.showPopover();
+    if (host.parentNode !== parent) {
+      if (preview) host.popover = "manual";
+      else host.removeAttribute("popover");
+      parent.append(host);
+      if (preview) host.showPopover();
+    }
+    syncTheme();
   }
 
   function closeMenu() {
@@ -748,6 +782,7 @@ function createPet(stage,kind,initial,finished) {
     e.preventDefault();
     e.stopPropagation();
     if (drag || menu) return;
+    syncTheme();
     const words = petWords();
     menu = document.createElement("div");
     menu.popover = "manual";
@@ -1338,6 +1373,7 @@ function createPet(stage,kind,initial,finished) {
     spoke = now();
     answers = 0;
     bubble.textContent = line;
+    syncTheme();
     clearTimeout(speechTimer);
     bubble.hidden = false;
     if (reduced.matches) speechTimer = setTimeout(() => bubble.hidden = true, 2800);
