@@ -1684,6 +1684,7 @@ def check_pets(addon):
 
 
 def check_lookup(addon):
+    import json
     from betteranki import lookup
     from aqt.qt import QMenu, QUrl
     from unittest.mock import patch, Mock
@@ -1718,14 +1719,18 @@ def check_lookup(addon):
         assert js("new Set(positions).size") == 1, js("positions")
         assert js(f"document.getElementById('{key}List').offsetHeight > 0")
     assert js("document.querySelectorAll('[data-pref=engine]').length") == 7
-    assert js("Array.from(document.querySelectorAll('.providerList img')).filter(i => i.naturalWidth).length") == 12
+    assert js("Array.from(document.querySelectorAll('.providerList img')).filter(i => i.naturalWidth).length") == 15
+    for name in ("Copilot", "Muse", "Qwen"):
+        click(f"[data-extra={name}]")
+        assert name in dict(lookup.targets(addon.prefs()))
+        click(f"[data-extra={name}]")
     assert js("getComputedStyle(document.querySelector('[data-pref=engine][aria-pressed=true]')).transform") == "matrix(1, 0, 0, 1, 0, -2)"
     click("[data-pref=engine][data-value=Bing]")
     legacy = {"lookup:main:card": ["F10"], "lookup:Claude:card": ["F8"]}
     lookup.migrate_keys(legacy, "Claude")
     assert legacy["lookup:Claude:card"] == ["F8", "F10"]
     assert legacy["lookup:ChatGPT:card"] == [] and "lookup:main:card" not in legacy
-    priority = ["ChatGPT", "Claude", "Gemini", "Grok", "DeepSeek"]
+    priority = ["ChatGPT", "Claude", "Gemini", "Grok", "DeepSeek", "Copilot", "Muse", "Qwen"]
     for index, winner in enumerate(priority[:-1]):
         enabled = priority[index:]
         prefs = addon.prefs()
@@ -1803,10 +1808,11 @@ def check_lookup(addon):
     from aqt.qt import QPoint
     js("getSelection().selectAllChildren(document.querySelector('#qa'))", mw.web)
     pump(100)
-    addon.nav_command((False, None), "better-lookup-menu", mw.reviewer)
+    assert app.activePopupWidget() is None
+    mw.web.contextMenuEvent(None)
     pump(150)
     popup = app.activePopupWidget()
-    assert popup.actions()[0].text() == "Copy"
+    assert popup.actions()[0].text().replace("&", "") == "Copy"
     caps = popup.findChildren(lookup.QLabel)
     logos = [cap for cap in caps if cap.parentWidget() is popup and cap.pixmap() and not cap.pixmap().isNull()]
     assert len(logos) == 3
@@ -1963,6 +1969,125 @@ def check_lookup(addon):
     panel.start_fill()
     pump(800)
     assert js(editor + ".innerText", panel.browser) == "My own draft"
+    for provider, url in lookup.CHATS.items():
+        markup = {
+            "ChatGPT": '<textarea id="mobile-composer-prompt"></textarea>',
+            "Muse": '<div data-lexical-editor="true" contenteditable="true"></div>',
+            "Qwen": '<textarea class="message-input-textarea"></textarea>',
+            "Claude": '<div class="ProseMirror" contenteditable="true"></div>',
+            "Gemini": '<rich-textarea><div contenteditable="true"></div></rich-textarea>',
+        }.get(provider, '<textarea></textarea>')
+        panel.prompt = ""
+        panel.browser.setHtml(markup, QUrl(url))
+        pump(250)
+        panel.previous_drafts.clear()
+        field = "document.querySelector('textarea,[contenteditable]')"
+        read = f"({field}.value ?? {field}.innerText)"
+        old = draft.replace("A question?", "Old question?")
+        restore = f"(e => {{ e[e.isContentEditable ? 'innerText' : 'value'] = {json.dumps(old)} }})({field})"
+        js(restore, panel.browser)
+        if provider == "ChatGPT":
+            # Simulate a controlled textarea reverting the first edit synchronously.
+            js(f"""const composer = {field};
+                composer.addEventListener("input", () => composer.value = "", {{once:true}});
+                composer.addEventListener("input", e => window.lastInput = e.inputType);""", panel.browser)
+        panel.open_request(url, draft, [])
+        pump(250)
+        assert js(read, panel.browser).split() == draft.split(), provider
+        if provider == "ChatGPT":
+            assert js("window.lastInput", panel.browser) == "insertReplacementText"
+        new = draft.replace("A question?", "Newest question?")
+        panel.open_request(url, old, [])
+        panel.open_request(url, new, [])
+        pump(250)
+        js(restore + "; history.replaceState(null,'','/chat')", panel.browser)
+        pump(700)
+        assert js(read, panel.browser).split() == new.split(), provider
+    # Each provider gets a fresh document. Simulate a provider restoring text
+    # without its files, a responsive composer remount and a reveal in place.
+    for name, color in (("front image.png", "blue"), ("back.png", "red")):
+        pixel = lookup.QImage(16, 16, lookup.QImage.Format.Format_RGB32)
+        pixel.fill(lookup.QColor(color))
+        assert pixel.save(str(image.parent / name))
+    card.question.return_value = ('<p>First\n<img src="front%20image.png"> then '
+                                  '<img src="front image.png"/>?</p>')
+    card.answer.return_value = card.question.return_value + '<hr>Second <img src="back.png">'
+    card.answer.reset_mock()
+    fixture = """<form><textarea></textarea><input type=file multiple accept="image/*"></form>
+    <script>
+    window.uploads = [];
+    document.addEventListener('paste', e => {
+        e.preventDefault();
+        uploads.push(['paste', ...Array.from(e.clipboardData.files, f => f.name)]);
+    });
+    document.addEventListener('change', e => {
+        if (e.target.files) uploads.push(['file', ...Array.from(e.target.files, f => f.name)]);
+    });
+    </script>"""
+    value = "document.querySelector('textarea').value"
+    def navigate(url):
+        panel.browser.setHtml(fixture, url)
+
+    for provider in [*lookup.CHATS, "ChatGPT"]:
+        card.answer.reset_mock()
+        front = lookup.request(provider, "First", card)
+        card.answer.assert_not_called()
+        assert len(front[2]) == 1 and front[1].count("[attach image 1]") == 2
+        assert "Second" not in front[1] and "**Answer:**" not in front[1]
+        answer = lookup.request(provider, "First", card, revealed=True)
+        assert answer[2][:1] == front[2] and len(answer[2]) == 2
+        assert answer[1].count("[attach image 1]") == 2
+        assert "**Answer:**\nSecond [attach image 2]" in answer[1]
+        method = "paste" if provider in ("ChatGPT", "Claude") else "file"
+        with patch.object(panel.browser, "setUrl", side_effect=navigate) as load:
+            panel.open_request(*front)
+            pump(350)
+            load.assert_called_once()
+            if panel.previous_drafts.get(panel.origin):
+                js(value + " = " + json.dumps(panel.previous_drafts[panel.origin]), panel.browser)
+            pump(550)
+            assert js(value, panel.browser) == front[1], provider
+            assert js("uploads", panel.browser) == [[method, "image-1.png"]], provider
+            assert panel.image_bar.isVisible() and not panel.image_buttons[1].isVisible()
+            panel.preferred = 410
+            panel.arrange()
+            panel.open_request(*answer)
+            pump(220)
+            load.assert_called_once()
+            assert js(value, panel.browser) == answer[1], provider
+            assert panel.image_buttons[1].isVisible()
+            panel.open_request(*answer)
+            pump(200)
+            if provider == "Qwen":
+                pump(1700)
+                assert panel.prompt_inserted
+                js("document.querySelector('textarea').replaceWith(document.createElement('textarea'))", panel.browser)
+            panel.preferred = 720
+            panel.arrange()
+            pump(500)
+            assert js(value, panel.browser) == answer[1], provider
+            assert js("uploads", panel.browser) == [[method, "image-1.png"], [method, "image-2.png"]], provider
+            assert panel.x() == mw.web.width()
+    with patch.object(mw.app, "clipboard") as clipboard, patch("aqt.utils.tooltip"):
+        panel.image_buttons[1].click()
+        copied = clipboard.return_value.setImage.call_args.args[0]
+        assert copied.pixelColor(0, 0) == lookup.QColor("red")
+    # Change providers before the earlier page finishes loading. Only the last
+    # provider should receive the revealed side and both files.
+    with patch.object(panel.browser, "setUrl", side_effect=navigate):
+        panel.open_request(*lookup.request("Claude", "First", card))
+        panel.open_request(*lookup.request("Qwen", "Second", card, revealed=True))
+        pump(1100)
+        assert panel.browser.url().host() == "chat.qwen.ai"
+        assert "**Selected text:**\nSecond" in js(value, panel.browser)
+        assert js("uploads", panel.browser) == [["file", "image-1.png", "image-2.png"]]
+        panel.open_request(*lookup.request("Qwen", "", card))
+        pump(1000)
+        assert "Second" not in js(value, panel.browser)
+        assert js("uploads", panel.browser) == [["file", "image-1.png"]]
+    missing = lookup.Images(image.parent)
+    assert missing.render('<img src="../private.png"><img src="missing.png"><img src="back.png">').strip().endswith("[attach image 1]")
+    assert len(missing.files) == 1
     panel.preferred = 9999
     panel.arrange()
     pump(100)

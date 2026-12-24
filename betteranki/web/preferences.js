@@ -6,7 +6,7 @@ const keyActions = {
 };
 const categories = ["General", "Study", "Shortcuts", "MCP server"];
 let category = "General", recording;
-const assistants = ["ChatGPT", "Claude", "Gemini", "Grok", "DeepSeek"];
+const assistants = ["ChatGPT", "Claude", "Gemini", "Grok", "DeepSeek", "Copilot", "Muse", "Qwen"];
 const pairHelp = "You can use the same shortcut for both actions. Selected text takes priority. With no selection, the whole card is used.";
 const expandedProviders = new Set();
 let shortcutNotice = [];

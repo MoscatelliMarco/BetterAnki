@@ -11,13 +11,10 @@ function selectedCardText() {
     ? selection.toString().trim() : "";
 }
 
-let menuDelay;
 function dismissLookupMenu() {
-  clearTimeout(menuDelay);
   $(".lookupMenu")?.remove();
-  $(".lookupTrigger")?.setAttribute("aria-expanded", "false");
 }
-function showLookupMenu(rect, selected, keyboard = false) {
+function showLookupMenu(rect, selected) {
   dismissLookupMenu();
   const menu = document.createElement("div");
   menu.className = "lookupMenu";
@@ -41,11 +38,9 @@ function showLookupMenu(rect, selected, keyboard = false) {
     menu.append(button);
   }
   $("#swiss").append(menu);
-  $(".lookupTrigger")?.setAttribute("aria-expanded", "true");
   const x = rect.left + rect.width / 2 - menu.offsetWidth / 2;
   const below = innerHeight - rect.bottom;
   placePopup(menu, rect, x, menu.offsetHeight + 16 > below && rect.top > below);
-  if (keyboard) menu.firstChild.focus({preventScroll:true});
   menu.onkeydown = e => {
     e.stopPropagation();
     if (!["ArrowDown", "ArrowUp"].includes(e.key)) return;
@@ -66,7 +61,7 @@ async function copyLookup(text, button) {
   }
 }
 document.addEventListener("pointerdown", e => {
-  if (!e.target.closest(".lookupMenu, .lookupTrigger")) dismissLookupMenu();
+  if (!e.target.closest(".lookupMenu")) dismissLookupMenu();
 });
 window.addEventListener("resize", dismissLookupMenu);
 function prepareLookups(surface) {
@@ -79,32 +74,10 @@ function prepareLookups(surface) {
   wrapper.append(review);
   if (session.lookup) drawLookup(false);
   if (!lookupTargets().length) return;
-  const trigger = document.createElement("button");
-  trigger.className = "lookupTrigger";
-  trigger.setAttribute("aria-expanded", "false");
-  trigger.innerHTML = ic("search") + demoText("Look up") + ic("down");
-  trigger.onmousedown = e => e.preventDefault();
-  trigger.onclick = e => {
-    e.stopPropagation();
-    if ($(".lookupMenu")) dismissLookupMenu();
-    else showLookupMenu(trigger.getBoundingClientRect(), selectedCardText(), !e.detail);
-  };
-  $(".webTrail").append(trigger);
   article.onscroll = dismissLookupMenu;
   article.oncontextmenu = e => {
     e.preventDefault();
     showLookupMenu(new DOMRect(e.clientX, e.clientY), selectedCardText());
-  };
-  article.ondblclick = e => {
-    if (e.target.closest("button,a") || selectedCardText()) return;
-    showLookupMenu(new DOMRect(e.clientX, e.clientY), "");
-  };
-  article.onpointerup = () => {
-    clearTimeout(menuDelay);
-    menuDelay = setTimeout(() => {
-      const text = selectedCardText();
-      if (text && article.isConnected) showLookupMenu(getSelection().getRangeAt(0).getBoundingClientRect(), text);
-    }, 350);
   };
 }
 function lookupKey(event, key) {
@@ -114,7 +87,6 @@ function lookupKey(event, key) {
     return true;
   }
   if (event.target.closest(".lookupPane, .lookupMenu")) return true;
-  if (event.target.closest(".lookupTrigger") && ["Enter", " "].includes(event.key)) return true;
   const text = selectedCardText();
   for (const id of lookupTargets()) {
     const selection = text && prefs.keys["lookup:" + id + ":selection"].includes(key);

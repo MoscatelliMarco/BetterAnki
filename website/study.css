@@ -78,15 +78,10 @@
 .reviewWorkspace { display: flex; position: relative; height: 100%; }
 .reviewWorkspace .webReview { flex: 1; min-width: 0; max-width: 980px; padding-inline: 3%; }
 .webTrail span { margin-left: auto; font-size: 14px; }
-#swiss .lookupTrigger {
-  flex: none; padding: 8px 11px; gap: 6px; border-radius: 10px;
-  background: var(--btn); color: var(--fg); font-size: 14px; font-weight: 500;
-}
-.lookupTrigger svg, .lookupMenu svg, .searchPreview svg { width: 17px; height: 17px; }
-.lookupTrigger svg:last-child { width: 14px; }
+.lookupMenu svg, .searchPreview svg { width: 17px; height: 17px; }
 #swiss .lookupMenu {
   position: fixed; z-index: 20; padding: 5px; background: var(--cardbg);
-  border: 1px solid var(--line); border-radius: var(--radius2);
+  border: 1px solid var(--rule); border-radius: var(--radius2);
   width: max-content; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px);
   overflow: auto; box-shadow: 0 6px 24px #0002;
 }
@@ -170,7 +165,6 @@
 @media (max-width: 500px) {
   .webTrail { gap: 8px; }
   .webTrail span { font-size: 12px; }
-  #swiss .lookupTrigger { padding-inline: 8px; }
   .lookupCaps { margin-left: 0; }
 }
 .demoDraft header, .searchPreview header { flex-wrap: wrap; }
@@ -1409,14 +1403,6 @@ html body:has(> #swiss[data-design="native"]:not(.nativeStudy)) > [data-ba-pet] 
   &.nativeWebReview .webTrail [data-exit] svg {
     width: 15px;
     height: 15px;
-  }
-  &.nativeWebReview .lookupTrigger {
-    border-radius: 5px;
-    border: 1px solid var(--border);
-    background: linear-gradient(180deg, var(--button-gradient-start) 0%, var(--button-gradient-end) 100%);
-    color: var(--fg);
-    font-size: 13px;
-    padding: 5px 10px;
   }
   &.nativeWebReview .webReview article {
     width: min(936px, 94%);

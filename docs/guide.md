@@ -34,13 +34,39 @@ Pets react to ratings at most once every 32 seconds. Longer runs of **Good** or 
 
 **Pet sound effects** is off by default. Turn it on for short sounds when you pet or pick up your companion, when it bumps into a control, digs or lands, and when it reacts to a rating. Sounds and messages have separate switches.
 
-In the desktop reviewer, double-click a word or right-click a selection to copy, search or ask an LLM. Double-click empty space on the card to use the whole card. Drag the divider to resize the browser. Below 820 px it covers the reviewer. Click **×** to return.
+In the desktop reviewer, right-click a selection to copy, search or ask an LLM. Right-click without a selection to use the whole card. Drag the divider to resize the browser. Below 820 px it covers the reviewer. Click **×** to return.
 
-**Settings → Study** lets you disable either feature, switch from Google to Bing, DuckDuckGo, Ecosia, Yandex, Brave Search or Qwant, and enable assistants individually. ChatGPT is enabled by default. When enabled assistants share a shortcut, priority goes to ChatGPT, Claude, Gemini, Grok, then DeepSeek. Shortcuts lists any cleared bindings the next time you open it.
+**Settings → Study** lets you disable either feature, switch from Google to Bing, DuckDuckGo, Ecosia, Yandex, Brave Search or Qwant, and enable assistants individually. ChatGPT is enabled by default. When enabled assistants share a shortcut, priority goes to ChatGPT, Claude, Gemini, Grok, DeepSeek, Copilot, Muse, then Qwen. Shortcuts lists any cleared bindings the next time you open it.
 
 Use **⌘⇧G** for web search and **⌘⇧L** for ChatGPT (Ctrl+Shift on Windows and Linux). In **Settings → Shortcuts**, configure selected text and whole card separately for search and each enabled provider. When both shortcuts match, selected text wins.
 
-Web searches send the selection or just the question. LLM drafts focus on any selected text and include the question. The answer and its images are included only after you reveal it. BetterAnki attempts to paste up to eight local PNG, JPEG or WebP images totaling 8 MiB. Providers can receive drafts and upload attachments before you press Send. Check the draft, especially for sensitive cards. Click the address bar to edit a URL or search, then press Enter. Right-click it for **Insert draft** after signing in or **Copy prompt** if the editor blocks insertion. Browser storage is kept per Anki profile. If a provider rejects embedded sign-in, **Open in default browser** opens your system browser, which uses its own sessions.
+Web searches send the selection or just the question. Ask an LLM includes the question and focuses on any selection. To include the answer and its images, reveal it and ask again. Revealing alone leaves the original draft alone. You can change assistants with another right-click.
+
+**Card images.** BetterAnki marks each position with `[attach image 1]`, `[attach image 2]` and so on. The numbers follow the upload order. A repeated image keeps its number and is attached once. BetterAnki handles up to eight local PNG, JPEG or WebP files totaling 8 MiB. Missing, unsupported and over-limit images appear as `[image unavailable]`.
+
+**Check the chat before sending.** A numbered button above the chat copies that image so you can paste it if the attachment is missing. Sign in if the provider requires it. These buttons show the images from the card, not a delivery receipt. Providers can receive drafts and upload attachments before you press Send.
+
+<details>
+<summary>How BetterAnki attaches images by provider</summary>
+
+The links describe provider capabilities. The upload methods and numbered references are BetterAnki’s own implementation. Chat layouts, account access and model capabilities affect what reaches the assistant.
+
+| Provider | First method BetterAnki tries |
+| --- | --- |
+| [ChatGPT](https://help.openai.com/en/articles/8400551-chatgpt-image-inputs-faq) | The mobile composer’s photo control when present, otherwise clipboard paste |
+| [Claude](https://support.claude.com/en/articles/8241126-upload-files-to-claude) | Clipboard paste into the editor |
+| [Gemini](https://support.google.com/gemini/answer/14903178?hl=en) | An image picker that accepts the whole batch |
+| [Grok](https://grok.com/help/files-and-data/how-do-i-upload-files-to-grok) | The chat’s file uploader |
+| [DeepSeek](https://api-docs.deepseek.com/updates/) | The file uploader. File parsing can extract text, so check that the model can interpret diagrams. |
+| [Copilot](https://support.microsoft.com/en-us/microsoft-copilot/using-image-generation-in-microsoft-copilot) | An image-compatible file picker |
+| [Muse](https://www.meta.com/help/superintelligence/1331373868832401/) | An image-compatible file picker when present |
+| [Qwen](https://qwen.ai/blog?id=qwen-vlo) | The Qwen Chat upload control when it accepts the batch |
+
+If a compatible picker is unavailable, BetterAnki tries pasting the files. If the editor leaves a paste unhandled, BetterAnki can use a compatible picker.
+
+</details>
+
+Click the address bar to edit a URL or search, then press Enter. Right-click it for **Insert draft** after signing in or **Copy prompt** if the editor blocks insertion. Browser storage is kept per Anki profile. If a provider rejects embedded sign-in, **Open in default browser** opens your system browser, which uses its own sessions.
 
 **Settings → Shortcuts** accepts two bindings per action. Select a slot and press a key combination, Backspace to clear, or Esc to cancel. Choose a deck to bind a shortcut that starts it directly. Use **Tab+Enter** to study from All decks, **⌘S** to sync and **⌘[** to go back. Windows and Linux use Ctrl in place of ⌘.
 

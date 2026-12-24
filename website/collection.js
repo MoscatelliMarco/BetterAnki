@@ -90,7 +90,7 @@ let designChoice = savedDesign();
 let accentChoice = savedAccent(swissAccents);
 const systemTheme = matchMedia("(prefers-color-scheme: dark)");
 const demoEngines = ["Google", "Bing", "DuckDuckGo", "Ecosia", "Yandex", "Brave Search", "Qwant"];
-const demoAssistants = ["ChatGPT", "Claude", "Gemini", "Grok", "DeepSeek"];
+const demoAssistants = ["ChatGPT", "Claude", "Gemini", "Grok", "DeepSeek", "Copilot", "Muse", "Qwen"];
 function demoBindings(settings) {
   const keys = settings.keys;
   const owners = new Map();

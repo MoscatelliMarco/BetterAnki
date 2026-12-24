@@ -611,6 +611,8 @@ class BetterAnki(QObject):
             menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
             menu.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
             self.style_dialog(menu)
+            if self.prefs()["design"] == "still":
+                menu.setStyleSheet(menu.styleSheet() + "QMenu { border-radius: 8px; }")
         anchor = QCursor.pos()
         web.page().runJavaScript("""(() => {
             const selection = getSelection();
@@ -2440,24 +2442,6 @@ class BetterAnki(QObject):
             content.head += f"<script>{self.web_appearance()}</script>"
             if context is mw.reviewer:
                 content.head += style("finder.css")
-                content.body += """<script>
-                (() => {
-                let pending;
-                const cancel = () => clearTimeout(pending);
-                for (const event of ["pointerdown", "keydown", "scroll", "contextmenu", "blur"])
-                  window.addEventListener(event, cancel, true);
-                document.addEventListener("mouseup", e => {
-                  if (!e.isTrusted || e.button !== 0 || e.target.isContentEditable ||
-                      e.target.closest("#ba-pet,#ba-trail,#ba-review-bar,#ba-native-gear,button,a,input,textarea,select,[role=button],.replay-button")) return;
-                  const text = getSelection().toString().trim();
-                  if (e.detail !== 2 && !text) return;
-                  pending = setTimeout(() => {
-                    if (text === getSelection().toString().trim() && e.target.isConnected)
-                      pycmd("better-lookup-menu");
-                  }, 350);
-                });
-                })();
-                </script>"""
                 # A session can start without a pet and enable one on either side of a card.
                 content.body += (
                     '<template id="ba-button-style">' + style("review-buttons.css") + "</template>"
@@ -2649,18 +2633,6 @@ class BetterAnki(QObject):
             return True, None
         if isinstance(context, ReviewerBottomBar) and msg.startswith("better-controls:"):
             self.review_controls(msg.removeprefix("better-controls:"))
-            return True, None
-        if context is mw.reviewer and msg == "better-lookup-menu":
-            menu = QMenu(mw.web)
-            menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-            if mw.web.selectedText().strip():
-                selected = mw.web.selectedText()
-                menu.addAction("Copy").triggered.connect(lambda: mw.app.clipboard().setText(selected))
-            self.lookup_menu(mw.web, menu)
-            if menu.actions():
-                menu.popup(QCursor.pos())
-            else:
-                menu.deleteLater()
             return True, None
         if context in (mw.reviewer, mw.overview) and msg == "better-decks":
             self.go("Decks")

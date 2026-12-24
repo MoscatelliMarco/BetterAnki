@@ -12,7 +12,7 @@ from aqt import mw
 from aqt.qt import (QDesktopServices, QEvent, QHBoxLayout, QKeySequence, QLabel, QLineEdit, QMenu, QPoint, QPushButton,
                     QColor, QPalette, QPainter, QPen,
                     QSizePolicy, Qt, QTimer, QUrl, QVBoxLayout, QWidget)
-from PyQt6.QtGui import QPainterPath, QRegion
+from PyQt6.QtGui import QImage, QPainterPath, QRegion
 from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 
@@ -31,6 +31,9 @@ CHATS = {
     "Gemini": "https://gemini.google.com/app",
     "Grok": "https://grok.com/",
     "DeepSeek": "https://chat.deepseek.com/",
+    "Copilot": "https://copilot.com/",
+    "Muse": "https://muse.ai/",
+    "Qwen": "https://chat.qwen.ai/",
 }
 OPTIONS = {
     "webSearch": (True, False), "engine": tuple(ENGINES),
@@ -97,37 +100,64 @@ def shortcut(prefs, key, selection):
 
 
 class Images(HTMLParser):
-    def __init__(self):
+    """Keep one ordered attachment list across both sides of a card."""
+    def __init__(self, folder):
         super().__init__()
-        self.sources = {}
+        self.folder = Path(folder)
+        self.files = []
+        self.labels = {}
+        self.remaining = 8 * 1024 * 1024
 
-    def handle_starttag(self, tag, attrs):
-        if tag == "img" and (src := dict(attrs).get("src")):
-            self.sources[unquote(src)] = None
-
-
-def attachments(html, folder):
-    images = Images()
-    images.feed(html)
-    result = []
-    remaining = 8 * 1024 * 1024
-    for name in images.sources:
-        if not name or Path(name).name != name or "\x00" in name:
-            continue
-        path = Path(folder) / name
+    def add(self, name):
+        if not name or Path(name).name != name or "\x00" in name or len(self.files) >= 8:
+            return None
+        path = self.folder / name
         mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
                 ".webp": "image/webp"}.get(path.suffix.lower())
         try:
-            if not mime or path.is_symlink() or not path.is_file() or path.stat().st_size > remaining:
-                continue
+            if not mime or path.is_symlink() or not path.is_file() or path.stat().st_size > self.remaining:
+                return None
             data = path.read_bytes()
         except OSError:
-            continue
-        remaining -= len(data)
-        result.append([mime, base64.b64encode(data).decode()])
-        if len(result) == 8:
-            break
-    return result
+            return None
+        if not data or len(data) > self.remaining:
+            return None
+        self.remaining -= len(data)
+        self.files.append([mime, base64.b64encode(data).decode()])
+        return len(self.files)
+
+    def handle_starttag(self, tag, attrs):
+        if tag != "img":
+            return
+        name = unquote(dict(attrs).get("src") or "")
+        if name not in self.labels:
+            self.labels[name] = self.add(name)
+        index = self.labels[name]
+        line, column = self.getpos()
+        start = self.lines[line - 1] + column
+        self.parts.append(self.html[self.cursor:start])
+        if start and self.html[start - 1].isalnum():
+            self.parts.append(" ")
+        self.parts.append(f"[attach image {index}]" if index else "[image unavailable]")
+        self.cursor = start + len(self.get_starttag_text())
+        if self.html[self.cursor:self.cursor + 1].isalnum():
+            self.parts.append(" ")
+
+    def render(self, html):
+        self.reset()
+        self.html = html
+        self.lines = [0] + [m.end() for m in re.finditer("\n", html)]
+        self.parts = []
+        self.cursor = 0
+        self.feed(html)
+        self.close()
+        return plain("".join(self.parts) + html[self.cursor:])
+
+
+def attachments(html, folder):
+    images = Images(folder)
+    images.render(html)
+    return images.files
 
 
 def plain(html):
@@ -139,7 +169,8 @@ def request(provider, selection, card, *, revealed=False):
         query = selection or plain(card.question())
         return ENGINES[provider] + quote_plus(query), "", []
     front = card.question()
-    question = plain(front)
+    images = Images(mw.col.media.dir())
+    question = images.render(front)
     back = card.answer() if revealed else ""
     prompt = "Explain what the question is asking"
     prompt += " and why the answer is correct." if revealed else " without giving away the answer."
@@ -147,11 +178,13 @@ def request(provider, selection, card, *, revealed=False):
         prompt += f" Focus on the selected text and explain how it fits.\n\n**Selected text:**\n{selection}"
     prompt += f"\n\n**Question:**\n{question}"
     if revealed:
-        answer = plain(back)
+        answer = images.render(back)
         if question and answer.startswith(question) and answer != question:
             answer = answer[len(question):].strip()
         prompt += f"\n\n**Answer:**\n{answer}"
-    return CHATS[provider], prompt, attachments(front + back, mw.col.media.dir())
+    if images.files:
+        prompt += "\n\nEach [attach image N] refers to the Nth attached image, in upload order."
+    return CHATS[provider], prompt, images.files
 
 
 def menu_binding(prefs, provider, selected):
@@ -393,6 +426,7 @@ class Panel(QWidget):
         self.script = script
         self.serial = 0
         self.prompt_inserted = False
+        self.origin = ""
         self.engine = None
         self.previous_drafts = {}
         self.prompt = ""
@@ -400,6 +434,10 @@ class Panel(QWidget):
         self.browser = Browser(profile, self)
         self.browser.urlChanged.connect(self.location)
         self.browser.loadFinished.connect(self.loaded)
+        self.resize_check = QTimer(self)
+        self.resize_check.setSingleShot(True)
+        self.resize_check.timeout.connect(self.check_resize)
+        self.browser.loadStarted.connect(self.resize_check.stop)
         self.timer = QTimer(self)
         self.timer.setInterval(500)
         self.timer.timeout.connect(self.fill)
@@ -433,11 +471,36 @@ class Panel(QWidget):
             button = BrowserButton(name)
             self.controls[name] = button
             controls.addWidget(button)
+        self.image_bar = QWidget()
+        strip = QHBoxLayout(self.image_bar)
+        strip.setContentsMargins(8, 0, 8, 6)
+        strip.setSpacing(3)
+        strip.addWidget(QLabel("Missing image? Copy"), 1)
+        self.image_buttons = []
+        for i in range(8):
+            button = QPushButton(str(i + 1))
+            button.setFixedSize(26, 26)
+            button.setToolTip(f"Copy image {i + 1} to paste into chat")
+            button.setAccessibleName(f"Copy image {i + 1}")
+            button.clicked.connect(lambda checked=False, index=i: self.copy_image(index))
+            self.image_buttons.append(button)
+            strip.addWidget(button)
+        column.addWidget(self.image_bar)
+        self.image_bar.hide()
         self.apply_appearance(prefs)
         self.bind_controls()
         column.addWidget(self.browser, 1)
         host.installEventFilter(self)
         self.browser.installEventFilter(self)
+
+    def copy_image(self, index):
+        image = QImage.fromData(base64.b64decode(self.images[index][1]))
+        from aqt.utils import tooltip
+        if image.isNull():
+            tooltip(f"Could not read image {index + 1}", parent=self)
+            return
+        mw.app.clipboard().setImage(image)
+        tooltip(f"Image {index + 1} copied", parent=self)
 
     def apply_appearance(self, prefs):
         dark = prefs["dark"]
@@ -480,7 +543,8 @@ class Panel(QWidget):
               margin: 0; padding: 0; border-radius: 11px; }}
             QPushButton:hover, QPushButton:focus {{ border-color: {hover}; }}
         """
-        for button in (self.close_button, *self.controls.values()):
+        self.image_bar.setStyleSheet(f"QLabel {{ color: {fg}; font-size: 12px; }}")
+        for button in (self.close_button, *self.controls.values(), *self.image_buttons):
             button.setStyleSheet(button_style)
 
     def bind_controls(self):
@@ -514,9 +578,17 @@ class Panel(QWidget):
     def eventFilter(self, obj, event):
         if obj is self.browser and event.type() in (QEvent.Type.Move, QEvent.Type.Resize):
             self.align_grip()
+            if event.type() == QEvent.Type.Resize and self.prompt and self.prompt_inserted:
+                self.resize_check.start(250)
         elif obj is self.parentWidget() and event.type() == QEvent.Type.Resize and not self.isHidden():
             self.arrange()
         return False
+
+    def check_resize(self):
+        # Keep the existing serial so user input and sent messages stay protected.
+        if self.prompt_inserted and self.prompt and not self.isHidden() and self.checking:
+            self.confirmations = self.attempts = 0
+            self.fill()
 
     def arrange(self):
         host = self.parentWidget()
@@ -535,6 +607,7 @@ class Panel(QWidget):
     def dismiss(self):
         self.hide()
         self.timer.stop()
+        self.resize_check.stop()
         self.serial += 1
         self.prompt, self.images = "", []
         self.parentWidget().layout().setContentsMargins(0, 0, 0, 0)
@@ -552,19 +625,27 @@ class Panel(QWidget):
 
     def location(self, url):
         self.site.display(url)
-        self.timer.stop()
+        # SPA route changes can happen while the composer is still mounting.
+        if url.scheme() != "https" or url.authority() != self.origin:
+            self.timer.stop()
 
     def open_request(self, url, prompt, images):
         self.serial += 1
         self.timer.stop()
+        self.resize_check.stop()
         self.prompt_inserted = False
         self.destination = QUrl(url)
         self.origin = self.destination.authority()
-        same_images = self.images == images
+        # A reveal can append answer images to the existing tray. Only reload
+        # when earlier files have changed or need to be removed.
+        compatible = images[:len(self.images)] == self.images
+        for i, button in enumerate(self.image_buttons):
+            button.setVisible(i < len(images))
+        self.image_bar.setVisible(bool(images))
         self.prompt, self.images = prompt, images
         current = self.browser.url()
-        if (prompt and same_images and self.isVisible() and current.scheme() == "https"
-                and current.authority() == self.origin):
+        if (prompt and compatible and self.isVisible() and not self.browser.page().isLoading()
+                and current.scheme() == "https" and current.authority() == self.origin):
             self.browser.setFocus()
             self.start_fill()
             self.fill()
@@ -581,6 +662,8 @@ class Panel(QWidget):
             self.start_fill()
 
     def start_fill(self):
+        self.serial += 1
+        self.prompt_inserted = False
         self.attempts = self.confirmations = 0
         self.checking = False
         self.timer.start()
@@ -596,22 +679,24 @@ class Panel(QWidget):
             if serial != self.serial:
                 return
             if result == "edited":
+                self.prompt_inserted = True
+                self.resize_check.stop()
                 return
             if result == "occupied":
                 self.site.setAccessibleDescription("Draft preserved. Open an empty chat or right-click here to copy the prompt.")
             elif result in ("inserted", "matched"):
                 self.checking = True
                 self.confirmations = self.confirmations + 1 if result == "matched" else 0
-                self.prompt_inserted = True
+                self.prompt_inserted = self.confirmations >= 3
                 self.previous_drafts[self.origin] = self.prompt
-                if self.confirmations < 3 and self.attempts < 16:
+                if self.confirmations < 3 and self.attempts < 30:
                     self.timer.start()
-            elif self.attempts < 16:
+            elif self.attempts < 30:
                 self.timer.start()
             else:
                 self.site.setAccessibleDescription("Right-click for Insert draft or Copy prompt")
         args = json.dumps(["https://" + self.origin, self.prompt, [] if self.checking else self.images,
-                           self.previous_drafts.get(self.origin, ""), serial])
+                           self.previous_drafts.get(self.origin, ""), serial, self.checking])
         self.browser.page().runJavaScript(f"({self.script})(...{args})", 1, done)
 
 

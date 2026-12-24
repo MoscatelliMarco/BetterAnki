@@ -1,4 +1,4 @@
-Project-supplied PNGs: ChatGPT, Grok, DeepSeek, Brave Search and DuckDuckGo.
+Project-supplied PNGs: ChatGPT, Grok, DeepSeek, Brave Search, DuckDuckGo, Copilot, Muse and Qwen.
 Brand names and marks identify their respective services.
 
 Provider artwork from Wikimedia Commons. Files listed as public domain or CC0.

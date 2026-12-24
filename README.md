@@ -23,14 +23,14 @@ In **[Browse](docs/guide.md#browse)**, you can edit notes beside the card list, 
 
 ## Look things up beside a card
 
-Double-click a word or right-click a selection to open a resizable side panel. Double-click empty space on the card to use the whole question.
+Right-click selected text or right-click anywhere on the card without a selection to look up the whole question in a resizable side panel.
 
 | Action | macOS | Windows / Linux |
 | --- | --- | --- |
 | Search the web | ⌘ Shift G | Ctrl Shift G |
 | Ask ChatGPT | ⌘ Shift L | Ctrl Shift L |
 
-Choose from seven search engines and enable ChatGPT, Claude, Gemini, Grok or DeepSeek individually in **Settings → Study**. When both shortcuts match, selected text takes priority.
+Choose from seven search engines and enable ChatGPT, Claude, Gemini, Grok, DeepSeek, Copilot, Muse or Qwen individually in **Settings → Study**. When both shortcuts match, selected text takes priority.
 
 Search uses the selection or question. AI drafts include the question and add the answer only after you reveal it. Providers can receive drafts and images before you press **Send**.
 

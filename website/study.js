@@ -326,7 +326,7 @@ document.addEventListener("click", event => {
   if (!session || $("#ba-finder") || $("#preferences")?.open) return;
   const button = event.target.closest("button");
   if (!button) return;
-  if (button.closest(".lookupMenu, .lookupPane, .lookupTrigger")) return;
+  if (button.closest(".lookupMenu, .lookupPane")) return;
   if (button.dataset.view === "Settings") {
     event.stopImmediatePropagation();
     category = "Study";
