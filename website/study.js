@@ -153,6 +153,7 @@ function webAction(action, p) {
         if (!next) return;
         designChoice = next;
         settings.design = next;
+        browseCache = null;
         saveDesign(designChoice);
         if (parent !== window) parent.postMessage({ design: designChoice }, location.origin);
         refreshPreferences();
@@ -370,6 +371,7 @@ function applyBrowserPreferences() {
   const next = browserPrefs();
   if (session && !$("#preferences")?.open) {
     const changed = prefs.lang !== next.lang || prefs.design !== next.design;
+    if (prefs.design !== next.design) browseCache = null;
     prefs = next;
     theme();
     companion.refresh();

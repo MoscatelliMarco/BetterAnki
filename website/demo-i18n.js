@@ -83,6 +83,10 @@ const demoStrings = {
   "Selected": ["Selezionati","Seleccionados","Sélectionnés","Selecionados","Ausgewählt","Kiválasztva","Wybrano"],
   "Selected text takes priority when shortcuts match.": ["A parità di scorciatoia ha la precedenza il testo selezionato.","Si los atajos coinciden, se prioriza el texto seleccionado.","Si les raccourcis sont identiques, la sélection est prioritaire.","Se os atalhos forem iguais, a seleção tem prioridade.","Bei gleichen Kürzeln hat der markierte Text Vorrang.","Azonos billentyűparancsnál a kijelölt szöveg élvez elsőbbséget.","Przy identycznych skrótach pierwszeństwo ma zaznaczony tekst."],
   "Learn": ["Appr.","Apr.","App.","Apr.","Lernen","Tan.","Nauka"],
+  "Collection": ["Collezione","Colección","Collection","Coleção","Sammlung","Gyűjtemény","Kolekcja"],
+  "Future Due": ["Scadenze future","Vencimientos futuros","Échéances à venir","Vencimentos futuros","Zukünftige Fälligkeiten","Jövőbeli esedékesség","Przyszłe powtórki"],
+  "Calendar": ["Calendario","Calendario","Calendrier","Calendário","Kalender","Naptár","Kalendarz"],
+  "Answer Buttons": ["Pulsanti di risposta","Botones de respuesta","Boutons de réponse","Botões de resposta","Antworttasten","Válaszgombok","Przyciski odpowiedzi"],
   "Studied {n} cards in {time} today ({avg}s/card)": [
     "Studiate {n} carte in {time} oggi ({avg}s/carta)",
     "Estudiadas {n} tarjetas en {time} hoy ({avg}s/tarjeta)",

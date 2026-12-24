@@ -43,6 +43,12 @@ function studyAssets() {
       .replace("function renderHomeActivity() {", 'function renderHomeActivity() {\n  if (prefs.design === "native") return;')
       .replace("function deckPage() {", 'function deckPage() {\n  if (prefs.design === "native") return nativeDeckPage();')
       .replace('$(".funFact p")', '$(".funFact p, .ba-native-fact p")');
+    if (name === "editor") return source
+      .replace("function sidebar() {", 'function sidebar() {\n  if (prefs.design === "native") return nativeBrowserSidebar();')
+      .replace("function browserPage() {", 'function browserPage() {\n  if (prefs.design === "native") return nativeBrowserPage();')
+      .replace("function addPage() {", 'function addPage() {\n  if (prefs.design === "native") return nativeAddPage();');
+    if (name === "stats") return source
+      .replace("function details() {", "function betterAnkiDetails() {");
     if (name === "shared") return source
       .replace("  showSync(busy);", "  showSync(busy);\n  nativeNavSync(active, streak);");
     if (name === "app") return source
@@ -55,6 +61,14 @@ function studyAssets() {
       .replace(
         '  updateNav(screen === "Deck" ? "Decks" : screen, streak, busy);',
         '  $("#swiss").classList.toggle("ba-native-stats-app", prefs.design === "native" && screen === "Stats");\n  updateNav(screen === "Deck" ? "Decks" : screen, streak, busy);'
+      )
+      .replace(
+        '          entry.node = prepareBrowserPage(page);\n          entry.lang = prefs.lang;',
+        '          entry.node = prepareBrowserPage(page);\n          entry.lang = prefs.lang;\n          entry.design = prefs.design;'
+      )
+      .replace(
+        'const prepared = initial && browseCache?.lang === prefs.lang ? browseCache.node : null;',
+        'const prepared = initial && browseCache?.lang === prefs.lang && browseCache?.design === prefs.design ? browseCache.node : null;'
       );
     if (name !== "preferences") return source;
     return source.replaceAll('if (prefs.browser) return "";', 'if (!prefs.providerIcons) return "";')

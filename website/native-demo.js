@@ -13,6 +13,8 @@ const nativeGearSvg =
   '1 2.1-2.8 2.5-2.1-1.2-1.8.6-.6 2h-3l-.7-2.2-1.8-.8-2.1 1.1-2.6-2.7 1.2-2.1-.8-2 ' +
   'L1.5 14v-3.5l2.4-.7.8-1.9-1.1-2L6.4 3l2.1 1.4 1-.4ZM16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0Z"/></svg>';
 
+let nativeStatsTab = "anki";
+
 function nativeNavSync(active, streakCount) {
   const navEl = $(".nav");
   if (!navEl) return;
@@ -28,8 +30,9 @@ function nativeNavSync(active, streakCount) {
     tray.className = "ba-native-tray";
     navEl.append(tray);
   }
-  const streakHtml = streakCount
-    ? `<span class="ba-native-streak" aria-label="${esc(t("Current streak") + " · " + dayCount(streakCount))}">${nativeFlameSvg}<span>${fmt(streakCount)}</span></span>`
+  const count = Number.isFinite(streakCount) ? streakCount : 0;
+  const streakHtml = count > 0
+    ? `<span class="ba-native-streak" aria-label="${esc(t("Current streak") + " · " + dayCount(count))}" title="${esc(t("Current streak") + " · " + dayCount(count))}">${nativeFlameSvg}<span>${fmt(count)}</span></span>`
     : "";
   tray.innerHTML = `${streakHtml}<button type="button" class="hitem ba-native-settings-link" data-view="Settings" aria-label="${esc(t("Settings"))}" aria-current="${active === "Settings" ? "page" : "false"}">${nativeGearSvg}<span>${esc(t("Settings"))}</span></button>`;
 }
@@ -227,18 +230,22 @@ function nativeHome() {
 
   return `<div class="ba-native-page ba-native-deckbrowser-page">
     ${topParts.length ? `<div id="ba-native-top-slot">${topParts.join("")}</div>` : ""}
-    <table class="ba-native-deck-table" cellspacing="0" cellpadding="0">
-      <thead>
-        <tr>
-          <th class="decktd">${esc(t("Deck"))}</th>
-          <th class="count">${esc(t("New"))}</th>
-          <th class="count">${esc(demoText("Learn"))}</th>
-          <th class="count">${esc(t("Due"))}</th>
-          <th class="optscol"></th>
-        </tr>
-      </thead>
-      <tbody>${nativeDeckRows(opened)}</tbody>
-    </table>
+    <div class="ba-native-section">
+      <div class="ba-native-card ba-native-deck-card">
+        <table class="ba-native-deck-table" cellspacing="0" cellpadding="0">
+          <thead>
+            <tr>
+              <th class="decktd">${esc(t("Deck"))}</th>
+              <th class="count">${esc(t("New"))}</th>
+              <th class="count">${esc(demoText("Learn"))}</th>
+              <th class="count">${esc(t("Due"))}</th>
+              <th class="optscol"></th>
+            </tr>
+          </thead>
+          <tbody>${nativeDeckRows(opened)}</tbody>
+        </table>
+      </div>
+    </div>
     <div id="ba-native-bottom-slot">${bottomParts.filter(Boolean).map(html => `<div class="ba-native-section">${html}</div>`).join("")}</div>
     ${nativeStudiedToday()}
     <div class="ba-native-bottom-bar">
@@ -304,14 +311,294 @@ function nativeDeckPage() {
   </div>`;
 }
 
+// Native Browser sidebar (matches betteranki/native.py:setup_browser_tree).
+function nativeBrowserSidebar() {
+  const states = ["", "Due", "New", "Learning", "Review", "Suspended", "Buried"];
+  const pinnedItems = prefs.showPinned
+    ? prefs.pins.map(id => decks.get(id)).filter(Boolean)
+    : [];
+  const recentItems = prefs.showRecents
+    ? data.recent.map(id => decks.get(id)).filter(Boolean)
+    : [];
+  const checks = [
+    ["toughest", "Toughest cards", toughestHint],
+    ["duplicates", "Possible duplicates", "Cards from different notes must match in the same direction. Numbers must match in order on each side. Required text similarity drops from 98% to 94% as the text gets longer."],
+    ["inconsistencies", "Inconsistencies", "Checks note fields for missing local media, unmatched math delimiters, braces and LaTeX environments."]
+  ];
+  return `
+    <div class="ba-nb-group">
+      <div class="ba-nb-heading">${ic("stack")}<span>${esc(t("Card state"))}</span></div>
+      ${states.map(s => `<button type="button" class="ba-nb-item${filters.state === s && !filters.deck && !filters.checks.length ? " on" : ""}" data-state="${s}">${esc(t(s || "All cards"))}</button>`).join("")}
+    </div>
+    ${pinnedItems.length ? `<div class="ba-nb-group">
+      <div class="ba-nb-heading">${ic("pin")}<span>${esc(t("Pinned"))}</span></div>
+      ${pinnedItems.map(d => `<button type="button" class="ba-nb-item${filters.deck === d.id ? " on" : ""}" data-deck="${esc(d.id)}" data-deck-tip="${esc(pathOf(d.id))}">${esc(leaf(d.id))}</button>`).join("")}
+    </div>` : ""}
+    ${recentItems.length ? `<div class="ba-nb-group">
+      <div class="ba-nb-heading">${ic("clock")}<span>${esc(t("Recent"))}</span></div>
+      ${recentItems.map(d => `<button type="button" class="ba-nb-item${filters.deck === d.id ? " on" : ""}" data-deck="${esc(d.id)}" data-deck-tip="${esc(pathOf(d.id))}">${esc(leaf(d.id))}</button>`).join("")}
+    </div>` : ""}
+    <div class="ba-nb-group">
+      <div class="ba-nb-heading">${ic("search")}<span>${esc(t("Card checks"))}</span></div>
+      ${checks.map(([key, label, tip]) => `<div class="qualityFilter"><button type="button" data-check="${key}" aria-pressed="${filters.checks.includes(key)}" class="${filters.checks.includes(key) ? "on" : ""}">${esc(t(label))}</button>${infoButton(tip)}</div>`).join("")}
+    </div>
+    <div class="ba-nb-group">
+      <div class="ba-nb-heading">${ic("stack")}<span>${esc(t("Decks"))}</span></div>
+      <button type="button" class="ba-nb-item${!filters.deck ? " on" : ""}" data-deck="">${esc(t("All decks"))}</button>
+      <div class="sideTree">${treeRows("browse", browseOpen, "", filters.deck)}</div>
+    </div>`;
+}
+
+// Native Browser layout: left sidebar tree, top-right cards table, bottom-right note editor.
+function nativeBrowserPage() {
+  const cardCount = roots.reduce((n, d) => n + d.size, 0);
+  const searchHint = t(singularCount(cardCount) ? "Search {n} card by text or tag" : "Search {n} cards by text or tag");
+  return `<div class="browser ba-native-browser" data-panel="${mobilePanel}" data-sidebar="${collapsed ? "collapsed" : "expanded"}">
+    <aside>${nativeBrowserSidebar()}</aside>
+    <div class="ba-nb-main">
+      <div class="ba-nb-toolbar">
+        <button type="button" class="toggle" data-toggle aria-label="${esc(t("Filters"))}" aria-expanded="${narrowBrowse.matches ? mobilePanel === "filters" : !collapsed}">${ic("filters")}</button>
+        <div class="browseSearch">
+          ${ic("search")}
+          <input type="search" class="filterQuery" value="${esc(filters.query)}" placeholder="${esc(searchHint.replace("{n}", fmt(cardCount)))}" aria-label="${esc(t("Search"))}">
+        </div>
+      </div>
+      <section class="results">
+        <div class="cardLine headers">${sortHeaders()}</div>
+        <div class="cardList"></div>
+        <div class="browseFooter">
+          <div class="pagination"></div>
+          ${dropdown("size", filters.size, [25, 50, 100, 250].map(n => [n, t("Show") + " " + n]))}
+        </div>
+      </section>
+      <section class="inspector"></section>
+    </div>
+  </div>`;
+}
+
+// Native Add dialog layout matching Anki Desktop's AddCards window.
+function nativeAddPage() {
+  return `<div class="ba-native-page ba-native-add-page">
+    <div class="ba-native-add-window">
+      <div class="ba-native-add-title">${esc(t("Add"))}</div>
+      <div class="ba-native-add-body">${editorHTML()}</div>
+    </div>
+  </div>`;
+}
+
+// Native Stats dialog with Anki | BetterAnki tab bar above the content.
+function nativeStatsTabs() {
+  return `<div class="ba-stats-tabbar-wrap">
+    <div class="ba-stats-tabs" role="tablist" aria-label="${esc(t("Statistics"))}">
+      <button type="button" role="tab" data-native-stats-tab="anki" aria-selected="${nativeStatsTab === "anki"}">Anki</button>
+      <button type="button" role="tab" data-native-stats-tab="betteranki" aria-selected="${nativeStatsTab === "betteranki"}">BetterAnki</button>
+    </div>
+  </div>`;
+}
+
+function nativeAnkiStatsContent() {
+  if (!statsHistory || !prediction || !charts) {
+    return `<div class="ba-anki-stats"><p class="muted">${esc(t("Loading…"))}</p></div>`;
+  }
+  const today = series(statsHistory, 1, 0)[0];
+  const allDays = series(statsHistory, 365, 0);
+  const recent30 = series(statsHistory, 30, 0);
+  const totalRatings = [0, 1, 2, 3].map(i => sum(allDays, 4 + i));
+  const ratingSum = totalRatings.reduce((a, b) => a + b, 0);
+  const ratingLabels = ratings();
+  const ratingColors = ["#dc2626", "#f59e0b", "#16a34a", "#3b82f6"];
+
+  // Future due (21 days)
+  const futureDays = prediction.map(d => {
+    const [known, forgotten, fresh, practice, relearn] = d.count;
+    return [known, relearn, forgotten, fresh + practice];
+  });
+  const futureMax = Math.max(1, ...futureDays.map(v => v.reduce((a, b) => a + b, 0)));
+
+  // Reviews last 30 days stacked by rating
+  const rev30Max = Math.max(1, ...recent30.map(r => r[4] + r[5] + r[6] + r[7]));
+
+  // Card counts pie
+  const countLabels = ["New", "Learning", "Relearning", "Young", "Mature", "Suspended", "Buried"];
+  const countColors = [
+    "var(--count-new)", "var(--count-learning)", "var(--count-relearning)",
+    "var(--count-young)", "var(--count-mature)", "var(--count-suspended)", "var(--count-buried)"
+  ];
+  const countTotal = charts.counts.reduce((a, b) => a + b, 0) || 1;
+  let angle = 0;
+  const pt = a => [80 + 70 * Math.sin(a), 80 - 70 * Math.cos(a)].join(" ");
+  const sectors = charts.counts.map((c, i) => {
+    if (!c) return "";
+    const start = angle;
+    angle += Math.PI * 2 * c / countTotal;
+    const shape = c === countTotal
+      ? '<circle cx="80" cy="80" r="70"'
+      : `<path d="M80 80 L${pt(start)} A70 70 0 ${c > countTotal / 2 ? 1 : 0} 1 ${pt(angle)} Z"`;
+    return `${shape} fill="${countColors[i]}"/>`;
+  }).join("");
+
+  // Hourly breakdown
+  const hours = Array.from({ length: 24 }, () => 0);
+  for (const [, hour, count] of charts.hourly) hours[hour] += count;
+  const hourMax = Math.max(1, ...hours);
+
+  // Answer buttons max
+  const btnMax = Math.max(1, ...totalRatings);
+
+  // Calendar (last 182 days / 26 weeks)
+  const calDays = series(statsHistory, 182, 0);
+  const calOffset = (dateAgo(calDays.length - 1).getUTCDay() + 6) % 7;
+  const calCells = "<i></i>".repeat(calOffset) + calDays.map((r, i) => {
+    const n = calDays.length - 1 - i;
+    const date = dateText(n, { dateStyle: "medium" });
+    const details = reviewCount(r[0]) + (r[1] > 0 ? " · " + timeStr(r[1]) : "");
+    return `<i class="ba-anki-cal-cell cell" style="--pct:${shade(r[0])}%" data-date="${esc(date)}" data-details="${esc(details)}"></i>`;
+  }).join("");
+
+  return `<div class="ba-anki-stats">
+    <div class="ba-anki-stats-scope" role="group" aria-label="${esc(t("Deck"))}">
+      <button type="button" class="ba-anki-scope-btn${scope ? " on" : ""}" data-anki-scope="deck">${esc(t("Deck"))}</button>
+      <button type="button" class="ba-anki-scope-btn${!scope ? " on" : ""}" data-anki-scope="collection">${esc(demoText("Collection"))}</button>
+      ${scope ? `<span class="ba-anki-scope-name">${esc(pathOf(scope))}</span>` : ""}
+    </div>
+
+    <div class="ba-anki-card">
+      <h3>${esc(t("Today"))}</h3>
+      <p class="ba-anki-today-line">${esc(demoText("Studied {n} cards in {time} today ({avg}s/card)").replace("{n}", fmt(today[0])).replace("{time}", timeStr(today[1])).replace("{avg}", today[0] ? (today[1] / today[0] / 1000).toFixed(1) : "0"))}</p>
+      <div class="ba-anki-today-ratings">
+        ${ratingLabels.map((lbl, i) => `<span><i style="background:${ratingColors[i]}"></i>${esc(lbl)}: <b>${fmt(today[4 + i])}</b></span>`).join("")}
+      </div>
+    </div>
+
+    <div class="ba-anki-card">
+      <h3>${esc(demoText("Future Due"))}</h3>
+      <div class="ba-anki-bars">
+        ${futureDays.map((vals, i) => {
+          const sumVal = vals.reduce((a, b) => a + b, 0);
+          return `<div class="ba-anki-bar-col" data-info="${esc((i ? dateText(-i) : t("Today")) + " · " + fmt(sumVal))}">
+            <div class="ba-anki-bar-stack" style="height:${(sumVal / futureMax) * 100}%">
+              <i style="flex:${vals[0]};background:#16a34a"></i>
+              <i style="flex:${vals[1]};background:#f59e0b"></i>
+              <i style="flex:${vals[2]};background:#dc2626"></i>
+              <i style="flex:${vals[3]};background:#3b82f6"></i>
+            </div>
+            ${i % 5 === 0 ? `<span>${i}</span>` : ""}
+          </div>`;
+        }).join("")}
+      </div>
+      <div class="ba-anki-legend">
+        <span><i style="background:#16a34a"></i>${esc(t("Review"))}</span>
+        <span><i style="background:#3b82f6"></i>${esc(t("New"))}</span>
+        <span><i style="background:#f59e0b"></i>${esc(t("Relearning"))}</span>
+      </div>
+    </div>
+
+    <div class="ba-anki-card">
+      <h3>${esc(demoText("Calendar"))}</h3>
+      <div class="ba-anki-cal">${calCells}</div>
+    </div>
+
+    <div class="ba-anki-card">
+      <h3>${esc(t("Reviews"))} <small>(${esc(t("Monthly"))})</small></h3>
+      <div class="ba-anki-bars">
+        ${recent30.map((r, i) => {
+          const n = 29 - i;
+          const total = r[4] + r[5] + r[6] + r[7];
+          return `<div class="ba-anki-bar-col" data-info="${esc(dateText(n, { dateStyle: "medium" }) + " · " + reviewCount(total))}">
+            <div class="ba-anki-bar-stack" style="height:${(total / rev30Max) * 100}%">
+              ${[0, 1, 2, 3].map(k => `<i style="flex:${r[4 + k]};background:${ratingColors[k]}"></i>`).join("")}
+            </div>
+          </div>`;
+        }).join("")}
+      </div>
+      <div class="ba-anki-legend">
+        ${ratingLabels.map((lbl, i) => `<span><i style="background:${ratingColors[i]}"></i>${esc(lbl)}</span>`).join("")}
+      </div>
+    </div>
+
+    <div class="ba-anki-grid2">
+      <div class="ba-anki-card">
+        <h3>${esc(t("Card counts"))}</h3>
+        <div class="ba-anki-pie-wrap">
+          <svg viewBox="0 0 160 160" aria-hidden="true">${sectors}</svg>
+          <div class="ba-anki-pie-key">
+            ${countLabels.map((lbl, i) => `<div><i style="background:${countColors[i]}"></i><span>${esc(t(lbl))}</span><b>${fmt(charts.counts[i])}</b></div>`).join("")}
+          </div>
+        </div>
+      </div>
+
+      <div class="ba-anki-card">
+        <h3>${esc(demoText("Answer Buttons"))}</h3>
+        <div class="ba-anki-bars ba-anki-answer-bars">
+          ${ratingLabels.map((lbl, i) => {
+            const c = totalRatings[i];
+            return `<div class="ba-anki-bar-col">
+              <div class="ba-anki-bar-stack" style="height:${(c / btnMax) * 100}%">
+                <i style="flex:1;background:${ratingColors[i]}"></i>
+              </div>
+              <span>${esc(lbl)}<br>${pct(c, ratingSum)}</span>
+            </div>`;
+          }).join("")}
+        </div>
+      </div>
+    </div>
+
+    <div class="ba-anki-card">
+      <h3>${esc(t("Hourly breakdown"))}</h3>
+      <div class="ba-anki-bars ba-anki-hourly-bars">
+        ${hours.map((c, h) => `<div class="ba-anki-bar-col" data-info="${esc(String(h).padStart(2, "0") + ":00 · " + reviewCount(c))}">
+          <div class="ba-anki-bar-stack" style="height:${(c / hourMax) * 100}%">
+            <i style="flex:1;background:var(--border-focus)"></i>
+          </div>
+          ${h % 4 === 0 ? `<span>${h}</span>` : ""}
+        </div>`).join("")}
+      </div>
+    </div>
+  </div>`;
+}
+
+function nativeStatsPage() {
+  return `<div class="ba-native-stats-shell">
+    ${nativeStatsTabs()}
+    ${nativeStatsTab === "anki" ? nativeAnkiStatsContent() : betterAnkiDetails()}
+  </div>`;
+}
+
+function details() {
+  return prefs.design === "native" ? nativeStatsPage() : betterAnkiDetails();
+}
+
 document.addEventListener("click", event => {
   if (prefs.design !== "native") return;
   const expand = event.target.closest(".ba-native-deck-table [data-expand]");
-  if (!expand) return;
-  event.stopImmediatePropagation();
-  const id = expand.dataset.expand;
-  if (opened.has(id)) opened.delete(id);
-  else opened.add(id);
-  const tbody = $(".ba-native-deck-table tbody");
-  if (tbody) tbody.innerHTML = nativeDeckRows(opened);
+  if (expand) {
+    event.stopImmediatePropagation();
+    const id = expand.dataset.expand;
+    if (opened.has(id)) opened.delete(id);
+    else opened.add(id);
+    const tbody = $(".ba-native-deck-table tbody");
+    if (tbody) tbody.innerHTML = nativeDeckRows(opened);
+    return;
+  }
+  const tab = event.target.closest("[data-native-stats-tab]");
+  if (tab) {
+    event.stopImmediatePropagation();
+    const next = tab.dataset.nativeStatsTab;
+    if (next !== nativeStatsTab) {
+      nativeStatsTab = next;
+      render(true);
+    }
+    return;
+  }
+  const scopeBtn = event.target.closest("[data-anki-scope]");
+  if (scopeBtn) {
+    event.stopImmediatePropagation();
+    const nextScope = scopeBtn.dataset.ankiScope === "collection" ? "" : (scope || data.current || "");
+    if (nextScope !== scope) {
+      scope = nextScope;
+      historyEnd.Stats = 0;
+      statsCache = null;
+      getStats();
+    }
+  }
 }, true);
