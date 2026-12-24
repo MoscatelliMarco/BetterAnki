@@ -1370,7 +1370,7 @@ def check_pets(addon):
     mode = pet + ".dataset.motion"
     box = pet + ".getBoundingClientRect()"
     from PyQt6.QtTest import QTest
-    from aqt.qt import QPoint, Qt
+    from aqt.qt import QLabel, QPoint, Qt
 
     def drag_to(left, top, web):
         target = web.focusProxy()
@@ -1605,6 +1605,30 @@ def check_pets(addon):
     assert mw.reviewer.card is card and addon.pet_overlay
     assert js(pet + ".offsetWidth === 80", mw.web)
     assert js(f"{REVIEW_ROOT}.querySelector('#ba-counts').getBoundingClientRect().bottom === innerHeight-80", mw.web)
+    # Test the three 3-keycap toggle shortcuts while studying.
+    mw.web.setFocus()
+    mod = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
+    QTest.keyClick(mw.web.focusProxy(), Qt.Key.Key_H, mod)
+    pump(250)
+    assert not addon.conf["hideStudyNav"] and mw.toolbarWeb.isVisible()
+    QTest.keyClick(mw.web.focusProxy(), Qt.Key.Key_H, mod)
+    pump(250)
+    assert addon.conf["hideStudyNav"] and not mw.toolbarWeb.isVisible()
+    with patch.object(addon.mcp, "configure", side_effect=lambda name, val: setattr(addon.mcp, "listener", object() if val else None)):
+        QTest.keyClick(mw.web.focusProxy(), Qt.Key.Key_M, mod)
+        pump(200)
+        assert addon.mcp.listener is not None
+        assert any(w.text() == "Server MCP attivato" for w in mw.findChildren(QLabel))
+        QTest.keyClick(mw.web.focusProxy(), Qt.Key.Key_M, mod)
+        pump(200)
+        assert addon.mcp.listener is None
+        assert any(w.text() == "Server MCP disattivato" for w in mw.findChildren(QLabel))
+    QTest.keyClick(mw.web.focusProxy(), Qt.Key.Key_K, mod)
+    pump(200)
+    assert not addon.conf["showPet"]
+    QTest.keyClick(mw.web.focusProxy(), Qt.Key.Key_K, mod)
+    pump(200)
+    assert addon.conf["showPet"]
     shot("pet-from-review")
     def pet_menu(value):
         js(f"""{pet}.dispatchEvent(new MouseEvent('contextmenu', {{

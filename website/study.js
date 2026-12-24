@@ -356,6 +356,21 @@ document.addEventListener("keydown", event => {
     if (!event.repeat) findDeck(exitReview);
     return;
   }
+  if (!event.isComposing && prefs.keys.togglePet?.includes(key)) {
+    event.preventDefault();
+    if (!event.repeat) webAction("pref", { name: "showPet", value: !prefs.showPet });
+    return;
+  }
+  if (!event.isComposing && prefs.keys.toggleStudyNav?.includes(key)) {
+    event.preventDefault();
+    if (!event.repeat) webAction("pref", { name: "hideStudyNav", value: !prefs.hideStudyNav });
+    return;
+  }
+  if (!event.isComposing && prefs.keys.toggleMCP?.includes(key)) {
+    event.preventDefault();
+    if (!event.repeat) toast(t("Start the server in Anki Desktop."));
+    return;
+  }
   if (lookupKey(event, key)) return;
   const back = event.key === "Escape" || prefs.keys.back.includes(key);
   const action = (session.revealed ? answerActions : ["show"]).find(name => prefs.keys[name].includes(key));
@@ -370,7 +385,7 @@ document.addEventListener("keydown", event => {
 function applyBrowserPreferences() {
   const next = browserPrefs();
   if (session && !$("#preferences")?.open) {
-    const changed = prefs.lang !== next.lang || prefs.design !== next.design;
+    const changed = prefs.lang !== next.lang || prefs.design !== next.design || prefs.hideStudyNav !== next.hideStudyNav;
     if (prefs.design !== next.design) browseCache = null;
     prefs = next;
     theme();

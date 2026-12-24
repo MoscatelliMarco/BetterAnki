@@ -607,6 +607,24 @@ document.addEventListener("keydown", e => {
     if (!e.repeat) navigate("Find");
     return;
   }
+  if (shortcut && prefs.keys.togglePet?.includes(key)) {
+    e.preventDefault();
+    if (!e.repeat) rpc("pref", { name: "showPet", value: !prefs.showPet });
+    return;
+  }
+  if (shortcut && prefs.keys.toggleStudyNav?.includes(key)) {
+    e.preventDefault();
+    if (!e.repeat) rpc("pref", { name: "hideStudyNav", value: !prefs.hideStudyNav });
+    return;
+  }
+  if (shortcut && prefs.keys.toggleMCP?.includes(key)) {
+    e.preventDefault();
+    if (!e.repeat) {
+      if (prefs.browser) toast(t("Start the server in Anki Desktop."));
+      else rpc("toggleMCP");
+    }
+    return;
+  }
   if (!editing) {
     if (screen === "Decks" && prefs.keys.home.includes("Tab+Enter") &&
         key === "Tab" && e.target === document.body && !Object.values(prefs.keys).some(keys => keys.includes("Tab"))) {

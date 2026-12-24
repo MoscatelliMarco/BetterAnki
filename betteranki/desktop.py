@@ -84,6 +84,9 @@ KEYS = {
     "deck": ["Space", "Enter"], "home": ["Tab+Enter"], "back": ["Ctrl+["],
     "find": ["Ctrl+D"], "sync": ["Ctrl+S"], "show": ["Space", "Enter"],
     "again": ["1"], "hard": ["2"], "good": ["3", "Space"], "easy": ["4"],
+    "togglePet": ["Ctrl+Shift+K"],
+    "toggleStudyNav": ["Ctrl+Shift+H"],
+    "toggleMCP": ["Ctrl+Shift+M"],
 }
 RATINGS = ("again", "hard", "good", "easy")
 DEFAULTS = {
@@ -706,6 +709,22 @@ class BetterAnki(QObject):
         if migrate or changes:
             mw.pm.save()
 
+    def toggle_pref(self, name):
+        self.conf[name] = not self.conf.get(name, DEFAULTS[name][0])
+        mw.addonManager.writeConfig(__package__, self.conf)
+        self.appearance()
+
+    def toggle_mcp(self):
+        enabled = self.mcp.listener is None
+        try:
+            self.mcp.configure("server", enabled)
+        except OSError as exc:
+            self.message(str(exc))
+            return
+        finally:
+            self.send("settings", self.dashboard_prefs(self.prefs()))
+        self.message("MCP server enabled" if enabled else "MCP server disabled")
+
     def handle_key(self, event):
         # Study Now and the next page use the same keys. Anki can move
         # focus to its native buttons before the new page is visible.
@@ -725,6 +744,22 @@ class BetterAnki(QObject):
                 event.accept()
                 return True
             return False
+        focus = mw.app.focusWidget()
+        typing = bool(mw.state == "review" and focus and focus.inputMethodQuery(Qt.InputMethodQuery.ImEnabled))
+        toggles = ("togglePet", "toggleStudyNav", "toggleMCP")
+        toggle = next((name for name in toggles if key in bindings[name]), None)
+        if toggle and mw.state in ("deckBrowser", "review", "overview") and (
+            not typing or event.modifiers() & Qt.KeyboardModifier.ControlModifier
+        ):
+            event.accept()
+            if event.type() == QEvent.Type.KeyPress and not event.isAutoRepeat():
+                if toggle == "togglePet":
+                    self.toggle_pref("showPet")
+                elif toggle == "toggleStudyNav":
+                    self.toggle_pref("hideStudyNav")
+                else:
+                    self.toggle_mcp()
+            return True
         if mw.state == "deckBrowser":
             # Handle Command/Ctrl before WebEngine translates platform modifiers.
             if (not self.recording and key in bindings["find"]
@@ -1250,6 +1285,7 @@ class BetterAnki(QObject):
                 }})()""")
             mw.web.eval(f"window.baReviewSettings?.({js(self.pet_prefs())})")
         if mw.state == "review":
+            mw.toolbarWeb.setVisible(not self.hide_study_nav())
             # Keep the floor at the same height through the last exit frame.
             if not self.pet_overlay:
                 self.set_pet_overlay(self.pet_enabled(studying=True))
@@ -2086,6 +2122,8 @@ class BetterAnki(QObject):
                 if isinstance(key, str) and len(key) == 24:
                     mw.pm.profile["betterankiFacts"] = [*history[-49:], key]
                     mw.pm.save()
+            elif action == "toggleMCP":
+                self.toggle_mcp()
             elif action == "mcp":
                 try:
                     self.mcp.configure(p["name"], p["value"])

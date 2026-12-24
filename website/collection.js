@@ -67,7 +67,8 @@ function sampleCollection() {
     settings: { showXP: true, showPinned: true, pins: ["1", "4", "5", "6"], permissions: {}, factHistory: [],
       keys: { deck: ["Space","Enter"], home: ["Tab+Enter"], back: ["Ctrl+["],
         find: navigator.platform.includes("Mac") ? ["Ctrl+D","Meta+D"] : ["Ctrl+D"],
-        sync: ["Ctrl+S"], show: ["Space","Enter"], again: ["1"], hard: ["2"], good: ["3","Space"], easy: ["4"] } } };
+        sync: ["Ctrl+S"], show: ["Space","Enter"], again: ["1"], hard: ["2"], good: ["3","Space"], easy: ["4"],
+        togglePet: ["Ctrl+Shift+K"], toggleStudyNav: ["Ctrl+Shift+H"], toggleMCP: ["Ctrl+Shift+M"] } } };
 }
 function readLocal(key) {
   try { return localStorage.getItem(key); } catch { return null; }
@@ -93,6 +94,9 @@ const demoEngines = ["Google", "Bing", "DuckDuckGo", "Ecosia", "Yandex", "Brave 
 const demoAssistants = ["ChatGPT", "Claude", "Gemini", "Grok", "DeepSeek", "Copilot", "Muse", "Qwen"];
 function demoBindings(settings) {
   const keys = settings.keys;
+  for (const [name, fallback] of [["togglePet", "Ctrl+Shift+K"], ["toggleStudyNav", "Ctrl+Shift+H"], ["toggleMCP", "Ctrl+Shift+M"]]) {
+    if (!keys[name]) keys[name] = [fallback];
+  }
   const owners = new Map();
   for (const [action, values] of Object.entries(keys)) {
     if (!action.startsWith("lookup:")) for (const key of values) owners.set(key, action);

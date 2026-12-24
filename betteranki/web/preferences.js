@@ -2,7 +2,10 @@ const keyActions = {
   deck: ["Study this deck", "deck"], home: ["Study from All decks", "home"],
   back: ["Go back"], find: ["Find a deck"], sync: ["Sync"],
   show: ["Show answer", "question"], again: ["Again", "answer"], hard: ["Hard", "answer"],
-  good: ["Good", "answer"], easy: ["Easy", "answer"]
+  good: ["Good", "answer"], easy: ["Easy", "answer"],
+  togglePet: ["Toggle study pet"],
+  toggleStudyNav: ["Hide navigation bar while studying"],
+  toggleMCP: ["Toggle MCP server"]
 };
 const categories = ["General", "Study", "Shortcuts", "MCP server"];
 let category = "General", recording;
