@@ -35,3 +35,7 @@ Choose from seven search engines and enable ChatGPT, Claude, Gemini, Grok, DeepS
 Search uses the selection or question. AI drafts include the question and add the answer only after you reveal it. Providers can receive drafts and images before you press **Send**.
 
 [See the side panel in the web demo screenshot](docs/images/review.png) · [Read the full guide](docs/guide.md)
+
+## License
+
+BetterAnki is licensed under the [GNU General Public License version 3](LICENSE) (GPL-3.0-only).
