@@ -217,6 +217,26 @@ STATES = {
     "Suspended": "is:suspended",
     "Buried": "is:buried",
 }
+TODAY = {
+    "": "",
+    "Due": "prop:due=0",
+    "Added": "added:1",
+    "Edited": "edited:1",
+    "Studied": "rated:1",
+    "First Review": "introduced:1",
+    "Rescheduled": "resched:1",
+    "Again": "rated:1:1",
+    "Overdue": "is:due -prop:due=0",
+}
+DEFAULT_FLAGS = (
+    (1, "Red"),
+    (2, "Orange"),
+    (3, "Green"),
+    (4, "Blue"),
+    (5, "Pink"),
+    (6, "Turquoise"),
+    (7, "Purple"),
+)
 SORTS = {
     "field": "n.sfld collate nocase",
     "state": "case when c.queue in (1,3,4) then 1 when c.queue=2 and c.due>{today} then 3 else c.queue end",
@@ -315,6 +335,35 @@ def deck_overview(col, deck, cache=None):
     return saved["overview"]
 
 
+def browse_meta(col, cache=None):
+    saved = cache.for_collection(col) if cache else {}
+    if "browse_meta" in saved:
+        return saved["browse_meta"]
+    labels = col.get_config("flagLabels") or {}
+    flags = [
+        dict(
+            id=str(index),
+            name=labels.get(str(index)) or default,
+            custom=bool(labels.get(str(index))),
+        )
+        for index, default in DEFAULT_FLAGS
+    ]
+    notetypes = [
+        dict(
+            id=str(model["id"]),
+            name=model["name"],
+            templates=[
+                dict(ord=int(tpl["ord"]), name=tpl["name"])
+                for tpl in model.get("tmpls", ())
+            ],
+        )
+        for model in sorted(col.models.all(), key=lambda m: m["name"].casefold())
+    ]
+    tags = sorted(col.tags.all(), key=str.casefold)
+    saved["browse_meta"] = dict(flags=flags, notetypes=notetypes, tags=tags)
+    return saved["browse_meta"]
+
+
 def browse(col, req, audit_cache=None, cache=None):
     terms = []
     if did := req.get("deck"):
@@ -324,6 +373,21 @@ def browse(col, req, audit_cache=None, cache=None):
         terms.append(SearchNode(deck=name))
     if state := STATES[req["state"]]:
         terms.append(state)
+    if today := TODAY.get(req.get("today", "")):
+        terms.append(today)
+    flag = str(req.get("flag", ""))
+    if flag == "any":
+        terms.append("-flag:0")
+    elif flag in ("0", "1", "2", "3", "4", "5", "6", "7"):
+        terms.append(f"flag:{flag}")
+    if mid := req.get("notetype"):
+        if str(mid).isdigit() and (model := col.models.get(int(mid))):
+            terms.append(SearchNode(note=model["name"]))
+            tpl = req.get("template")
+            if tpl is not None and str(tpl).isdigit():
+                terms.append(SearchNode(template=int(tpl)))
+    if tag := req.get("tag"):
+        terms.append(SearchNode(tag=tag))
     if q := req["query"].strip():
         if ":" in q or q.startswith(('"', "-", "(")):
             terms.append(q)
@@ -364,7 +428,7 @@ def browse(col, req, audit_cache=None, cache=None):
     if subset:
         rows = col.db.all(
             """
-            select c.id, n.sfld, c.did, c.queue, c.due, n.mid, n.flds
+            select c.id, n.sfld, c.did, c.queue, c.due, n.mid, n.flds, c.flags
             from cards c join notes n on n.id=c.nid where c.id in ("""
             + ",".join(map(str, subset))
             + ")"
@@ -373,7 +437,7 @@ def browse(col, req, audit_cache=None, cache=None):
         today = col.sched.today
         sort_fields = {}
         for cid in subset:
-            field, did, queue, due, mid, fields = lookup[cid]
+            field, did, queue, due, mid, fields, flags = lookup[cid]
             if mid not in sort_fields:
                 sort_fields[mid] = col.models.sort_idx(col.models.get(mid))
             source = fields.split("\x1f")[sort_fields[mid]]
@@ -391,10 +455,12 @@ def browse(col, req, audit_cache=None, cache=None):
                     field=strip_html(str(field))[:500],
                     deck=str(did),
                     state=status,
+                    flag=int(flags) & 7,
                     preview=preview(col, source[:4096]),
                 )
             )
     return dict(total=len(ids), page=page, size=size, cards=cards, search=query,
+                meta=browse_meta(col, cache),
                 initial=editor(col, subset[0]) if subset and req.get("initial") else None)
 
 

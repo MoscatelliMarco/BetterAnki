@@ -58,6 +58,58 @@ class CollectionTests(unittest.TestCase):
         for sort in db.SORTS:
             self.assertEqual(len(self.browse(sort=sort)), 3)
 
+    def test_browse_filters_and_meta(self):
+        rev = self.col.models.by_name("Basic (and reversed card)")
+        note = self.col.new_note(rev)
+        note.fields[:2] = ["Bonjour", "Hello"]
+        note.tags = ["prettify::dark"]
+        self.col.add_note(note, self.it)
+        c1, c2 = note.cards()
+        self.col.set_user_flag_for_cards(1, [c1.id])
+        self.col.set_user_flag_for_cards(4, [c2.id])
+        self.col.set_config("flagLabels", {"1": "Important"})
+
+        # Flags
+        self.assertEqual([x["id"] for x in self.browse(flag="1")], [str(c1.id)])
+        self.assertEqual(self.browse(flag="1")[0]["flag"], 1)
+        self.assertEqual([x["id"] for x in self.browse(flag="4")], [str(c2.id)])
+        self.assertEqual({x["id"] for x in self.browse(flag="any")}, {str(c1.id), str(c2.id)})
+        self.assertEqual(len(self.browse(flag="0")), 3)
+
+        # Note types and templates
+        self.assertEqual({x["id"] for x in self.browse(notetype=str(rev["id"]))}, {str(c1.id), str(c2.id)})
+        self.assertEqual([x["id"] for x in self.browse(notetype=str(rev["id"]), template=0)], [str(c1.id)])
+        self.assertEqual([x["id"] for x in self.browse(notetype=str(rev["id"]), template=1)], [str(c2.id)])
+
+        # Tags and Untagged
+        self.assertEqual({x["id"] for x in self.browse(tag="prettify")}, {str(c1.id), str(c2.id)})
+        self.assertEqual({x["id"] for x in self.browse(tag="prettify::dark")}, {str(c1.id), str(c2.id)})
+        self.assertEqual(len(self.browse(tag="none")), 1)
+
+        # Today filters: verify every option executes cleanly and matches expected cards
+        now = (self.col.sched.day_cutoff - 3600) * 1000
+        self.col.db.execute("update cards set type=2, queue=2, due=? where id=?", self.col.sched.today, c1.id)
+        self.col.db.execute("update cards set type=2, queue=2, due=? where id=?", self.col.sched.today - 2, c2.id)
+        self.col.db.execute("insert into revlog values (?,?,?,?,?,?,?,?,?)", now, c1.id, 0, 1, 1, 1, 0, 500, 0)
+        self.col.db.execute("insert into revlog values (?,?,?,?,?,?,?,?,?)", now + 1, c2.id, 0, 0, 1, 2, 0, 0, 4)
+        self.assertEqual([x["id"] for x in self.browse(today="Due")], [str(c1.id)])
+        self.assertEqual([x["id"] for x in self.browse(today="Overdue")], [str(c2.id)])
+        self.assertEqual(len(self.browse(today="Added")), 5)
+        self.assertEqual(len(self.browse(today="Edited")), 5)
+        self.assertEqual([x["id"] for x in self.browse(today="Studied")], [str(c1.id)])
+        self.assertEqual([x["id"] for x in self.browse(today="First Review")], [str(c1.id)])
+        self.assertEqual([x["id"] for x in self.browse(today="Rescheduled")], [str(c2.id)])
+        self.assertEqual([x["id"] for x in self.browse(today="Again")], [str(c1.id)])
+
+        # Browse meta
+        meta = db.browse(self.col, {**self.filters})["meta"]
+        self.assertEqual(meta["flags"][0], dict(id="1", name="Important", custom=True))
+        self.assertEqual(meta["flags"][1], dict(id="2", name="Orange", custom=False))
+        nt = next(m for m in meta["notetypes"] if m["id"] == str(rev["id"]))
+        self.assertEqual([t["ord"] for t in nt["templates"]], [0, 1])
+        self.assertIn("prettify::dark", meta["tags"])
+        self.assertIn("MyTag", meta["tags"])
+
     def test_edit(self):
         card = self.browse()[0]
         note = db.editor(self.col, card["id"])

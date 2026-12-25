@@ -153,5 +153,14 @@ Object.assign(marks, {
   clock: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 7v5l4 2",
   folder: "M3 19V5h7l2 3h9v11Z",
   moon: "M20 15a9 9 0 0 1-11-11 9 9 0 1 0 11 11Z",
-  sun: "M17 12a5 5 0 1 0-10 0 5 5 0 0 0 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"
+  sun: "M17 12a5 5 0 1 0-10 0 5 5 0 0 0 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1",
+  flag: "M5 21V4h12l-2.5 5L17 14H5",
+  flagOff: "M5 21V4h12l-2.5 5L17 14H5M3 3l18 18",
+  tag: "M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8ZM7.5 7.5h.01",
+  tagOff: "M3 3l18 18M7 3h6l7.6 7.6a2 2 0 0 1 0 2.8l-1.9 1.9M14.3 19.7l-.9.9a2 2 0 0 1-2.8 0L3 13V7",
+  noteType: "M4 5h16v14H4zM4 10h16M9 10v9"
 });
+const flagIcon = id =>
+  id === "0" ? ic("flagOff") :
+  id === "any" ? ic("flag") :
+  `<svg class="flagSolid" data-flag-color="${id}" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" d="M5 21V4"/><path fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" d="M5 4h13l-2.8 5L18 14H5z"/></svg>`;
