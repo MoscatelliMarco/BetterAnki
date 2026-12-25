@@ -307,18 +307,6 @@ function petSettings() {
     pl:["Dźwięki zwierzaka","Krótkie dźwięki przy głaskaniu, zderzeniach, kopaniu, skokach i reakcjach na odpowiedzi."]
   };
   const [soundLabel,soundTip] = sounds[prefs.lang] || sounds.en;
-  const entrances = {
-    en:["Entrance","Default","Walk from right","Dig up"],
-    it:["Ingresso","Predefinito","Da destra","Scava dal basso"],
-    es:["Entrada","Predeterminada","Desde la derecha","Excavar"],
-    fr:["Entrée","Par défaut","Par la droite","En creusant"],
-    pt:["Entrada","Padrão","Pela direita","Cavar"],
-    de:["Auftritt","Standard","Von rechts","Herausgraben"],
-    hu:["Érkezés","Alapértelmezett","Jobbról","Kiásás"],
-    pl:["Wejście","Domyślne","Z prawej","Wykop się"]
-  };
-  const [entrance,standard,walk,dig] = entrances[prefs.lang] || entrances.en;
-  Object.assign(words, {default:standard,walk,dig});
   const open = expandedProviders.has("showPet");
   const choice = (key, label, values) => `<div class="petChoice"><span>${label}</span>
     <div class="choices" role="group" aria-label="${label}">${values.map(value =>
@@ -330,7 +318,6 @@ function petSettings() {
     ${prefs.showPet ? `<div id="petList" class="providerList" ${open ? "" : "inert"}><div>
       <div class="choices">${["cat","dog","bird"].map(kind => `<button data-pref="pet" data-value="${kind}" aria-pressed="${kind === prefs.pet}">${petArt(kind)}${words[kind]}</button>`).join("")}</div>
       ${choice("petSize", words.size, Object.keys(petSizes))}
-      ${prefs.pet === "bird" ? "" : choice("petEntrance", entrance, ["default","walk","dig"])}
       ${choice("petPages", words.pages, ["all","study","other"])}
       <div class="prefToggle"><span><label for="petSpeech">${words.talk}</label> ${infoButton(words.talkTip)}</span>
         <input type="checkbox" id="petSpeech" data-toggle-pref="petSpeech" ${prefs.petSpeech ? "checked" : ""}></div>

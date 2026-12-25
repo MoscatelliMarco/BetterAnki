@@ -27,9 +27,9 @@ const prefs = {showPet:true,pet:"cat",petPages:"all",petSize:"small",petSpeech:f
 const host = () => document.querySelector("#ba-pet");
 prefs.petPages = "study";
 for (const kind of ["cat","dog"]) {
-  for (const entrance of ["walk","dig"]) {
+  for (const [roll, expected, side] of [[0,"walk","left"], [.39,"walk","left"], [.4,"walk","right"], [.79,"walk","right"], [.8,"emerge","dig"], [.99,"emerge","dig"]]) {
     prefs.pet = kind;
-    prefs.petEntrance = entrance;
+    random = roll;
     const scene = studyPet(false, {suspended:true});
     const dialog = document.createElement("div");
     document.body.append(dialog);
@@ -38,16 +38,21 @@ for (const kind of ["cat","dog"]) {
     const pixels = canvas => canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height)
       .data.filter((value,i) => i%4===3 && value).length;
     const [sprite,soil] = actor.shadowRoot.querySelectorAll("canvas");
-    if (entrance === "dig") {
-      check(actor.dataset.motion === "emerge" && !pixels(sprite), kind+" starts underground");
+    if (expected === "emerge") {
+      check(actor.dataset.motion === "emerge" && !pixels(sprite), kind+" starts underground at "+roll);
       step(900);
       const halfway = pixels(sprite);
       check(halfway && pixels(soil), kind+" emerges through flying soil");
       step(1100);
       check(actor.dataset.motion === "rest" && pixels(sprite)>halfway && !pixels(soil), kind+" lands");
+    } else if (side === "left") {
+      check(actor.dataset.motion === "walk" && actor.getBoundingClientRect().right===0,
+        kind+" walks in from left at "+roll);
+      step(40);
+      check(actor.getBoundingClientRect().right>0, kind+" walks right");
     } else {
       check(actor.dataset.motion === "walk" && actor.getBoundingClientRect().left===700 &&
-        actor.style.clipPath, kind+" walks in at the sidebar boundary");
+        actor.style.clipPath, kind+" walks in at the sidebar boundary at "+roll);
       step(40);
       check(actor.getBoundingClientRect().left<700, kind+" walks left");
     }
@@ -61,8 +66,8 @@ for (const kind of ["cat","dog"]) {
     dialog.remove();
   }
 }
+random = .5;
 prefs.pet = "cat";
-prefs.petEntrance = "default";
 prefs.petPages = "all";
 {
   // Standing on Show Answer and revealing taller/wider rating buttons (or
@@ -192,6 +197,21 @@ try {
   step(150);
   check(mode()==="walk","Expected a side entrance");
   checkHandoff();
+  for (const kind of ["cat","dog"]) {
+    for (const [roll, expected, sign] of [[.1,"walk",1],[.5,"walk",-1],[.9,"emerge",0]]) {
+      prefs.pet = kind;
+      pet.refresh();
+      pet.restore({kind, fraction:.5, height:0, away:.1});
+      random = roll;
+      step(150);
+      check(mode()===expected, kind+" comeBack should "+expected+" at "+roll+", got "+mode());
+      if (sign) check((sign < 0 ? pet.pose().fraction > 1 : pet.pose().fraction < 0) && pet.pose().facing === sign,
+        kind+" comeBack side mismatch at "+roll);
+    }
+  }
+  prefs.pet = "cat";
+  random = .5;
+  pet.refresh();
 
   for (const side of [-1,1]) {
     place(side < 0 ? .08 : .92);
@@ -366,19 +386,21 @@ try {
   check(bird.isConnected && bird.dataset.motion==="fly","The outgoing bird should fly away");
   place(.82);
   const dog = host();
+  random = .9;
   prefs.pet = "cat";
   pet.refresh();
   const cat = host();
   step(80);
-  check(dog.dataset.motion==="run" && mode()==="peek","Depart and enter together");
+  check(dog.dataset.motion==="run" && mode()==="emerge","Depart and enter together");
   prefs.pet = "dog";
   pet.refresh();
   step(50);
-  check(host()===dog && mode()==="rest" && cat.dataset.motion==="peek","Reuse dog, finish cat entrance");
+  check(host()===dog && mode()==="rest" && cat.dataset.motion==="emerge","Reuse dog, finish cat entrance");
   later(1900);
   check(cat.dataset.motion==="run","Finish emerging before running off");
   later(1200);
   check(!cat.isConnected && !bird.isConnected,"Retiring animals must be cleaned up");
+  random = .5;
   place(.5);
   prefs.pet = "bird";
   pet.refresh();
@@ -423,7 +445,7 @@ try {
   // Changing "show on pages" departs first, and only re-enters after finishing.
   prefs.showPet = true;
   prefs.petPages = "all";
-  for (const [kind, departMode, enterMode, pick] of [["dog","dig","walk",.1], ["cat","run","peek",.9], ["bird","fly","fly",.5]]) {
+  for (const [kind, departMode, enterMode, pick] of [["dog","dig","walk",.1], ["cat","run","emerge",.9], ["bird","fly","fly",.5]]) {
     random = pick;
     prefs.pet = kind;
     pet.refresh();

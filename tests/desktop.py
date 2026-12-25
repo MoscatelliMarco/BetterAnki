@@ -473,7 +473,7 @@ def check_preferences(addon):
     shot("study-settings")
     click("#showPet")
     assert js("document.querySelectorAll('#petList input:checked').length === 1")
-    assert js("document.querySelector('#ba-pet:popover-open').dataset.motion") == "peek"
+    assert js("document.querySelector('#ba-pet:popover-open').dataset.motion") in ("walk", "emerge")
     for size, width in (("regular", 80), ("big", 106), ("small", 58)):
         click(f"[data-pref=petSize][data-value={size}]", wait=420)
         assert addon.conf["petSize"] == size
@@ -1366,12 +1366,9 @@ def check_pets(addon):
     js("document.querySelector('#petList').scrollIntoView({block:'center'})")
     pump(350)
     pet = "document.querySelector('#ba-pet')"
-    assert js(pet + ".dataset.motion") == "peek"
+    assert js(pet + ".dataset.motion") in ("walk", "emerge")
+    assert js("!document.querySelector('[data-pref=petEntrance]')")
     shot("pet-preview")
-    for option, motion in (("dig", "emerge"), ("walk", "walk"), ("default", "peek")):
-        click(f"[data-pref=petEntrance][data-value={option}]")
-        assert addon.pet_prefs()["petEntrance"] == option
-        assert js(pet + ".dataset.motion") == motion
     assert js("!document.getElementById('petSounds').checked")
     # Render the effects offline so the test never uses the speaker.
     js("""window.AudioContext = class {
@@ -1403,15 +1400,15 @@ def check_pets(addon):
         assert min(old, width) < mid < max(old, width), mid
         pump(300)
         assert js(pet + ".offsetWidth") == width
-        for kind, motion in (("dog", "walk"), ("bird", "fly"), ("cat", "peek")):
+        for kind, motions in (("dog", ("walk", "emerge")), ("bird", ("fly",)), ("cat", ("walk", "emerge"))):
             js(f"window.oldSprite = document.querySelector('[data-ba-pet={kind}]'); void 0")
             click(f"[data-pref=pet][data-value={kind}]", wait=480)
             assert js(pet + ".offsetWidth") == width
             actual = js(pet + ".dataset.motion")
             if js(f"window.oldSprite === {pet}"):
-                assert actual in ("rest", "peek", "fly", "fall"), (kind, actual)
+                assert actual in ("rest", "walk", "emerge", "fly", "fall"), (kind, actual)
             else:
-                assert actual == motion, (kind, actual)
+                assert actual in motions, (kind, actual)
             assert js(f"document.querySelectorAll('[data-ba-pet={kind}]').length") == 1
             if kind == "dog":
                 assert js(pet + ".getBoundingClientRect().bottom === innerHeight")
@@ -1473,8 +1470,13 @@ def check_pets(addon):
     addon.appearance()
     addon.study(str(mw.col.decks.by_name("Knowledge Base")["id"]), lambda: None)
     pump(2400)
+    for _ in range(30):
+        if js(mode, mw.web) == "rest":
+            break
+        pump(300)
     assert js(f"Math.abs({box}.bottom-innerHeight)<2", mw.web)
-    assert js(f"Math.abs({box}.left+29-innerWidth/2) > 250 && {box}.left>40 && {box}.right<innerWidth-40", mw.web)
+    assert js(f"Math.abs({box}.left+29-innerWidth/2) > 250 && {box}.left>40 && {box}.right<innerWidth-40", mw.web), js(
+        f"[{mode}, {box}.left, {box}.right, innerWidth]", mw.web)
     shot("pet-entry")
     assert mw.web.height() == addon.study_host.height()
     assert not mw.bottomWeb.isVisible()

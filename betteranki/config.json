@@ -16,7 +16,6 @@
   "showPet": false,
   "pet": "cat",
   "petSize": "small",
-  "petEntrance": "default",
   "petPages": "study",
   "petSpeech": true,
   "petSounds": false,

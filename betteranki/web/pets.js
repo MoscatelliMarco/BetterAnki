@@ -269,7 +269,6 @@ function studyPet(studying, {startup = false, suspended = false} = {}) {
 function createPet(stage,kind,initial,finished,deferEnter = false) {
   let {studying,preview,nativeBar} = stage;
   let departing = false, pageExit = false;
-  let entranceStyle = prefs.petEntrance;
 
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   // WebEngine documents have different time origins. Keep motion deadlines,
@@ -475,18 +474,11 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
   }
 
   function comeBack() {
-    if (kind !== "bird" && ["walk","dig"].includes(prefs.petEntrance)) return enter();
-    let side = pick([-1,1]);
-    if (kind !== "bird" && bounds.buttons.length && !hasRoom(side)) side *= -1;
-    if (kind === "cat" && Math.random() < .5) return enter();
+    if (kind !== "bird") return enter();
+    const side = pick([-1,1]);
     x = side < 0 ? -half : bounds.width+half;
-    y = bounds.floor;
-    if (kind === "bird") {
-      y = birdPanels(size).length ? bounds.floor-14 : Math.max(ceiling(),bounds.floor*between(.3,.78));
-      fly(birdLanding());
-    } else if (bounds.buttons.length && !hasRoom(side)) {
-      arc(buttonCenter(nearest(x)),"hop");
-    } else walk(spawnPoint(side));
+    y = birdPanels(size).length ? bounds.floor-14 : Math.max(ceiling(),bounds.floor*between(.3,.78));
+    fly(birdLanding());
   }
 
   function special(time) {
@@ -529,21 +521,22 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
     if (kind === "bird") x = birdLanding(false);
     rest();
     if (reduced.matches) return;
-    if (kind !== "bird" && prefs.petEntrance === "dig") {
-      x = spawnPoint(hasRoom(1) || !hasRoom(-1) ? 1 : -1);
-      facing = -sideOf(x);
-      y = support(x);
-      motion = {mode:"emerge", start:now(), duration:1.85};
-    } else if (kind === "cat" && prefs.petEntrance !== "walk") {
-      facing = 1;
-      motion = {mode:"peek", start:now()};
-    } else if (kind === "bird") {
+    if (kind === "bird") {
       const target = x;
       x = b.width+half*.4;
       y = studying || birdPanels(size).length ? b.floor : Math.max(ceiling(),b.floor*.45);
       fly(target);
+      return;
+    }
+    const roll = Math.random();
+    if (roll >= .8) {
+      const side = hasRoom(1) && hasRoom(-1) ? pick([-1,1]) : hasRoom(1) ? 1 : -1;
+      x = spawnPoint(side);
+      facing = -sideOf(x);
+      y = support(x);
+      motion = {mode:"emerge", start:now(), duration:1.85};
     } else {
-      const fromLeft = prefs.petEntrance !== "walk" && Math.random() < .5;
+      const fromLeft = roll < .4;
       const target = !b.buttons.length ? b.width*(fromLeft ? .2 : .8) :
         fromLeft ? b.left/2 : (b.right+b.width)/2;
       x = fromLeft ? -half : b.width+half;
@@ -665,12 +658,6 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
       host.ariaLabel = petWords()[kind];
     }
     mount();
-    if (preview && !departing && kind !== "bird" && entranceStyle !== prefs.petEntrance) {
-      stunned = 0;
-      queuedBump = false;
-      enter();
-    }
-    entranceStyle = prefs.petEntrance;
     layout();
   }
 

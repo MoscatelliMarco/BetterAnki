@@ -24,7 +24,7 @@ In **Settings → Study**, enable **Show pinned decks** and choose **Pin** from 
 
 In **Settings → Study → Study pet**, choose a pixel-art cat, dog or bird. Select **Small** (58 px), **Regular** (80 px) or **Big** (106 px) and choose **All pages**, **Study page** or **Non-study pages**. You can change these settings without leaving a card. If the navigation bar is hidden, use the gear beside the deck name.
 
-- For a cat or dog, select **Walk from right** or **Dig up** under **Entrance** to preview it. **Default** keeps the cat’s peek and the dog’s walk from either side.
+- A cat or dog randomly enters from the left (40%), from the right (40%), or by digging up (20%).
 - A pet set to appear on the dashboard enters 0.5–3 seconds after startup.
 - Move the pointer back and forth over your pet to pet it. Right-click or double-click to choose **S**, **M** or **L**. **Remove** plays the exit animation and turns off **Study pet**. Turn it back on below **Pass or fail** to restore your pet and its preferences.
 - Drag and release to drop your pet, or flick to throw it. Pets can perch on **Study now**, **Show answer** and the rating buttons. When a control or the browser pushes them aside, stars circle their heads.

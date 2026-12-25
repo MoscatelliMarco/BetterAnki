@@ -151,7 +151,6 @@ DEFAULTS = {
     "showPet": (False, True),
     "pet": ("cat", "dog", "bird"),
     "petSize": ("small", "regular", "big"),
-    "petEntrance": ("default", "walk", "dig"),
     "petPages": ("study", "all", "other"),
     "petSpeech": (True, False),
     "petSounds": (False, True),
@@ -580,7 +579,7 @@ class BetterAnki(QObject):
         p = self.prefs()
         keep = ("lang", "showPinned", "showRecents", "showXP", "showFacts",
                 "showDeckOverview", "pins", "factHistory", "showPet", "pet",
-                "petSize", "petPages", "petEntrance", "petSpeech", "petSounds", "hideStudyNav",
+                "petSize", "petPages", "petSpeech", "petSounds", "hideStudyNav",
                 "dark", "design")
         out = {k: p[k] for k in keep}
         out["nativePet"] = True
@@ -2791,7 +2790,7 @@ class BetterAnki(QObject):
 
     def pet_prefs(self):
         prefs = self.prefs()
-        result = {key: prefs[key] for key in ("lang", "pet", "petSize", "showPet", "petPages", "petEntrance", "petSpeech", "petSounds", "hideStudyNav", "design")}
+        result = {key: prefs[key] for key in ("lang", "pet", "petSize", "showPet", "petPages", "petSpeech", "petSounds", "hideStudyNav", "design")}
         result["nativePet"] = True
         if self.shares_dashboard_pet(mw.state):
             result["petPose"] = self.pet_pose
