@@ -68,7 +68,7 @@ window.baReviewControls = ({actions,sides,totals,current,remaining}, target, rea
   panel.dataset.remaining = remaining;
   for (const [i,button] of root.querySelectorAll(".stat button").entries()) {
     button.textContent = sides[i]?.label || "";
-    button.title = sides[i]?.title || "";
+    button.removeAttribute("title");
     button.hidden = sides[i]?.hidden ?? true;
   }
   drawCounts(root.getElementById("ba-counts"), totals, current);

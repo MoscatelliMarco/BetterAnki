@@ -17,18 +17,12 @@ window.baSyncBottomClass = () => {
   document.body.classList.toggle("ba-bottom", !isNative);
   drawCounts(counts, totals, current);
 };
-function sideTooltip(name) {
-  const keys = prefs.keys?.[name] || [];
-  return keys.map(keyLabel).join(" / ");
-}
 window.baSideButtons = (edit, more) => {
   prefs.showEditButton = edit;
   prefs.showMoreButton = more;
   document.querySelectorAll("#innertable .stat button").forEach((button, i) => {
     button.hidden = !(i ? more : edit);
-    const tip = sideTooltip(i ? "more" : "edit");
-    if (tip) button.title = tip;
-    else button.removeAttribute("title");
+    button.removeAttribute("title");
   });
   publishControls();
 };
@@ -76,7 +70,7 @@ function publishControls() {
     }));
   if (!actions.length) return;
   const sides = [...document.querySelectorAll("#innertable .stat button")].map(button =>
-    ({label:button.textContent.trim(), title:button.title, hidden:button.hidden}));
+    ({label:button.textContent.trim(), hidden:button.hidden}));
   pycmd("better-controls:" + JSON.stringify({
     actions, sides, totals, current, remaining:document.body.dataset.remaining
   }));

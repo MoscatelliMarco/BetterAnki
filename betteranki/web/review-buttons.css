@@ -71,24 +71,26 @@ body.ba-bottom #outer {
 }
 .ba-bottom #innertable .stat {
   position: absolute;
-  left: 2vw;
+  left: clamp(20px, 3vw, 44px);
   top: 50px;
 }
 .ba-bottom #innertable .stat:last-child {
   left: auto;
-  right: 2vw;
+  right: clamp(20px, 3vw, 44px);
 }
 .ba-bottom #innertable .stat button[hidden] { display: none; }
 .ba-bottom #innertable .stat button:is(:hover, :focus-visible) {
   color: var(--ba-fg);
-  background: var(--ba-btn);
+  background: none;
 }
 .ba-bottom #innertable .stat button {
   font-size: 14px;
+  font-weight: 500;
   background: none;
   color: var(--ba-sub);
   width: auto;
   height: 42px;
+  transition: color 140ms ease;
 }
 .ba-bottom #ansbut .stattxt {
   display: none;
