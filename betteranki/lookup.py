@@ -13,7 +13,7 @@ from aqt.qt import (QDesktopServices, QEvent, QHBoxLayout, QKeySequence, QLabel,
                     QColor, QPalette, QPainter, QPen,
                     QSizePolicy, Qt, QTimer, QUrl, QVBoxLayout, QWidget)
 from PyQt6.QtGui import QImage, QPainterPath, QRegion
-from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
+from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineScript
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 
 ENGINES = {
@@ -700,9 +700,14 @@ class Panel(QWidget):
         self.browser.page().runJavaScript(f"({self.script})(...{args})", 1, done)
 
 
-def profile(parent):
+def profile(parent, chat_keys):
     folder = Path(mw.pm.profileFolder()) / "betteranki-browser"
     store = QWebEngineProfile("betteranki", parent)
+    script = QWebEngineScript()
+    script.setWorldId(QWebEngineScript.ScriptWorldId.ApplicationWorld)
+    script.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
+    script.setSourceCode(chat_keys)
+    store.scripts().insert(script)
     store.setPersistentStoragePath(str(folder / "storage"))
     store.setCachePath(str(folder / "cache"))
     store.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies)

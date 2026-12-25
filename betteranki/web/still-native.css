@@ -49,16 +49,16 @@
 }
 [data-ba-design="still"] #ba-trail button { color: var(--ba-fg); font-size: 16px; }
 [data-ba-design="still"] #ba-trail button:hover { color: var(--ba-accent); }
-[data-ba-design="still"] #qa {
-  padding-top: clamp(32px, 6vh, 74px);
+[data-ba-design="still"] :is(#qa, #ba-held-front) {
+  padding-top: clamp(24px, 6vh - 8px, 66px);
 }
-[data-ba-design="still"] #qa:has(> [data-ba-prompt]) {
+[data-ba-design="still"] :is(#qa, #ba-held-front):has(> [data-ba-prompt]) {
   max-width: 660px;
   font: 500 clamp(18px, 1.65vw, 23px)/1.55 "DM Sans", sans-serif;
   letter-spacing: -.02em;
   text-wrap: pretty;
 }
-[data-ba-design="still"] #qa > [data-ba-prompt] {
+[data-ba-design="still"] :is(#qa, #ba-held-front) > [data-ba-prompt] {
   display: block;
   margin: 0;
   font: 500 clamp(20px, 12px + 1vw, 24px)/1.45 "DM Sans", sans-serif;

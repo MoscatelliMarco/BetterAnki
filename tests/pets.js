@@ -25,6 +25,78 @@ const step = ms => {
 };
 const prefs = {showPet:true,pet:"cat",petPages:"all",petSize:"small",petSpeech:false};
 const host = () => document.querySelector("#ba-pet");
+prefs.petPages = "study";
+for (const kind of ["cat","dog"]) {
+  for (const entrance of ["walk","dig"]) {
+    prefs.pet = kind;
+    prefs.petEntrance = entrance;
+    const scene = studyPet(false, {suspended:true});
+    const dialog = document.createElement("div");
+    document.body.append(dialog);
+    scene.previewReview(dialog, {width:700,height:80,edges:[240,460]}, true);
+    const actor = host();
+    const pixels = canvas => canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height)
+      .data.filter((value,i) => i%4===3 && value).length;
+    const [sprite,soil] = actor.shadowRoot.querySelectorAll("canvas");
+    if (entrance === "dig") {
+      check(actor.dataset.motion === "emerge" && !pixels(sprite), kind+" starts underground");
+      step(900);
+      const halfway = pixels(sprite);
+      check(halfway && pixels(soil), kind+" emerges through flying soil");
+      step(1100);
+      check(actor.dataset.motion === "rest" && pixels(sprite)>halfway && !pixels(soil), kind+" lands");
+    } else {
+      check(actor.dataset.motion === "walk" && actor.getBoundingClientRect().left===700 &&
+        actor.style.clipPath, kind+" walks in at the sidebar boundary");
+      step(40);
+      check(actor.getBoundingClientRect().left<700, kind+" walks left");
+    }
+    scene.restore({kind,fraction:.5});
+    actor.setPointerCapture = () => {};
+    actor.onpointerdown(new PointerEvent("pointerdown",{clientX:350,clientY:100}));
+    actor.onpointermove(new PointerEvent("pointermove",{clientX:1100,clientY:100}));
+    step(40);
+    check(actor.getBoundingClientRect().right===700, kind+" drag stops at sidebar");
+    scene.suspend();
+    dialog.remove();
+  }
+}
+prefs.pet = "cat";
+prefs.petEntrance = "default";
+prefs.petPages = "all";
+{
+  // Standing on Show Answer and revealing taller/wider rating buttons (or
+  // answering back to Show Answer) must not knock the pet away with stars.
+  const scene = studyPet(true);
+  scene.buttons(1280, 62, [530, 750]);
+  scene.restore({kind:"cat", fraction:640/1280, height:62});
+  step(20);
+  scene.buttons(1280, 70, [380, 496, 508, 624, 636, 752, 764, 880]);
+  step(40);
+  check(host().dataset.motion !== "bump" && !host().hasAttribute("data-stunned"),
+    "Revealing taller rating buttons must not stun a pet on Show Answer");
+  check(Math.abs(host().getBoundingClientRect().bottom - (innerHeight - 70)) < 2,
+    "Pet should ride smoothly onto taller rating buttons");
+  scene.restore({kind:"cat", fraction:850/1280, height:70});
+  step(20);
+  scene.buttons(1280, 62, [530, 750]);
+  step(40);
+  check(host().dataset.motion === "fall" && !host().hasAttribute("data-stunned"),
+    "Answering to a narrower Show Answer should drop the pet without stars");
+  scene.restore({kind:"cat", fraction:440/1280, height:0});
+  step(20);
+  scene.buttons(1280, 62, [530, 750]);
+  step(20);
+  scene.buttons(1280, 62, [380, 496, 508, 624, 636, 752, 764, 880]);
+  step(20);
+  check(host().dataset.motion === "bump",
+    "Rating buttons expanding into a floor pet must still bump it");
+  step(150);
+  check(host().dataset.motion === "bump" && host().hasAttribute("data-stunned"),
+    "Rating buttons expanding into a floor pet must stun it after impact");
+  scene.suspend();
+  host()?.remove();
+}
 for (random of [.1, .5, .99]) {
   const dashboard = studyPet(false, {startup:true});
   const scheduled = timer;

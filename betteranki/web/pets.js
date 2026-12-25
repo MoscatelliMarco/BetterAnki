@@ -28,7 +28,7 @@ function petWords() {
 function petBounds(studying, preview, nativeBar) {
   const box = selector => document.querySelector(selector)?.getBoundingClientRect();
   // Keep the viewport and button edges from the same layout pass.
-  const width = nativeBar?.width ?? (preview ? innerWidth : box(".lookupPane")?.left ?? innerWidth);
+  const width = nativeBar?.width ?? box(".lookupPane")?.left ?? innerWidth;
   const ceiling = preview ? 0 : box("#swiss > .nav")?.bottom || 0;
   let buttons = [];
   if (nativeBar) {
@@ -36,8 +36,9 @@ function petBounds(studying, preview, nativeBar) {
       buttons.push({left:nativeBar.edges[i], right:nativeBar.edges[i+1],
         top:innerHeight-nativeBar.height});
     }
-  } else if (!preview) {
-    const selector = studying ? ".webAnswers :is([data-rating],[data-reveal])" : ".deckStudy [data-start]";
+  } else if (!preview || studying) {
+    const selector = studying ? ".webAnswers :is([data-rating],[data-reveal])"
+      : ".deckStudy [data-start], #ba-native-deck-footer button, #ba-finished-actions button, .ba-native-bottom-bar button";
     buttons = [...document.querySelectorAll(selector)].map(el => el.getBoundingClientRect())
       .filter(rect => rect.width && rect.top < innerHeight && rect.top > ceiling);
   }
@@ -60,7 +61,7 @@ function studyPet(studying, {startup = false, suspended = false} = {}) {
   let active, initial = true;
   // Only delay the saved dashboard pet. Settings previews and review handoffs
   // take precedence, while background preference refreshes keep the same timer.
-  let entrance = null, returnTimer = null, returnAt = 0;
+  let entrance = null, returnTimer = null, returnAt = 0, pendingRestore;
   const savedKind = prefs.pet;
   let lastPetPages = prefs.petPages;
   if (startup && prefs.showPet && prefs.petPages !== "study") {
@@ -115,10 +116,14 @@ function studyPet(studying, {startup = false, suspended = false} = {}) {
       if (selected === savedKind && !stage.preview && !stage.studying) return;
       clearTimeout(entrance);
       entrance = null;
+      if (!selected && !pets.size) notifyGone();
     }
     const pagesChanged = prefs.petPages !== lastPetPages;
     lastPetPages = prefs.petPages;
-    if (!selected) cancelReturn();
+    if (!selected) {
+      cancelReturn();
+      pendingRestore = undefined;
+    }
     if (active && active.kind !== selected) {
       const previous = active;
       active = null;
@@ -139,6 +144,11 @@ function studyPet(studying, {startup = false, suspended = false} = {}) {
         } else if (returnTimer === null) {
           active = createPet(stage,selected,initial,finished);
           pets.set(selected,active);
+          if (pendingRestore !== undefined) {
+            const saved = pendingRestore;
+            pendingRestore = undefined;
+            active.restore(saved);
+          }
         }
       }
     }
@@ -174,7 +184,12 @@ function studyPet(studying, {startup = false, suspended = false} = {}) {
       scheduleReturn(Math.min(1500, returnIn));
     }
     refresh();
-    active?.restore(pose);
+    if (active) {
+      pendingRestore = undefined;
+      active.restore(pose);
+    } else if (pose) {
+      pendingRestore = pose;
+    }
     notifyGone();
   }
   refresh();
@@ -183,7 +198,10 @@ function studyPet(studying, {startup = false, suspended = false} = {}) {
     rate(ease) { active?.rate(ease); },
     pose() { return active?.pose() ?? null; },
     previewState(forSettings = true) {
-      const bar = stage.nativeBar;
+      // A review opened without a pet has no embedded button row yet.
+      // Carry its sidebar boundary in case Settings enables the pet.
+      const bar = stage.studying && prefs.nativePet && stage.nativeBar?.width !== innerWidth
+        ? {width:innerWidth,height:0,edges:[]} : stage.nativeBar;
       const departures = [...pets.values()].filter(actor => actor.departing).map(actor => actor.pose(true));
       const returnIn = returnTimer !== null ? Math.max(0, returnAt - performance.now()) : 0;
       return {pose:active?.pose(forSettings), departures, ...(returnIn > 0 ? {returnIn} : {}), height:bar?.height, edges:bar?.edges, width:bar?.width};
@@ -194,8 +212,9 @@ function studyPet(studying, {startup = false, suspended = false} = {}) {
       stage.preview = dialog;
       stage.studying = Boolean(isStudying);
       const {height,edges,width} = scene || {};
-      if (width>0 && height>0 && Array.isArray(edges) && edges.every(Number.isFinite)) {
-        stage.nativeBar = {width:innerWidth,height,edges:edges.map(edge => edge*innerWidth/width)};
+      if (width>0 && height>=0 && Array.isArray(edges) && edges.every(Number.isFinite)) {
+        // Settings spans the sidebar too. Keep reviewer-local CSS pixels.
+        stage.nativeBar = {width,height,edges};
       }
       resumeScene(scene || {});
     },
@@ -243,6 +262,7 @@ function studyPet(studying, {startup = false, suspended = false} = {}) {
 function createPet(stage,kind,initial,finished) {
   let {studying,preview,nativeBar} = stage;
   let departing = false, pageExit = false;
+  let entranceStyle = prefs.petEntrance;
 
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   // WebEngine documents have different time origins. Keep motion deadlines,
@@ -290,7 +310,7 @@ function createPet(stage,kind,initial,finished) {
   const nearest = center => bounds.buttons.reduce((a,b) =>
     Math.abs(buttonCenter(a)-center) < Math.abs(buttonCenter(b)-center) ? a : b);
   const hasRoom = side => (side < 0 ? bounds.left : bounds.width-bounds.right) >= size+5;
-  const measure = () => petBounds(studying,preview,preview && kind === "bird" ? null : nativeBar);
+  const measure = () => petBounds(studying,preview,nativeBar);
 
   function birdLanding(allowPerch = true) {
     const b = bounds, panels = birdPanels(size);
@@ -448,6 +468,7 @@ function createPet(stage,kind,initial,finished) {
   }
 
   function comeBack() {
+    if (kind !== "bird" && ["walk","dig"].includes(prefs.petEntrance)) return enter();
     let side = pick([-1,1]);
     if (kind !== "bird" && bounds.buttons.length && !hasRoom(side)) side *= -1;
     if (kind === "cat" && Math.random() < .5) return enter();
@@ -501,7 +522,12 @@ function createPet(stage,kind,initial,finished) {
     if (kind === "bird") x = birdLanding(false);
     rest();
     if (reduced.matches) return;
-    if (kind === "cat") {
+    if (kind !== "bird" && prefs.petEntrance === "dig") {
+      x = spawnPoint(hasRoom(1) || !hasRoom(-1) ? 1 : -1);
+      facing = -sideOf(x);
+      y = support(x);
+      motion = {mode:"emerge", start:now(), duration:1.85};
+    } else if (kind === "cat" && prefs.petEntrance !== "walk") {
       facing = 1;
       motion = {mode:"peek", start:now()};
     } else if (kind === "bird") {
@@ -510,7 +536,7 @@ function createPet(stage,kind,initial,finished) {
       y = studying || birdPanels(size).length ? b.floor : Math.max(ceiling(),b.floor*.45);
       fly(target);
     } else {
-      const fromLeft = Math.random() < .5;
+      const fromLeft = prefs.petEntrance !== "walk" && Math.random() < .5;
       const target = !b.buttons.length ? b.width*(fromLeft ? .2 : .8) :
         fromLeft ? b.left/2 : (b.right+b.width)/2;
       x = fromLeft ? -half : b.width+half;
@@ -623,6 +649,12 @@ function createPet(stage,kind,initial,finished) {
       host.ariaLabel = petWords()[kind];
     }
     mount();
+    if (preview && !departing && kind !== "bird" && entranceStyle !== prefs.petEntrance) {
+      stunned = 0;
+      queuedBump = false;
+      enter();
+    }
+    entranceStyle = prefs.petEntrance;
     layout();
   }
 
@@ -688,7 +720,7 @@ function createPet(stage,kind,initial,finished) {
       const mode = saved.animation.motion?.mode;
       const alreadyExiting = kind === "bird"
         ? Boolean(saved.animation.motion?.leaving)
-        : ["peek","dig","run","away"].includes(mode);
+        : ["peek","emerge","dig","run","away"].includes(mode);
       restore(saved);
       if (!alreadyExiting) {
         if (kind === "bird") exitBird();
@@ -699,7 +731,7 @@ function createPet(stage,kind,initial,finished) {
     }
     if (reduced.matches || motion.mode === "away") return dispose();
     if (kind === "bird") exitBird();
-    else if (!["peek","dig","run"].includes(motion.mode)) exitGround();
+    else if (!["peek","emerge","dig","run"].includes(motion.mode)) exitGround();
     layout();
   }
 
@@ -710,7 +742,7 @@ function createPet(stage,kind,initial,finished) {
     host.removeAttribute("aria-hidden");
     host.style.zIndex = "80";
     x = onScreen(x);
-    if (motion.mode !== "peek") {
+    if (!["peek","emerge"].includes(motion.mode)) {
       if (kind === "bird" && y<support(x)-1) fly(spawnPoint(sideOf(x)));
       else if (y<support(x)-1) fall();
       else rest(2.6);
@@ -744,13 +776,8 @@ function createPet(stage,kind,initial,finished) {
     stunned = 0;
     reaction = null;
     queuedBump = false;
-    if (initial && prefs.nativePet && !studying) {
-      // Keep the walk or fall from Study Now. Only a fresh entrance needs
-      // a default position beside the finished actions.
-      restore(prefs.petPose?.kind === kind ? prefs.petPose : {kind, fraction:.82});
-    } else if (initial && prefs.petPages === "all" && !prefs.browser && (studying || prefs.petPose)) {
-      restore(prefs.petPose?.kind === kind ? prefs.petPose : {kind, fraction:.8});
-    } else enter();
+    if (initial && prefs.petPose?.kind === kind && !prefs.browser) restore(prefs.petPose);
+    else enter();
     enableDrag();
     draw(last);
     layout();
@@ -779,6 +806,14 @@ function createPet(stage,kind,initial,finished) {
         ? '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif'
         : '"DM Sans", sans-serif');
     } else {
+      // Native cards can supply light --fg without a matching --cardbg.
+      if (document.documentElement.dataset.baDesign === "native") {
+        host.style.setProperty("--ba-pet-bg", dark ? "#383838" : "#ffffff");
+        host.style.setProperty("--ba-pet-fg", dark ? "#fcfcfc" : "#202020");
+        host.style.setProperty("--ba-pet-line", dark ? "#555555" : "#d3d3d3");
+      } else {
+        for (const key of ["bg", "fg", "line"]) host.style.removeProperty("--ba-pet-" + key);
+      }
       host.style.setProperty("--ba-pet-radius", document.documentElement.dataset.baDesign === "still" ? "12px" : "8px");
       host.style.setProperty("--ba-pet-font", document.documentElement.dataset.baDesign === "native"
         ? '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif'
@@ -1103,10 +1138,16 @@ function createPet(stage,kind,initial,finished) {
       return displace(1,false,true);
     }
     if (["coil","wall","grip"].includes(motion.mode) && b.width !== previous.width) return fall();
-    if (previous.buttons.length>1 && b.buttons.length===1 && Math.abs(y-previous.top)<2 &&
-        x+half>previous.left && x-half<previous.right) return displace(sideOf(x));
+    // A reveal or rating can change button height without striking the pet.
+    // Follow the surface while supported, otherwise let gravity take over.
+    if (previous.buttons.length && b.buttons.length && previous.width === b.width &&
+        Math.abs(y-previous.top)<2 && x+half>previous.left && x-half<previous.right &&
+        !["hop","fall","bump","wall","grip","coil"].includes(motion.mode)) {
+      if (!overRow(x)) return fall();
+      y = b.top;
+    }
     if (motion.mode === "bump" && b.width === previous.width) return;
-    if (motion.mode === "peek") {
+    if (["peek","emerge"].includes(motion.mode)) {
       if (overRow(x) && hasRoom(1)) x = (b.width+b.right)/2;
       y = support(x);
       return;
@@ -1142,8 +1183,12 @@ function createPet(stage,kind,initial,finished) {
       case "pat":
         if (time > m.stop+.85) rest(1.8);
         return;
-      case "peek":
-        if (time-m.start >= 1.85) departing ? exitGround() : rest(1.1);
+      case "peek": case "emerge":
+        if (m.mode === "emerge" && !m.sounded) {
+          m.sounded = true;
+          if (time-m.start < .25) sound("dig");
+        }
+        if (time-m.start >= (m.duration ?? 1.85)) departing ? exitGround() : rest(1.1);
         return;
       case "rest":
         if (reaction && time >= reaction.expires) reaction = null;
@@ -1284,7 +1329,10 @@ function createPet(stage,kind,initial,finished) {
     const mode = motion.mode;
     if (host.dataset.motion !== mode) host.dataset.motion = mode;
     host.style.transform = `translate3d(${x-half}px,${y-size}px,0)`;
-    host.style.pointerEvents = departing || mode === "peek" || mode === "away" ? "none" : "auto";
+    // A popover can paint beyond the reviewer during an entrance, exit or throw.
+    host.style.clipPath = bounds.width < innerWidth
+      ? `inset(-100vh ${x+half-bounds.width}px -100vh -100vw)` : "";
+    host.style.pointerEvents = departing || ["peek","emerge","away"].includes(mode) ? "none" : "auto";
     host.style.opacity = mode === "away" ? "0" : "1";
     const elapsed = time-(motion.start ?? time);
     const progress = motion.duration ? clamp(elapsed/motion.duration,0,1) : 0;
@@ -1327,6 +1375,8 @@ function createPet(stage,kind,initial,finished) {
     } else if (stars) {
       pose = "stunned";
       angle = 8*wave;
+    } else if (mode === "emerge") {
+      angle = -facing*(8+5*wave)*Math.sin(Math.PI*progress);
     } else if (mode === "dig") {
       angle = facing*(6+4*wave);
     } else if (mode === "react") {

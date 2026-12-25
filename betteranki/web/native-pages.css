@@ -18,7 +18,7 @@
               rgba(20, 20, 20, 0.14) 0px 1px 1px 0px,
               rgba(20, 20, 20, 0.12) 0px 1px 3px 0px;
 }
-body:not(.fancy) .ba-native-tray {
+body:is(:not(.fancy), .flat) .ba-native-tray {
   margin-right: 8px;
   background: transparent;
   box-shadow: none;
@@ -209,6 +209,8 @@ body.ba-native-deckbrowser table:has(tr.deck, tr.top-level-drag-row) td.optscol 
   }
 }
 .ba-native-xp-btn {
+  margin: 0;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -933,14 +935,17 @@ dialog.ba-native-dialog .challengeList [role=status] {
   width: 16px;
   height: 16px;
 }
-/* When remaining counts are configured to Never or Always in Native reviewer. */
-body.ba-native-bottom[data-remaining="never"] .stattxt,
+/* Use one count row even when Anki supplies its own inside Show Answer. */
+body.ba-native-bottom #innertable { box-sizing: border-box; padding-inline: 20px; }
+body.ba-native-bottom .stat button[hidden],
+body.ba-native-bottom #ansbut .stattxt,
 body.ba-native-bottom[data-remaining="never"] #ba-counts {
   display: none !important;
 }
 body.ba-native-bottom #ba-counts {
   text-align: center;
   font-size: 12px;
+  font-weight: 400;
   color: var(--fg-subtle);
   padding-top: 2px;
 }
@@ -952,25 +957,9 @@ body.ba-native-bottom[data-remaining="hover"]:has(#ansbut:hover) #ba-counts,
 body.ba-native-bottom[data-remaining="hover"]:has(#ba-counts:hover) #ba-counts {
   opacity: 1;
 }
-body.ba-native-bottom[data-remaining="hover"] #ansbut .stattxt {
-  opacity: 0;
-  transition: opacity 130ms ease;
-}
-body.ba-native-bottom[data-remaining="hover"] #ansbut:hover .stattxt {
-  opacity: 1;
-}
-body.ba-native-bottom[data-remaining="always"] #ba-counts {
-  opacity: 1;
-}
-body.ba-native-bottom[data-remaining="always"] .stattxt {
-  opacity: 1;
-}
-#ba-counts .current {
+body.ba-native-bottom #ba-counts .current {
   text-decoration: underline;
   text-underline-offset: 2px;
-}
-#ba-counts b {
-  font-weight: 600;
 }
 body:has(#ba-review-bar) #qa {
   padding-bottom: calc(96px + var(--pet-size, 0px));

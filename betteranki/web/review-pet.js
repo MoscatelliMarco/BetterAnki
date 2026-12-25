@@ -50,7 +50,13 @@ window.baMeasureReviewBar = async (width, height) => {
 };
 root.addEventListener("click", event => {
   const button = event.target.closest("button");
-  if (button) pycmd(button.dataset.command);
+  if (!button) return;
+  if (button.dataset.command === "more") {
+    const r = button.getBoundingClientRect();
+    pycmd("better-more:" + JSON.stringify([r.left, r.top, r.right, r.bottom]));
+    return;
+  }
+  pycmd(button.dataset.command);
 });
 window.baReviewControls = ({actions,sides,totals,current,remaining}, target, readyToken) => {
   const mount = !bar.isConnected;
@@ -63,6 +69,7 @@ window.baReviewControls = ({actions,sides,totals,current,remaining}, target, rea
   for (const [i,button] of root.querySelectorAll(".stat button").entries()) {
     button.textContent = sides[i]?.label || "";
     button.title = sides[i]?.title || "";
+    button.hidden = sides[i]?.hidden ?? true;
   }
   drawCounts(root.getElementById("ba-counts"), totals, current);
   // Timer ticks must preserve hover, focus and a mouse press in progress.
@@ -78,12 +85,11 @@ window.baReviewControls = ({actions,sides,totals,current,remaining}, target, rea
     return;
   }
   middle.dataset.actions = signature;
-  middle.replaceChildren(...actions.map(({ease,label,interval,title}) => {
+  middle.replaceChildren(...actions.map(({ease,label,interval}) => {
     const button = document.createElement("button");
     if (ease) button.dataset.ease = ease;
     else button.id = "ansbut";
     button.dataset.command = ease ? "ease" + ease : "ans";
-    button.title = title;
     button.textContent = label;
     if (interval) {
       const time = document.createElement("span");
@@ -123,6 +129,38 @@ window.baHideReviewControls = () => {
   bar.style.visibility = "";
   bar.remove();
 };
+
+// Anki replaces #qa and hides it while MathJax typesets the answer.
+// Keep the displaced question in its old position until the same paint
+// that exposes the answer. Ordinary synchronous flips need no extra frame.
+const reviewCard = document.getElementById("qa");
+let heldFront;
+new MutationObserver(records => {
+  if (reviewCard.style.opacity !== "0") {
+    heldFront?.remove();
+    heldFront = null;
+    return;
+  }
+  if (heldFront) return;
+  const swap = records.find(r => r.removedNodes.length &&
+    Array.from(r.addedNodes).some(node => node.matches?.("script[data-ba-answer]")));
+  if (!swap) return;
+  const front = heldFront = document.createElement("div");
+  requestAnimationFrame(() => {
+    if (heldFront !== front) return;
+    front.id = "ba-held-front";
+    front.inert = true;
+    const box = reviewCard.getBoundingClientRect();
+    Object.assign(front.style, {
+      position:"fixed", left:box.left + "px", top:box.top + "px",
+      width:box.width + "px", margin:"0", pointerEvents:"none"
+    });
+    front.append(...swap.removedNodes);
+    front.querySelectorAll("script,style,link,iframe,object,embed,audio,video").forEach(el => el.remove());
+    front.querySelectorAll("[id]").forEach(el => el.removeAttribute("id"));
+    reviewCard.before(front);
+  });
+}).observe(reviewCard, {childList:true, attributeFilter:["style"]});
 
 // Emphasize a simple front on both sides, without rebuilding a template
 // or moving its answer divider, media, scripts or interactive elements.

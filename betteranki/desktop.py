@@ -60,7 +60,7 @@ from aqt.progress import ProgressDialog
 from aqt.reviewer import Reviewer, ReviewerBottomBar
 from aqt.sync import full_sync, sync_login
 from aqt.toolbar import TopToolbar
-from aqt.utils import GetTextDialog, no_bundled_libs, showText, tr
+from aqt.utils import GetTextDialog, no_bundled_libs, shortcut, showText, tr
 from aqt.webview import AnkiWebView
 
 from . import collection as db, lookup, native as native_ui
@@ -87,8 +87,55 @@ KEYS = {
     "togglePet": ["Ctrl+Shift+K"],
     "toggleStudyNav": ["Ctrl+Shift+H"],
     "toggleMCP": ["Ctrl+Shift+M"],
+    "edit": ["E"],
+    "more": ["M"],
+    "flag1": ["Ctrl+1"],
+    "flag2": ["Ctrl+2"],
+    "flag3": ["Ctrl+3"],
+    "flag4": ["Ctrl+4"],
+    "flag5": ["Ctrl+5"],
+    "flag6": ["Ctrl+6"],
+    "flag7": ["Ctrl+7"],
+    "buryCard": ["-"],
+    "resetCard": ["Ctrl+Alt+N"],
+    "setDueDate": ["Ctrl+Shift+D"],
+    "suspendCard": ["@"],
+    "options": ["O"],
+    "cardInfo": ["I"],
+    "previousCardInfo": ["Ctrl+Alt+I"],
+    "markNote": ["*"],
+    "buryNote": ["="],
+    "suspendNote": ["!"],
+    "createCopy": ["Ctrl+Alt+E"],
+    "deleteNote": ["Ctrl+Backspace" if sys.platform == "darwin" else "Ctrl+Delete"],
+    "replayAudio": ["R"],
+    "pauseAudio": ["5"],
+    "audioBack": ["6"],
+    "audioForward": ["7"],
+    "recordVoice": ["Shift+V"],
+    "replayVoice": ["V"],
+    "autoAdvance": ["Shift+A"],
 }
 RATINGS = ("again", "hard", "good", "easy")
+REVIEW_CARD_ACTIONS = (
+    "edit", "more", "flag1", "flag2", "flag3", "flag4", "flag5", "flag6", "flag7",
+    "buryCard", "resetCard", "setDueDate", "suspendCard", "options", "cardInfo",
+    "previousCardInfo", "markNote", "buryNote", "suspendNote", "createCopy",
+    "deleteNote", "replayAudio", "pauseAudio", "audioBack", "audioForward",
+    "recordVoice", "replayVoice", "autoAdvance",
+)
+SUPPRESSED_REVIEW_KEYS = {
+    "Space", "Enter", "1", "2", "3", "4", "F5",
+    *(key for name in REVIEW_CARD_ACTIONS for key in KEYS[name]),
+}
+
+
+def normalize_key(key):
+    if key.endswith("+") and key.startswith("Shift+") and len(key) == 7:
+        return "+"
+    if key.startswith("Shift+") and len(key) == 7 and not key[-1].isalnum():
+        return key[-1]
+    return key
 DEFAULTS = {
     **lookup.OPTIONS,
     "showPinned": (False, True),
@@ -99,9 +146,12 @@ DEFAULTS = {
     "showRecents": (True, False),
     "showRemaining": ("hover", "never", "always"),
     "hideStudyNav": (False, True),
+    "showEditButton": (True, False),
+    "showMoreButton": (True, False),
     "showPet": (False, True),
     "pet": ("cat", "dog", "bird"),
     "petSize": ("small", "regular", "big"),
+    "petEntrance": ("default", "walk", "dig"),
     "petPages": ("study", "all", "other"),
     "petSpeech": (True, False),
     "petSounds": (False, True),
@@ -246,12 +296,14 @@ class BetterAnki(QObject):
             self.conf.setdefault("alsoChatGPT", False)
         if isinstance(self.conf.get("showRemaining"), bool):
             self.conf["showRemaining"] = "always" if self.conf["showRemaining"] else "never"
+        self.sync_required = 0
         self.sync_pending = False
-        native_status = mw.toolbar.set_sync_status
+        self.native_set_sync_status = mw.toolbar.set_sync_status
 
         def sync_status_changed(status):
-            native_status(status)
-            self.sync_pending = bool(status.required)
+            self.native_set_sync_status(status)
+            self.sync_required = int(status.required)
+            self.sync_pending = bool(self.sync_required)
             if self.open:
                 self.send("syncPending", self.sync_pending)
                 self.toolbar()
@@ -305,6 +357,8 @@ class BetterAnki(QObject):
         self.selecting_deck = False
         self.pending_native_overview = None
         self.pending_deck_menu_rect = None
+        self.pending_more_rect = None
+        self._native_deck_seen = False
         self._overview_preloaded = False
         self._syncing_theme = False
         self.track_reviewer_document(
@@ -375,6 +429,7 @@ class BetterAnki(QObject):
         gui_hooks.reviewer_will_answer_card.append(self.check_rating)
         gui_hooks.reviewer_did_answer_card.append(self.pet_rating)
         gui_hooks.webview_will_show_context_menu.append(self.lookup_menu)
+        gui_hooks.reviewer_will_show_context_menu.append(self.review_menu)
         gui_hooks.card_will_show.append(self.card_html)
         gui_hooks.deck_browser_did_render.append(self.deck_rendered)
         gui_hooks.deck_browser_will_render_content.append(self.native_deck_browser_content)
@@ -509,6 +564,7 @@ class BetterAnki(QObject):
     def native_browser_sidebar_menu(self, sidebar, menu, item, index):
         if self.open and self.is_native():
             menu.setProperty("betterAnkiMenu", True)
+            self.style_native_popup(menu)
             native_ui.browser_sidebar_menu(self, sidebar, menu, item, index)
 
     def native_browser_search(self, context):
@@ -523,10 +579,12 @@ class BetterAnki(QObject):
         p = self.prefs()
         keep = ("lang", "showPinned", "showRecents", "showXP", "showFacts",
                 "showDeckOverview", "pins", "factHistory", "showPet", "pet",
-                "petSize", "petPages", "petSpeech", "petSounds", "hideStudyNav",
+                "petSize", "petPages", "petEntrance", "petSpeech", "petSounds", "hideStudyNav",
                 "dark", "design")
         out = {k: p[k] for k in keep}
         out["nativePet"] = True
+        if self.shares_dashboard_pet(mw.state):
+            out["petPose"] = self.pet_pose
         if p["showFacts"]:
             from .facts import localized_facts
             scores = self.fact_cache.get("scores", mw.pm.profile.get("betterankiFactScores"))
@@ -538,6 +596,8 @@ class BetterAnki(QObject):
             return
         snap = snapshot if snapshot is not None else self.last_snapshot
         if mw.state == "deckBrowser":
+            if self.pet_enabled(studying=False):
+                mw.bottomWeb.setVisible(False)
             payload = {"prefs": self.native_deck_prefs()}
             if snap is not None:
                 payload["data"] = native_ui.native_deck_data(snap)
@@ -582,6 +642,8 @@ class BetterAnki(QObject):
                 menu.setProperty("betterAnkiTriggerRect", rect)
                 menu.setProperty("betterAnkiAnchor", QPoint(rect.center().x(), rect.bottom()))
             menu.aboutToHide.connect(self.release_deck_menu_trigger)
+        else:
+            self.style_native_popup(menu)
         if self.conf.get("showPinned"):
             did = str(did)
             pinned = did in self.pins()
@@ -609,10 +671,52 @@ class BetterAnki(QObject):
         self.send("settings", self.dashboard_prefs(self.prefs()))
         self.request_refresh()
 
-    def lookup_menu(self, web, menu):
-        if not self.open or web is not mw.web or mw.state != "review":
-            return
-        if not self.is_native():
+    def style_native_popup(self, menu):
+        dark = self.prefs()["dark"]
+        bg, fg, line, rule, selected = (
+            ("#2f2f2f", "#fcfcfc", "#4a4a4a", "#3f3f3f", "rgba(96, 165, 250, 0.28)")
+            if dark
+            else ("#fcfcfc", "#141414", "#d0d0d0", "#e6e6e6", "rgba(59, 130, 246, 0.16)")
+        )
+        menu.setWindowFlags(
+            menu.windowFlags()
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.NoDropShadowWindowHint
+        )
+        menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        menu.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        menu.setStyleSheet(f"""
+            QMenu {{
+                background: {bg};
+                color: {fg};
+                border: 1px solid {line};
+                border-radius: 8px;
+                padding: 4px;
+                margin: 0;
+                outline: none;
+            }}
+            QMenu::item {{
+                border-radius: 5px;
+                padding: 5px 24px 5px 12px;
+            }}
+            QMenu::item:selected {{
+                background: {selected};
+                color: {fg};
+            }}
+            QMenu::item:disabled {{
+                color: #858585;
+            }}
+            QMenu::separator {{
+                height: 1px;
+                background: {rule};
+                margin: 4px 8px;
+            }}
+        """)
+
+    def style_menu(self, menu):
+        if self.is_native():
+            self.style_native_popup(menu)
+        else:
             menu.setWindowFlags(
                 menu.windowFlags()
                 | Qt.WindowType.FramelessWindowHint
@@ -623,6 +727,118 @@ class BetterAnki(QObject):
             self.style_dialog(menu)
             if self.prefs()["design"] == "still":
                 menu.setStyleSheet(menu.styleSheet() + "QMenu { border-radius: 8px; }")
+
+    def review_menu_action_map(self):
+        return {
+            tr.studying_bury_card(): "buryCard",
+            tr.actions_with_ellipsis(action=tr.actions_forget_card()): "resetCard",
+            tr.actions_with_ellipsis(action=tr.actions_set_due_date()): "setDueDate",
+            tr.actions_suspend_card(): "suspendCard",
+            tr.actions_options(): "options",
+            tr.actions_card_info(): "cardInfo",
+            tr.actions_previous_card_info(): "previousCardInfo",
+            tr.studying_mark_note(): "markNote",
+            tr.studying_bury_note(): "buryNote",
+            tr.studying_suspend_note(): "suspendNote",
+            tr.actions_with_ellipsis(action=tr.actions_create_copy()): "createCopy",
+            tr.studying_delete_note(): "deleteNote",
+            tr.actions_replay_audio(): "replayAudio",
+            tr.studying_pause_audio(): "pauseAudio",
+            tr.studying_audio_5s(): "audioBack",
+            tr.studying_audio_and5s(): "audioForward",
+            tr.studying_record_own_voice(): "recordVoice",
+            tr.studying_replay_own_voice(): "replayVoice",
+            tr.actions_auto_advance(): "autoAdvance",
+        }
+
+    def review_menu(self, reviewer, menu):
+        if not self.open:
+            return
+        bindings = self.bindings()
+        mapping = self.review_menu_action_map()
+        flag_labels = {flag.label: f"flag{flag.index}" for flag in mw.flags.all()}
+        for popup in [menu, *menu.findChildren(QMenu)]:
+            self.style_menu(popup)
+            for action in popup.actions():
+                name = mapping.get(action.text().replace("&", "")) or flag_labels.get(action.text().replace("&", ""))
+                if name and name in bindings:
+                    keys = bindings[name]
+                    action.setShortcut(QKeySequence(keys[0]) if keys else QKeySequence())
+        menu.setProperty("betterAnkiMenu", True)
+        menu.setProperty("betterAnkiReviewMenu", True)
+        rect = self.pending_more_rect
+        self.pending_more_rect = None
+        if rect is not None:
+            menu.setProperty("betterAnkiMoreRect", rect)
+
+    def open_more_menu(self, rect=None):
+        if not self.open or mw.state != "review":
+            return
+        if rect is not None:
+            self.pending_more_rect = rect
+            mw.reviewer.showContextMenu()
+            return
+        web = mw.web if self.pet_overlay else mw.bottomWeb
+        selector = (
+            "document.getElementById('ba-review-bar')?.shadowRoot?.querySelector('.stat:last-child button')"
+            if self.pet_overlay
+            else "document.querySelector('#innertable .stat:last-child button')"
+        )
+        token = self.transition
+
+        def ready(box):
+            if not self.open or mw.state != "review" or token != self.transition:
+                return
+            if isinstance(box, list) and len(box) == 4:
+                zoom = web.zoomFactor()
+                tl = web.mapToGlobal(QPoint(round(box[0] * zoom), round(box[1] * zoom)))
+                br = web.mapToGlobal(QPoint(round(box[2] * zoom), round(box[3] * zoom)))
+                self.pending_more_rect = QRect(tl, br)
+            mw.reviewer.showContextMenu()
+
+        web.evalWithCallback(f"""(() => {{
+            const button = {selector};
+            if (!button || button.hidden) return null;
+            const r = button.getBoundingClientRect();
+            return r.width && r.height ? [r.left, r.top, r.right, r.bottom] : null;
+        }})()""", ready)
+
+    def position_more_menu(self, menu):
+        rect = menu.property("betterAnkiMoreRect")
+        screen = mw.app.screenAt(rect.center() if rect is not None else QCursor.pos()) or mw.screen()
+        available = screen.availableGeometry()
+        top_left = mw.web.mapToGlobal(QPoint(0, 0))
+        bottom = mw.bottomWeb.mapToGlobal(QPoint(0, mw.bottomWeb.height())).y() if mw.bottomWeb.isVisible() else mw.web.mapToGlobal(QPoint(0, mw.web.height())).y()
+        bounds = QRect(top_left.x(), top_left.y(), mw.web.width(), max(1, bottom - top_left.y())).intersected(available)
+        if bounds.isEmpty():
+            bounds = available
+        bounds.adjust(8, 8, -8, -8)
+        gap = 6
+        if rect is not None:
+            above = rect.top() - gap - bounds.top()
+            menu.setMaximumWidth(bounds.width())
+            if above >= 120:
+                menu.setMaximumHeight(min(bounds.height(), above))
+            else:
+                menu.setMaximumHeight(bounds.height())
+            menu.adjustSize()
+            x = max(bounds.left(), min(rect.right() - menu.width(), bounds.right() - menu.width()))
+            y = rect.top() - gap - menu.height()
+            if y < bounds.top():
+                y = bounds.top()
+            menu.move(x, y)
+            return rect.topLeft(), bounds
+        menu.setMaximumSize(bounds.size())
+        menu.adjustSize()
+        x = max(bounds.left(), bounds.right() - menu.width())
+        y = max(bounds.top(), bounds.bottom() - menu.height())
+        menu.move(x, y)
+        return QPoint(bounds.right(), bounds.bottom()), bounds
+
+    def lookup_menu(self, web, menu):
+        if not self.open or web is not mw.web or mw.state != "review":
+            return
+        self.style_menu(menu)
         anchor = QCursor.pos()
         web.page().runJavaScript("""(() => {
             const selection = getSelection();
@@ -680,8 +896,8 @@ class BetterAnki(QObject):
             return
         prefs = self.prefs()
         if not self.lookup_panel:
-            self.lookup_profile = lookup.profile(self)
-            self.lookup_panel = lookup.Panel(self.study_host, self.lookup_profile, asset("draft.js"), prefs, self.style_dialog)
+            self.lookup_profile = lookup.profile(self, asset("chat-keys.js"))
+            self.lookup_panel = lookup.Panel(self.study_host, self.lookup_profile, asset("draft.js"), prefs, self.style_menu)
         args = lookup.request(provider, selected, card, revealed=mw.reviewer.state == "answer")
         self.lookup_panel.engine = prefs["engine"] if prefs["webSearch"] else None
         self.lookup_panel.open_request(*args)
@@ -738,6 +954,7 @@ class BetterAnki(QObject):
         key = key.replace("Num+", "").replace("Return", "Enter").replace("PgDown", "PageDown").replace("PgUp", "PageUp")
         if key in ("Backtab", "Shift+Backtab"):
             key = "Shift+Tab"
+        key = normalize_key(key)
         bindings = self.bindings()
         if self.pet_menu or self.finding or self.pending_page == "Settings" or self.settings_open:
             if event.type() == QEvent.Type.ShortcutOverride:
@@ -797,9 +1014,10 @@ class BetterAnki(QObject):
                         self.lookup(*match, mw.reviewer.card)
                     return True
             actions.extend(RATINGS if answer else ("show",))
+            actions.extend(REVIEW_CARD_ACTIONS)
         action = next((a for a in actions if key in bindings[a]), None)
-        # Suppress the built-in grading keys after the user reassigns them.
-        if not action and not (review and key in ("Space", "Enter", "1", "2", "3", "4")):
+        # Suppress the built-in reviewer keys after the user reassigns or clears them.
+        if not action and not (review and key in SUPPRESSED_REVIEW_KEYS):
             return False
         event.accept()
         if event.type() == QEvent.Type.ShortcutOverride or event.isAutoRepeat() or not action:
@@ -815,8 +1033,47 @@ class BetterAnki(QObject):
                 self.go(action)
         elif action == "show":
             mw.reviewer.onEnterKey()
-        else:
+        elif action in RATINGS:
             mw.reviewer._answerCard(RATINGS.index(action) + 1)
+        elif action == "more":
+            self.open_more_menu()
+        elif action == "previousCardInfo":
+            mw.reviewer.on_previous_card_info()
+        elif action == "pauseAudio":
+            mw.reviewer.on_pause_audio()
+        elif action == "audioBack":
+            mw.reviewer.on_seek_backward()
+        elif action == "audioForward":
+            mw.reviewer.on_seek_forward()
+        elif action == "recordVoice":
+            mw.reviewer.onRecordVoice()
+        elif action == "replayVoice":
+            mw.reviewer.onReplayRecorded()
+        elif action == "autoAdvance":
+            mw.reviewer.toggle_auto_advance()
+        elif mw.reviewer.card:
+            if action == "edit":
+                if self.is_native():
+                    mw.onEditCurrent()
+                else:
+                    self.go(f"edit:{mw.reviewer.card.id}")
+            elif action.startswith("flag"):
+                mw.reviewer.set_flag_on_current_card(int(action[4:]))
+            else:
+                {
+                    "buryCard": mw.reviewer.bury_current_card,
+                    "resetCard": mw.reviewer.forget_current_card,
+                    "setDueDate": mw.reviewer.on_set_due,
+                    "suspendCard": mw.reviewer.suspend_current_card,
+                    "options": mw.reviewer.onOptions,
+                    "cardInfo": mw.reviewer.on_card_info,
+                    "markNote": mw.reviewer.toggle_mark_on_current_note,
+                    "buryNote": mw.reviewer.bury_current_note,
+                    "suspendNote": mw.reviewer.suspend_current_note,
+                    "createCopy": mw.reviewer.on_create_copy,
+                    "deleteNote": mw.reviewer.delete_current_note,
+                    "replayAudio": mw.reviewer.replayAudio,
+                }[action]()
         return True
 
     def animate_menu(self, menu, anchor, bounds=None):
@@ -964,6 +1221,13 @@ class BetterAnki(QObject):
             if event.type() == QEvent.Type.ShortcutOverride:
                 event.accept()
                 return True
+            # Qt maps Control to Command on macOS.
+            if (event.key() == Qt.Key.Key_L and event.modifiers() == Qt.KeyboardModifier.ControlModifier
+                    and obj.window() is self.lookup_panel.window()):
+                self.lookup_panel.site.setFocus()
+                self.lookup_panel.site.selectAll()
+                event.accept()
+                return True
             browser = self.lookup_panel.browser
             if obj is browser or browser.isAncestorOf(obj):
                 return lookup.browser_edit(browser, event)
@@ -983,8 +1247,11 @@ class BetterAnki(QObject):
             if isinstance(obj, QMenu) and hasattr(obj, "place_lookup_items"):
                 obj.place_lookup_items()
             if isinstance(obj, QMenu) and obj.property("betterAnkiMenu"):
-                anchor = obj.property("betterAnkiAnchor") or QCursor.pos()
-                bounds = self.position_deck_menu(obj, anchor) if obj.property("betterAnkiDeckMenu") else None
+                if obj.property("betterAnkiReviewMenu"):
+                    anchor, bounds = self.position_more_menu(obj)
+                else:
+                    anchor = obj.property("betterAnkiAnchor") or QCursor.pos()
+                    bounds = self.position_deck_menu(obj, anchor) if obj.property("betterAnkiDeckMenu") else None
                 self.animate_menu(obj, anchor, bounds)
             # The legacy export module was removed in 26.9.5. Match both
             # dialogs without importing optional Anki modules at startup.
@@ -1265,6 +1532,7 @@ class BetterAnki(QObject):
             self.push_native_deck()
         elif mw.state == "overview" and now_native:
             self.push_native_overview()
+            self.native_overview_footer()
             mw.web.eval(f"""
                 window.baReviewSettings?.({js(self.pet_prefs())});
                 const trail = document.getElementById("ba-trail");
@@ -1291,6 +1559,7 @@ class BetterAnki(QObject):
                 self.set_pet_overlay(self.pet_enabled(studying=True))
             mw.bottomWeb.eval(
                 f"document.body.dataset.remaining = {js(p['showRemaining'])};"
+                f"window.baSideButtons?.({js(p['showEditButton'])}, {js(p['showMoreButton'])});"
                 f"window.baPassFail?.({js(p['passFail'])});"
                 f"window.baPetBar?.({js(self.pet_overlay)})"
             )
@@ -1308,6 +1577,7 @@ class BetterAnki(QObject):
         self.reduce_motion = False
         self.settings_open = False
         self.pet_pose = None
+        self._native_deck_seen = False
         self.closing = False
         self.audit_cache = {}
         self.dashboard_cache = db.DashboardCache()
@@ -1393,11 +1663,14 @@ class BetterAnki(QObject):
         if not on and (not self.open or self.is_native()):
             self.view.hide()
         self.native_host.clearMask()
+        embedded_footer = (mw.state == "review" and self.pet_overlay) or (
+            self.is_native() and mw.state in ("deckBrowser", "overview") and self.pet_enabled(studying=False)
+        )
         if settings:
             self.native_host.show()
             mw.toolbarWeb.setVisible(not self.hide_study_nav())
             mw.web.setVisible(True)
-            mw.bottomWeb.setVisible(not (mw.state == "review" and self.pet_overlay))
+            mw.bottomWeb.setVisible(not embedded_footer)
         else:
             if on:
                 self.native_host.hide()
@@ -1405,7 +1678,7 @@ class BetterAnki(QObject):
                 self.send("reviewStarted", None)
             mw.toolbarWeb.setVisible(not on and not self.hide_study_nav())
             mw.web.setVisible(not on)
-            mw.bottomWeb.setVisible(not on and not (mw.state == "review" and self.pet_overlay))
+            mw.bottomWeb.setVisible(not on and not embedded_footer)
         if on:
             for s in self.shortcuts:
                 if s.isEnabled():
@@ -1607,6 +1880,16 @@ class BetterAnki(QObject):
             if new != "overview":
                 self.pending_native_overview = None
                 self._overview_preloaded = False
+            if old in ("deckBrowser", "overview", "review") and self.shares_dashboard_pet(old):
+                token = self.transition
+
+                def capture_native_pet(pose):
+                    if self.open and token == self.transition and pose:
+                        self.pet_pose = pose
+                        if new in ("deckBrowser", "overview") and self.pet_enabled(studying=False):
+                            mw.web.eval(f"window.baPet?.restore({js(pose)})")
+
+                mw.web.page().runJavaScript("window.baPet?.pose()", capture_native_pet)
             self.pet_leaving = leaving
             self.pet_overlay = new == "review" and (self.pet_enabled(studying=True) or leaving)
             return
@@ -2154,6 +2437,8 @@ class BetterAnki(QObject):
                     elif isinstance(keys, list) and len(keys) <= 2 and all(isinstance(k, str) for k in keys):
                         saved[name] = keys
                     mw.pm.save()
+                    if mw.state == "review":
+                        mw.bottomWeb.eval(f"window.baReviewKeys?.({js(self.bindings())})")
             elif action == "unpin":
                 self.set_pin(p["id"], False)
             elif action == "pref":
@@ -2271,6 +2556,9 @@ class BetterAnki(QObject):
                 f"""(() => {{
                     const tray = document.querySelector(".ba-native-tray");
                     if (tray) tray.outerHTML = {js(native_ui.right_tray_html(self))};
+                    if (typeof updateSyncColor === "function") updateSyncColor({self.sync_required});
+                    const spinner = document.getElementById("sync-spinner");
+                    if (spinner) spinner.classList.toggle("spin", {js(self.busy())});
                 }})()"""
             )
             return
@@ -2330,10 +2618,33 @@ class BetterAnki(QObject):
                     self._overview_preloaded = False
                 else:
                     self.push_native_overview()
-                if self.cover is not None:
-                    self.wait_for_paint((mw.web, mw.bottomWeb), self.reveal_covered)
+                self.native_overview_footer()
             elif self.pet_overlay:
                 mw.bottomWeb.setVisible(False)
+
+    def native_overview_footer(self):
+        # The regular overview and Anki's /congrats app share the same Qt footer.
+        # The latter bypasses webview_will_set_content, so install the scene here.
+        self.pet_overlay = self.pet_enabled(studying=False)
+        if not self.pet_overlay:
+            mw.web.eval("document.getElementById('ba-finished-actions')?.remove()")
+            mw.bottomWeb.eval("document.getElementById('header').inert = false")
+            mw.bottomWeb.show()
+            if self.cover is not None:
+                self.wait_for_paint((mw.web, mw.bottomWeb), self.reveal_covered)
+            return
+        sources = "\n".join(map(asset, (*PET_SCRIPTS, "native-overview-pet.js")))
+        mw.web.eval(f"""if (window.baFinishedFooter) {{
+            window.baReviewSettings?.({js(self.pet_prefs())});
+        }} else (() => {{
+            {self.web_appearance()}
+            let prefs = {js(self.pet_prefs())};
+            const style = document.createElement("style");
+            style.textContent = {js(asset("native-footer.css"))};
+            document.head.append(style);
+            {sources}
+        }})();""")
+        self.finished_controls()
 
     def finished_controls(self):
         # Keep the native commands and shortcuts, but draw the buttons in
@@ -2353,7 +2664,8 @@ class BetterAnki(QObject):
             elif self.pet_overlay:
                 self.set_pet_overlay(False)
                 mw.bottomWeb.setVisible(True)
-            self.paint_study(self.reveal_covered)
+            if not self.is_native() or self.cover is not None:
+                self.paint_study(self.reveal_covered)
 
         mw.bottomWeb.evalWithCallback("""
             [...document.querySelectorAll('#header button')].map(button =>
@@ -2371,7 +2683,7 @@ class BetterAnki(QObject):
 
     def pet_prefs(self):
         prefs = self.prefs()
-        result = {key: prefs[key] for key in ("lang", "pet", "petSize", "showPet", "petPages", "petSpeech", "petSounds", "hideStudyNav", "design")}
+        result = {key: prefs[key] for key in ("lang", "pet", "petSize", "showPet", "petPages", "petEntrance", "petSpeech", "petSounds", "hideStudyNav", "design")}
         result["nativePet"] = True
         if self.shares_dashboard_pet(mw.state):
             result["petPose"] = self.pet_pose
@@ -2509,16 +2821,22 @@ class BetterAnki(QObject):
             if not self.is_native():
                 return
             p = self.native_deck_prefs()
-            init = {"prefs": p}
+            links = [
+                [tr.actions_shortcut_key(val=shortcut(key)) if key else "", command, label]
+                for key, command, label in mw.deckBrowser.drawLinks
+            ]
+            init = {"prefs": p, "links": links}
             if self.last_snapshot is not None:
                 init["data"] = native_ui.native_deck_data(self.last_snapshot)
-            content.head += '<style id="ba-native-pages-style">' + asset("native-pages.css") + "</style>" + style("finder.css")
+            content.head += '<style id="ba-native-pages-style">' + asset("native-pages.css") + "</style>" + style("finder.css", "native-footer.css")
+            startup = not bool(p.get("petPose")) and not self._native_deck_seen
+            self._native_deck_seen = True
             content.body += (
                 f"<script>{self.web_appearance()} document.body.classList.add('ba-native-deckbrowser'); window.__baNativeInit = {js(init)};</script>"
                 + script(
                     p,
                     ("art.js", "locales.js", "shared.js", "xp.js", *PET_SCRIPTS, "native-deck.js"),
-                    "window.baPet = studyPet(false, {startup:true}); window.baReviewSettings = next => { prefs = next; window.baPet.refresh(); };",
+                    f"window.baPet = studyPet(false, {{startup:{js(startup)}}}); window.baReviewSettings = next => {{ prefs = next; window.baPet.refresh(); }};",
                 )
             )
         elif context is getattr(mw, "overview", None) and context is not None:
@@ -2538,8 +2856,7 @@ class BetterAnki(QObject):
                     f"<script>{self.web_appearance()} document.body.classList.add('ba-native-overview-page'); window.__baNativeInit = {js(init)};</script>"
                     + script(
                         p,
-                        ("art.js", "locales.js", "shared.js", "xp.js", *PET_SCRIPTS, "native-deck.js"),
-                        "window.baPet = studyPet(false, {startup:false}); window.baReviewSettings = next => { prefs = next; window.baPet.refresh(); };",
+                        ("art.js", "locales.js", "shared.js", "xp.js", "native-deck.js"),
                     )
                 )
                 return
@@ -2589,11 +2906,33 @@ class BetterAnki(QObject):
                 # selection and review. Neither affects the answer controls.
                 prefs = self.prefs()
                 controls = {key: prefs[key] for key in (
-                    "lang", "it", "mac", "keys", "showRemaining", "passFail", "showPet", "petPages"
+                    "lang", "it", "mac", "keys", "showRemaining", "passFail", "showPet", "petPages",
+                    "showEditButton", "showMoreButton"
                 )}
                 content.body += script(controls, ("locales.js", "shared.js", "review-counts.js", "review.js"))
 
     def nav_command(self, handled, msg, context):
+        if (self.open and mw.state == "review" and (context is mw.reviewer or isinstance(context, ReviewerBottomBar))):
+            if msg == "edit" and not self.is_native():
+                if mw.reviewer.card:
+                    self.go(f"edit:{mw.reviewer.card.id}")
+                return True, None
+            if msg == "more":
+                self.open_more_menu()
+                return True, None
+            if msg.startswith("better-more:") and context is mw.reviewer:
+                try:
+                    box = json.loads(msg.removeprefix("better-more:"))
+                except ValueError:
+                    box = None
+                if isinstance(box, list) and len(box) == 4 and all(isinstance(v, (int, float)) for v in box):
+                    zoom = mw.web.zoomFactor()
+                    tl = mw.web.mapToGlobal(QPoint(round(box[0] * zoom), round(box[1] * zoom)))
+                    br = mw.web.mapToGlobal(QPoint(round(box[2] * zoom), round(box[3] * zoom)))
+                    self.open_more_menu(QRect(tl, br))
+                else:
+                    self.open_more_menu()
+                return True, None
         if self.open and isinstance(context, TopToolbar) and msg == "better-native:settings":
             self.go("Settings")
             return True, None
@@ -2712,7 +3051,11 @@ class BetterAnki(QObject):
             return True, None
         if self.open and context in (mw.reviewer, mw.overview, mw.deckBrowser) and msg.startswith("better-pet:"):
             value = msg.removeprefix("better-pet:")
-            if value == "gone" and context is mw.overview and not self.pet_enabled(studying=False):
+            if value == "gone" and context is mw.deckBrowser and not self.pet_enabled(studying=False):
+                mw.web.eval("const f = document.getElementById('ba-native-deck-footer'); if (f) f.hidden = true;")
+                mw.bottomWeb.setVisible(True)
+                mw.bottomWeb.adjustHeightToFit()
+            elif value == "gone" and context is mw.overview and not self.pet_enabled(studying=False):
                 self.pet_overlay = False
                 mw.web.eval("""document.getElementById("ba-finished-actions")?.remove();
                     document.documentElement.style.removeProperty("--ba-footer-height")""")
@@ -2857,18 +3200,13 @@ class BetterAnki(QObject):
                 {ready}
             }});</script>"""
         if kind == "reviewAnswer":
-            # Anki scrolls to the divider once card images load. Register after
-            # its update callback, and ignore completions from a previous card.
-            html += """<script>onShownHook.push(() => {
+            # Anki calls scrollIntoView after images load. Extend the divider's
+            # scroll area to the document start instead of scrolling twice.
+            html += """<script data-ba-answer>onUpdateHook.push(() => {
                 const divider = document.querySelector("#qa #answer");
                 if (!divider) return;
-                const pending = Array.from(document.images).filter(image => !image.complete);
-                Promise.all(pending.map(image => new Promise(resolve => {
-                    image.addEventListener("load", resolve, {once: true});
-                    image.addEventListener("error", resolve, {once: true});
-                }))).then(() => {
-                    if (divider.isConnected) window.scrollTo(0, 0);
-                });
+                divider.style.scrollMarginTop = "calc(infinity * 1px)";
+                window.scrollTo({top: 0, behavior: "instant"});
             });</script>"""
         return html
 

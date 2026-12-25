@@ -131,9 +131,8 @@
     if (pinned || recent) {
       parts.push(`<div class="ba-native-section ba-native-top"><div class="ba-native-card">${pinned}${recent}</div></div>`);
     }
-    const factHtml = nativeFactCard();
-    if (factHtml) {
-      parts.push(`<div class="ba-native-section ba-native-top">${factHtml}</div>`);
+    for (const html of [nativeXpCard(), nativeFactCard()]) {
+      if (html) parts.push(`<div class="ba-native-section ba-native-top">${html}</div>`);
     }
     if (!parts.length) {
       slot.innerHTML = "";
@@ -288,14 +287,9 @@
   function renderBottom() {
     const slot = document.getElementById("ba-native-bottom-slot");
     if (!slot || !data) return;
-    const parts = [nativeXpCard(), nativeHeatmapCard()].filter(Boolean);
-    if (!parts.length) {
-      slot.innerHTML = "";
-      slot.hidden = true;
-      return;
-    }
-    slot.hidden = false;
-    slot.innerHTML = parts.map(html => `<div class="ba-native-section">${html}</div>`).join("");
+    const heat = nativeHeatmapCard();
+    slot.hidden = !heat;
+    slot.innerHTML = heat ? `<div class="ba-native-section">${heat}</div>` : "";
   }
 
   // Native Deck Overview renderer (used on Anki's overview page).
@@ -411,6 +405,25 @@
     }
   }
 
+  // The pet and its landing surfaces need to share the full viewport.
+  const footer = document.createElement("footer");
+  if (window.__baNativeInit?.links) {
+    footer.id = "ba-native-deck-footer";
+    for (const [title, command, label] of window.__baNativeInit.links) {
+      const button = document.createElement("button");
+      button.textContent = label;
+      button.title = title;
+      button.onclick = () => pycmd(command);
+      footer.append(button);
+    }
+    const measure = () => document.documentElement.style.setProperty(
+      "--ba-footer-height", footer.offsetHeight + "px"
+    );
+    new ResizeObserver(measure).observe(footer);
+    document.body.append(footer);
+    measure();
+  }
+
   window.baNativeUpdate = payload => {
     let langChanged = false;
     if (payload.prefs) {
@@ -418,6 +431,12 @@
       const reloadFacts = langChanged || prefs.showFacts !== payload.prefs.showFacts;
       prefs = payload.prefs;
       window.prefs = prefs;
+      if (footer.isConnected) {
+        const show = prefs.showPet && prefs.petPages !== "study";
+        if (show) footer.hidden = false;
+        else if (!window.baPet) footer.hidden = true;
+        window.baPet?.refresh();
+      }
       if (reloadFacts) {
         facts = prefs.facts || [];
         currentFact = null;

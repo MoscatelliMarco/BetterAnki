@@ -129,6 +129,50 @@ def shot(name):
         mw.grab().save(str(Path(folder) / (name + ".png")))
 
 
+def check_answer_reveal(addon):
+    from unittest.mock import patch
+    from aqt.qt import QPoint, Qt
+    from PyQt6.QtTest import QTest
+
+    for design, pet in (("swiss", False), ("still", True)):
+        addon.conf.update(design=design, showPet=pet)
+        addon.appearance()
+        addon.refresh()
+        pump(650)
+        click("[data-start=auto]", wait=1400)
+        card = mw.reviewer.card
+        # Hold Anki's update open across paints, even with cached math fonts.
+        answer = card.answer() + r"""\(\frac{1}{2}\)
+            <script>onUpdateHook.push(() => new Promise(resolve => {
+                window.finishReveal = resolve;
+            }));</script>"""
+        js("""window.promptBox = selector => {
+            const range = document.createRange();
+            range.selectNodeContents(document.querySelector(selector));
+            const rect = range.getClientRects()[0];
+            return [rect.left, rect.top, rect.width, rect.height];
+        }""", mw.web)
+        before = js("promptBox('#qa')", mw.web)
+        with patch.object(card, "answer", return_value=answer):
+            web = mw.web if pet else mw.bottomWeb
+            scope = REVIEW_ROOT if pet else "document"
+            x, y = js(f"""(() => {{
+                const r = {scope}.querySelector('#ansbut').getBoundingClientRect();
+                return [r.left + r.width / 2, r.top + r.height / 2];
+            }})()""", web)
+            QTest.mouseClick(web.focusProxy(), Qt.MouseButton.LeftButton, pos=QPoint(round(x), round(y)))
+            pump(250)
+        assert js("scrollY === 0 && document.querySelector('#ba-held-front')?.innerText.includes('stack')", mw.web)
+        assert before and js("promptBox('#ba-held-front')", mw.web) == before
+        js("finishReveal()", mw.web)
+        pump(700)
+        assert js("""scrollY === 0 && !document.querySelector('#ba-held-front')
+            && document.querySelector('#qa mjx-container') && getComputedStyle(document.querySelector('#qa')).opacity === '1'""", mw.web)
+        assert js("promptBox('#qa')", mw.web) == before
+        click("#ba-trail button", mw.web, wait=800)
+    print("Answer reveal checks passed")
+
+
 def check_leading_paragraph():
     from unittest.mock import patch
 
@@ -592,7 +636,13 @@ def check_study_click(addon):
                 requestAnimationFrame(measure);
             })()""")
         def sample():
-            return mw.grab().toImage().copy(
+            image = mw.grab().toImage()
+            for height in (10, 40, 76):
+                y = image.height() - round(height * image.devicePixelRatio())
+                row = [image.pixelColor(round(image.width()*f), y).lightness()
+                       for f in (.1, .25, .75, .9)]
+                assert max(row) > 10, ("Black footer", selector, height, row)
+            return image.copy(
                 round(mw.width()*.22*mw.devicePixelRatioF()),
                 round(mw.height()*.14*mw.devicePixelRatioF()),
                 round(mw.width()*.56*mw.devicePixelRatioF()),
@@ -600,6 +650,12 @@ def check_study_click(addon):
             ).scaled(220, 100)
         # QTest can deliver hover and press together. Keep the hover brightness
         # constant so the pixel comparison checks only page transitions.
+        if opening:
+            js("""(() => {
+                const style = document.createElement('style');
+                style.textContent = '#swiss .primary[data-start] { filter:none !important }';
+                document.head.append(style);
+            })()""")
         if selector == "#ba-decks":
             js("document.getElementById('ba-decks').style.filter = 'none'", web)
             pump(100)
@@ -1312,6 +1368,10 @@ def check_pets(addon):
     pet = "document.querySelector('#ba-pet')"
     assert js(pet + ".dataset.motion") == "peek"
     shot("pet-preview")
+    for option, motion in (("dig", "emerge"), ("walk", "walk"), ("default", "peek")):
+        click(f"[data-pref=petEntrance][data-value={option}]")
+        assert addon.pet_prefs()["petEntrance"] == option
+        assert js(pet + ".dataset.motion") == motion
     assert js("!document.getElementById('petSounds').checked")
     # Render the effects offline so the test never uses the speaker.
     js("""window.AudioContext = class {
@@ -1446,6 +1506,19 @@ def check_pets(addon):
     shot("pet-rebound")
     assert js(f"Math.abs({box}.bottom-innerHeight)<2 && {box}.right < innerWidth-25", mw.web), js(
         f"[{box}.right, {box}.bottom, innerWidth, innerHeight, {mode}]", mw.web)
+    # Settings spans both panes. The reviewer keeps its own coordinate system.
+    center = js(f"{REVIEW_ROOT}.querySelector('#ansbut').getBoundingClientRect().left + "
+                f"{REVIEW_ROOT}.querySelector('#ansbut').offsetWidth/2", mw.web)
+    width = js("innerWidth", mw.web)
+    js(f"window.baPet.restore({{kind:'cat',fraction:{center/width}}})", mw.web)
+    click(".brand", mw.toolbarWeb, wait=400)
+    assert js(f"innerWidth > {width} && Math.abs({box}.left + {box}.width/2 - {center}) < 2"
+              f" && Math.abs({box}.bottom-innerHeight+80)<2")
+    assert js("window.BA.petScene().width") == width
+    click("[data-close-settings]", wait=400)
+    assert js(f"Math.abs({box}.left + {box}.width/2 - {center}) < 2", mw.web)
+    js("window.baPet.restore({kind:'cat',fraction:.85})", mw.web)
+    pump(100)
     addon.close_lookup()
     pump(650)
     # The delayed impact and arc take 630 ms after the resize reaches
@@ -1467,7 +1540,8 @@ def check_pets(addon):
     assert js(f"Math.abs({box}.bottom-innerHeight+80)<2", mw.web)
     review_click('[data-ease="3"]', wait=500)
     assert mw.reviewer.state == "question"
-    assert js(pet + ".hasAttribute('data-stunned')", mw.web)
+    assert not js(pet + ".hasAttribute('data-stunned')", mw.web)
+    assert js(f"Math.abs({box}.bottom-innerHeight+80)<2", mw.web)
     # Force opposite exit choices in the two documents. The foreground
     # preview's sprint must continue on the card, even for a study-only cat.
     js("window.baPet.restore({kind:'cat',fraction:.26})", mw.web)
@@ -1992,6 +2066,42 @@ def check_lookup(addon):
         event = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Left, Qt.KeyboardModifier.ShiftModifier)
         assert not addon.eventFilter(panel.browser, event)
     page = QUrl("https://chatgpt.com/")
+    from PyQt6.QtTest import QTest
+    def press(modifiers=Qt.KeyboardModifier.NoModifier):
+        QTest.keyClick(panel.browser.focusProxy(), Qt.Key.Key_Return, modifiers)
+        pump(150)
+
+    for markup in ('<textarea id="mobile-composer-prompt">hello</textarea>',
+                   '<div contenteditable="true" id="prompt-textarea">hello</div>'):
+        panel.browser.setHtml(f"""<form>{markup}
+            <button type="button" data-testid="send-button" onclick="sent++">Send</button></form>
+            <script>window.sent = 0; window.editor = document.querySelector('textarea,div');
+            editor.focus()</script>""", page)
+        pump(350)
+        panel.browser.setFocus()
+        press()
+        assert js("sent", panel.browser) == 1, markup
+        press(Qt.KeyboardModifier.ShiftModifier)
+        assert js("sent", panel.browser) == 1
+        assert js("(editor.value ?? editor.innerText).includes('\\n')", panel.browser)
+        js("editor.onkeydown = e => { e.preventDefault(); sent++ }", panel.browser)
+        press()
+        assert js("sent", panel.browser) == 2
+        js("editor.onkeydown = null; document.querySelector('button').disabled = true", panel.browser)
+        press()
+        assert js("sent", panel.browser) == 2
+
+    panel.browser.setHtml('<textarea id="prompt-textarea">test</textarea>'
+                          '<button data-testid="send-button" onclick="window.sent=true">Send</button>',
+                          QUrl("https://example.org/"))
+    pump(350)
+    js("document.querySelector('textarea').focus()", panel.browser)
+    press()
+    assert js("!window.sent && document.querySelector('textarea').value.includes('\\n')", panel.browser)
+    QTest.keyClick(panel.browser.focusProxy(), Qt.Key.Key_L, Qt.KeyboardModifier.ControlModifier)
+    pump(100)
+    assert mw.focusWidget() is panel.site and panel.site.selectedText() == panel.browser.url().toString()
+    panel.browser.setFocus()
     panel.browser.setHtml('<textarea></textarea>', page)
     pump(500)
     panel.origin = "chatgpt.com"
@@ -2237,12 +2347,16 @@ def check_themes(addon):
     card = mw.reviewer.card
     assert js("document.querySelector('#swiss').dataset.design", mw.toolbarWeb) == "still"
     assert js("getComputedStyle(document.querySelector('#ansbut')).borderRadius", mw.bottomWeb) == "999px"
+    assert js("!document.querySelector('#ansbut:is([title], [data-info])')", mw.bottomWeb)
+    assert js("""Math.abs(parseFloat(getComputedStyle(document.querySelector('#qa')).paddingTop)
+        - Math.min(66, Math.max(24, innerHeight * .06 - 8))) < 0.1""", mw.web)
     top = js("document.querySelector('[data-ba-prompt]').getBoundingClientRect().top", mw.web)
     shot("still-question")
     click("#ansbut", mw.bottomWeb, wait=500)
     assert js("document.querySelector('[data-ba-prompt]').getBoundingClientRect().top", mw.web) == top
     assert js("!!document.querySelector('[data-ba-prompt] + #answer') && scrollY === 0", mw.web)
     assert js("document.querySelectorAll('button[data-ease]').length", mw.bottomWeb) == 4
+    assert js("!document.querySelector('[data-ease]:is([title], [data-info])')", mw.bottomWeb)
     shot("still-answer")
     click(".brand", mw.toolbarWeb, wait=650)
     click("#passFail")
@@ -2255,6 +2369,7 @@ def check_themes(addon):
     assert js(f"[...{REVIEW_ROOT}.querySelectorAll('[data-ease]')].map(b => b.dataset.ease)", mw.web) == ["1", "3"]
     good = f"{REVIEW_ROOT}.querySelector('[data-ease=\"3\"]')"
     assert js(f"getComputedStyle({good}).backgroundColor", mw.web) == "rgb(218, 218, 218)"
+    assert js(f"!{REVIEW_ROOT}.querySelector('[data-ease]:is([title], [data-info])')", mw.web)
     shot("still-pass-fail")
     click(".brand", mw.toolbarWeb, wait=650)
     click("[data-category=General]")
@@ -2287,7 +2402,7 @@ def check_themes(addon):
 def check_native_theme(addon):
     from aqt.browser import Browser
     from aqt.stats import NewDeckStats
-    from aqt.qt import QMenu, Qt
+    from aqt.qt import QEvent, QMenu, Qt
 
     # Switch from Swiss to Native via Settings UI while on Decks.
     click(".brand")
@@ -2332,7 +2447,7 @@ def check_native_theme(addon):
     menu = QMenu()
     addon.style_deck_menu(menu, int(py_did))
     assert any(a.text() == "Pin" for a in menu.actions())
-    assert menu.styleSheet() == ""
+    assert "border-radius: 8px" in menu.styleSheet()
     addon.set_pin(py_did, True)
     pump(500)
     # Seed a recent deck and ensure DeckBrowser shows Pinned, Recent, XP, Daily challenge, Fun fact.
@@ -2353,9 +2468,13 @@ def check_native_theme(addon):
         const recent = document.querySelector('#ba-native-top-slot .ba-native-card').getBoundingClientRect();
         const fact = document.querySelector('#ba-native-top-slot .ba-native-fact').getBoundingClientRect();
         const table = document.querySelector('table:has(tr.deck)').getBoundingClientRect();
-        const xp = document.querySelector('#ba-native-bottom-slot .ba-native-xp').getBoundingClientRect();
+        const xp = document.querySelector('#ba-native-top-slot .ba-native-xp').getBoundingClientRect();
+        const level = document.querySelector('.ba-native-xp-btn[data-xp]').getBoundingClientRect();
+        const daily = document.querySelector('.ba-native-xp-btn[data-challenges]').getBoundingClientRect();
         const heat = document.querySelector('#ba-native-bottom-slot .ba-native-activity').closest('.ba-native-card').getBoundingClientRect();
         return {
+            xpAboveFact: recent.bottom <= xp.top && xp.bottom <= fact.top,
+            aligned: Math.abs(level.left - fact.left) < 1 && Math.abs(daily.right - fact.right) < 1,
             factAboveDeck: fact.bottom <= table.top + 1,
             studiedBelowHeat: document.getElementById('studiedToday').getBoundingClientRect().top >= heat.bottom - 1,
             statsLinkStyle: (() => {
@@ -2365,6 +2484,14 @@ def check_native_theme(addon):
             widths: [recent.width, fact.width, table.width, xp.width, heat.width].map(Math.round),
             lefts: [recent.left, fact.left, table.left, xp.left, heat.left].map(Math.round)
         };
+    })()""", mw.web)
+    assert geom["xpAboveFact"] and geom["aligned"], geom
+    assert mw.bottomWeb.isHidden()
+    assert js("""(() => {
+        const bar = document.querySelector('#ba-native-deck-footer');
+        const buttons = [...bar.querySelectorAll('button')];
+        return bar.getBoundingClientRect().bottom === innerHeight && buttons.length >= 3 &&
+            buttons.every(b => b.offsetWidth && b.getBoundingClientRect().top < innerHeight);
     })()""", mw.web)
     assert geom["factAboveDeck"], geom
     assert geom["studiedBelowHeat"], geom
@@ -2473,6 +2600,109 @@ def check_native_theme(addon):
     assert js("document.getElementById('ba-trail')?.hidden === true", mw.web)
     assert js("!!document.getElementById('ba-review-bar')", mw.web)
     assert js("!!document.querySelector('[data-ba-pet]')", mw.web)
+    # Check native remaining counts follow Anki's order, colors, separator and underline.
+    assert js(f"""(() => {{
+        const c = {REVIEW_ROOT}.getElementById('ba-counts');
+        if (!c) return false;
+        const spans = [...c.querySelectorAll('span')];
+        return spans.length === 3
+            && spans[0].classList.contains('new-count')
+            && spans[1].classList.contains('learn-count')
+            && spans[2].classList.contains('review-count')
+            && c.textContent.includes(' + ')
+            && spans.some(s => s.classList.contains('current') && getComputedStyle(s).textDecorationLine.includes('underline'));
+    }})()""", mw.web)
+    # Check Edit and More side spacing & defaults.
+    assert addon.prefs()["showEditButton"] is True and addon.prefs()["showMoreButton"] is True
+    assert js(f"""(() => {{
+        const bar = {REVIEW_ROOT}.getElementById('innertable');
+        const buttons = [...{REVIEW_ROOT}.querySelectorAll('.stat button')];
+        return parseFloat(getComputedStyle(bar).paddingLeft) >= 20
+            && parseFloat(getComputedStyle(bar).paddingRight) >= 20
+            && buttons.length === 2 && buttons.every(b => !b.hidden);
+    }})()""", mw.web)
+    # Check native pet speech bubble contrast in light and dark mode.
+    for dark in (False, True):
+        addon.conf["theme"] = "dark" if dark else "light"
+        addon.appearance()
+        pump(150)
+        bubble_colors = js("""(() => {
+            const p = document.querySelector('#ba-pet');
+            const span = p?.shadowRoot?.querySelector('span');
+            if (!span) return null;
+            span.textContent = 'Nice work!';
+            span.hidden = false;
+            const s = getComputedStyle(span);
+            const out = { bg: s.backgroundColor, fg: s.color, radius: s.borderRadius };
+            span.hidden = true;
+            return out;
+        })()""", mw.web)
+        assert bubble_colors and bubble_colors["bg"] != bubble_colors["fg"], (dark, bubble_colors)
+    addon.conf["theme"] = "system"
+    addon.appearance()
+    pump(150)
+    # Check native sync colors & spinner reflect SyncState and busy() across toolbar redraws.
+    from types import SimpleNamespace
+    addon.sync_required = 1
+    addon.sync_pending = True
+    addon.toolbar()
+    pump(80)
+    assert js("document.getElementById('sync')?.classList.contains('normal-sync')", mw.toolbarWeb)
+    addon.sync_required = 2
+    addon.toolbar()
+    pump(80)
+    assert js("document.getElementById('sync')?.classList.contains('full-sync')", mw.toolbarWeb)
+    addon.syncing = True
+    addon.toolbar()
+    pump(80)
+    assert js("document.getElementById('sync-spinner')?.classList.contains('spin')", mw.toolbarWeb)
+    addon.syncing = False
+    addon.sync_required = 0
+    addon.sync_pending = False
+    addon.toolbar()
+    pump(80)
+    assert js("!document.getElementById('sync')?.matches('.normal-sync, .full-sync') && !document.getElementById('sync-spinner')?.classList.contains('spin')", mw.toolbarWeb)
+    # Check native More menu opens above-left of the More button with rounded style & updated shortcuts.
+    addon.open_more_menu()
+    pump(250)
+    more_popup = next((w for w in app.topLevelWidgets() if isinstance(w, QMenu) and w.isVisible() and w.property("betterAnkiReviewMenu")), None)
+    assert more_popup is not None
+    assert "border-radius: 8px" in more_popup.styleSheet()
+    more_rect = more_popup.property("betterAnkiMoreRect")
+    if more_rect is not None:
+        assert more_popup.geometry().bottom() <= more_rect.top(), (more_popup.geometry(), more_rect)
+        assert more_popup.geometry().right() <= more_rect.right() + 2, (more_popup.geometry(), more_rect)
+    more_popup.close()
+    pump(80)
+    # Check native lookup menu gets rounded style.
+    lmenu = QMenu()
+    addon.lookup_menu(mw.web, lmenu)
+    assert "border-radius: 8px" in lmenu.styleSheet()
+    lmenu.deleteLater()
+    # Check review shortcut remapping, suppression, and Edit routing.
+    from PyQt6.QtGui import QKeyEvent
+    from unittest.mock import patch
+    saved_keys = mw.pm.profile.setdefault("betterankiKeys", {})
+    saved_keys["edit"] = ["Ctrl+E"]
+    saved_keys["buryCard"] = ["Ctrl+Shift+B"]
+    mw.pm.save()
+    ev_old = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_E, Qt.KeyboardModifier.NoModifier, "e")
+    with patch.object(mw, "onEditCurrent") as mock_edit:
+        assert addon.handle_key(ev_old) is True
+        mock_edit.assert_not_called()
+        ev_new = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_E, Qt.KeyboardModifier.ControlModifier, "")
+        assert addon.handle_key(ev_new) is True
+        mock_edit.assert_called_once()
+    addon.open_more_menu()
+    pump(200)
+    more_popup2 = next((w for w in app.topLevelWidgets() if isinstance(w, QMenu) and w.isVisible() and w.property("betterAnkiReviewMenu")), None)
+    assert more_popup2 is not None
+    bury_act = next(a for a in more_popup2.actions() if a.text().replace("&", "") == "Bury Card")
+    assert bury_act.shortcut().toString() == "Ctrl+Shift+B", bury_act.shortcut().toString()
+    more_popup2.close()
+    saved_keys.pop("edit", None)
+    saved_keys.pop("buryCard", None)
+    mw.pm.save()
     js(f"{REVIEW_ROOT}.querySelector('#ansbut').click()", mw.web)
     pump(500)
     assert mw.reviewer.state == "answer"
@@ -2736,6 +2966,8 @@ def check():
     pump(600)
     assert js("document.querySelectorAll('.row.parent').length") == 2, js("document.body.innerText")
     assert js("!!document.querySelector('.brand')", mw.toolbarWeb)
+    if os.getenv("BA_TEST_REVEAL"):
+        return check_answer_reveal(addon)
     if os.getenv("BA_TEST_THEMES"):
         return check_themes(addon)
     if os.getenv("BA_TEST_NATIVE_THEME"):
@@ -3656,14 +3888,14 @@ def check():
         mw.web,
     )
     print("ratings", js("document.body.innerText", mw.bottomWeb))
-    assert js("""Array.from(document.querySelectorAll('[data-ease]'), (button, index) => {
+    assert js("""Array.from(document.querySelectorAll('[data-ease]'), button => {
         const labelRange = document.createRange();
         labelRange.selectNode(button.firstChild);
         const label = labelRange.getBoundingClientRect();
         const interval = button.querySelector('.nobold').getBoundingClientRect();
         const box = button.getBoundingClientRect();
         const centered = rect => Math.abs(rect.left + rect.right - box.left - box.right) <= 2;
-        return button.dataset.info.split(' / ')[0] === String(index + 1)
+        return !button.matches('[title], [data-info]')
             && getComputedStyle(button, '::after').content === 'none'
             && centered(label) && centered(interval)
             && Math.abs(label.top + interval.bottom - box.top - box.bottom) <= 2;

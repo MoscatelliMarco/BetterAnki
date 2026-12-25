@@ -73,14 +73,15 @@ body.ba-bottom #outer {
   position: absolute;
   left: 2vw;
   top: 50px;
-  opacity: 0;
 }
 .ba-bottom #innertable .stat:last-child {
   left: auto;
   right: 2vw;
 }
-.ba-bottom #innertable .stat:is(:hover, :focus-within) {
-  opacity: 1;
+.ba-bottom #innertable .stat button[hidden] { display: none; }
+.ba-bottom #innertable .stat button:is(:hover, :focus-visible) {
+  color: var(--ba-fg);
+  background: var(--ba-btn);
 }
 .ba-bottom #innertable .stat button {
   font-size: 14px;
@@ -117,9 +118,8 @@ body.ba-bottom #outer {
   color: var(--ba-accent);
 }
 @media (max-width: 820px) {
-  .ba-bottom #innertable .stat {
-    display: none;
-  }
+  .ba-bottom #innertable .stat { top: 0; }
+  .ba-bottom #innertable .stat button { height: 36px; font-size: 12px; }
 }
 .ba-bottom #innertable #middle button .nobold {
   display: block !important;

@@ -24,6 +24,7 @@ In **Settings → Study**, enable **Show pinned decks** and choose **Pin** from 
 
 In **Settings → Study → Study pet**, choose a pixel-art cat, dog or bird. Select **Small** (58 px), **Regular** (80 px) or **Big** (106 px) and choose **All pages**, **Study page** or **Non-study pages**. You can change these settings without leaving a card. If the navigation bar is hidden, use the gear beside the deck name.
 
+- For a cat or dog, select **Walk from right** or **Dig up** under **Entrance** to preview it. **Default** keeps the cat’s peek and the dog’s walk from either side.
 - A pet set to appear on the dashboard enters 0.5–3 seconds after startup.
 - Move the pointer back and forth over your pet to pet it. Right-click or double-click to choose **S**, **M** or **L**. **Remove** plays the exit animation and turns off **Study pet**. Turn it back on below **Pass or fail** to restore your pet and its preferences.
 - Drag and release to drop your pet, or flick to throw it. Pets can perch on **Study now**, **Show answer** and the rating buttons. When a control or the browser pushes them aside, stars circle their heads.
@@ -66,7 +67,9 @@ If a compatible picker is unavailable, BetterAnki tries pasting the files. If th
 
 </details>
 
-Click the address bar to edit a URL or search, then press Enter. Right-click it for **Insert draft** after signing in or **Copy prompt** if the editor blocks insertion. Browser storage is kept per Anki profile. If a provider rejects embedded sign-in, **Open in default browser** opens your system browser, which uses its own sessions.
+In the ChatGPT composer, press **Enter** to send or **Shift+Enter** for a new line. Other sites keep their own keyboard shortcuts.
+
+Click the address bar or press **⌘L** on macOS (**Ctrl+L** on Windows and Linux) to edit a URL or search, then press Enter. Right-click it for **Insert draft** after signing in or **Copy prompt** if the editor blocks insertion. Browser storage is kept per Anki profile. If a provider rejects embedded sign-in, **Open in default browser** opens your system browser, which uses its own sessions.
 
 **Settings → Shortcuts** accepts two bindings per action. Select a slot and press a key combination, Backspace to clear, or Esc to cancel. Choose a deck to bind a shortcut that starts it directly. Use **Tab+Enter** to study from All decks, **⌘S** to sync and **⌘[** to go back. Windows and Linux use Ctrl in place of ⌘.
 

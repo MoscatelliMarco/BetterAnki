@@ -123,8 +123,7 @@ def right_tray_html(addon):
 
 
 def render_deck_browser(addon, content):
-    """Inject Pinned/Recent slots above and XP/Fun-fact/heatmap slots below
-    the deck tree, placing Anki's 'Studied ... today' summary under the heatmap."""
+    """Place shortcuts, XP and facts above the tree and activity below it."""
     content.tree = '<div id="ba-native-top-slot" hidden></div>' + content.tree
     match = re.search(
         r'<div\s+id=["\']studiedToday["\'][^>]*>.*?</div>',

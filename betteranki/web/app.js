@@ -175,6 +175,8 @@ function settings() {
    ["showDeckOverview", "Show deck overview before studying"],
    ["showPinned", "Show pinned decks"],
    ["showRecents", "Show recent decks"],
+   ["showEditButton", "Show edit button"],
+   ["showMoreButton", "Show more button"],
    ["hideStudyNav", "Hide navigation bar while studying"]
  ].map(([key, label]) => key === "showPinned" ?
    pinnedSetting(label) :
@@ -271,6 +273,17 @@ function goBack() {
   const previous = backStack.pop();
   if (previous?.deck && decks.has(previous.deck)) return openDeck(previous.deck, false, true);
   return navigate(previous?.deck ? "Decks" : previous?.screen || "Decks", true);
+}
+async function editReviewCard(id) {
+  if (!canLeave()) return;
+  filters = { ...filters, checks: [], deck: "", state: "", query: "cid:" + id, page: 0 };
+  selectAll = false;
+  browseCache = null;
+  if (screen === "Browse") {
+    $(".filterQuery").value = filters.query;
+    await search(false);
+  } else await navigate("Browse");
+  if (screen === "Browse" && String(edit?.id) === String(id) && narrowBrowse.matches) showPanel("edit");
 }
 async function navigate(name, returning = false) {
   if (name === "Sync") return rpc("sync");
@@ -680,7 +693,7 @@ window.BA = {
   petScene: () => companion.previewState(false),
   petButtons({width, height, edges} = {}) {
     if (width > 0 && height > 0 && Array.isArray(edges) && edges.every(Number.isFinite))
-      companion.buttons(innerWidth, height, edges.map(edge => edge * innerWidth / width));
+      companion.buttons(width, height, edges);
   },
   restorePet: companion.restore,
   studyDeck(id) {
@@ -809,7 +822,10 @@ window.BA = {
         if (prefs.design !== "native") category = "Study";
         openSettings({token, petPreview, studying});
       } else if (target.startsWith("overview:")) await chooseDeck(target.slice(9));
-      else await navigate(target.startsWith("deck:") ? "Decks" : target);
+      else if (target.startsWith("edit:")) {
+        await editReviewCard(target.slice(5));
+        target = "Browse";
+      } else await navigate(target.startsWith("deck:") ? "Decks" : target);
     } finally {
       if (screen === target || target === "Settings" || target.startsWith("overview:") || target.startsWith("deck:")) {
         if ($(".screen")) void $(".screen").offsetHeight;

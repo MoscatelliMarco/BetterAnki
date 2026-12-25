@@ -31,7 +31,7 @@ body.card {
   color: var(--ba-fg) !important;
 }
 #ba-trail,
-#qa {
+:is(#qa, #ba-held-front) {
   box-sizing: border-box;
   width: min(840px, calc(100% - clamp(32px, 8vw, 100px)));
   margin-inline: auto;
@@ -66,12 +66,12 @@ body.card {
 #ba-trail button:hover {
   color: var(--ba-accent);
 }
-#qa {
+:is(#qa, #ba-held-front) {
   padding: 18px 0 24px;
 }
 /* Let the template's authored margins take precedence over this default. */
 @layer betteranki-card-defaults {
-  #qa [data-ba-leading-paragraph] {
+  :is(#qa, #ba-held-front) [data-ba-leading-paragraph] {
     margin-block-start: 0;
   }
 }
@@ -81,11 +81,11 @@ body.card {
   border-top: 1px solid var(--ba-line);
   margin: 38px 0 34px;
 }
-#qa :is(img, svg, pre, code, blockquote):not(mjx-container *, math *, .replay-button *) {
+:is(#qa, #ba-held-front) :is(img, svg, pre, code, blockquote):not(mjx-container *, math *, .replay-button *) {
   border-radius: 5px;
   corner-shape: superellipse(1.35);
 }
-#qa img {
+:is(#qa, #ba-held-front) img {
   max-width: 100%;
 }
 @media (max-width: 540px) {
@@ -138,6 +138,9 @@ body.card {
     transition: opacity 95ms ease-out 500ms, transform 95ms ease-out 500ms;
   }
 }
+.ba-path:hover + #ba-deck-tip {
+  transition-delay: 550ms;
+}
 .ba-path {
   justify-self: end;
   max-width: 100%;
@@ -146,7 +149,7 @@ body.card {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-#qa img {
+:is(#qa, #ba-held-front) img {
   max-height: 72vh;
   object-fit: contain;
 }

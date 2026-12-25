@@ -48,7 +48,7 @@ function petPixels(kind, mode, frame, blink = false, reach = 0) {
   const walking = mode === "walk" || running;
   const beat = walking ? Math.floor(frame*8/12) : frame%8;
   const wave = [0,1,2,1,0,-1,-2,-1][beat];
-  const dig = mode === "dig", fall = mode === "fall";
+  const dig = mode === "dig" || mode === "emerge", fall = mode === "fall";
   const liftHead = thinking ? -1 : petted ? (mode === "purr" ? Math.sign(wave) : -1) :
     mode === "nod" || mode === "chest" ? wave :
     sad ? (mode === "slump" ? 4 : 2) : happy ? -1 : 0;
@@ -212,7 +212,7 @@ function petPixels(kind, mode, frame, blink = false, reach = 0) {
         paw(19-wave,27,true);
       }
       const hy = bumped ? 4 : jumping ? (spring ? 3 : reaching ? 6 : 10) :
-        7+bob+(running ? 2 : 0)+(walking ? 0 : (dig ? 7 : 5)+wave);
+        7+bob+(running ? 2 : 0)+(walking ? 0 : (mode === "emerge" ? 0 : dig ? 7 : 5)+wave);
       profileHead(15,hy);
     } else {
       const side = mode === "shake" ? wave :
@@ -317,9 +317,11 @@ function pixelRenderer(canvas, kind) {
       mode === "flutterDown" && elapsed/duration>.65 ? 1 : 0;
     const blink = !reduced && time%4.5 < .12;
     const lift = mode === "peek" ? Math.max(0,Math.min(1,(elapsed-.46)/1.39)) :
+      mode === "emerge" ? Math.max(0,Math.min(1,(elapsed-.15)/1.44)) :
       mode === "dig" ? Math.max(0,Math.min(1,(duration-elapsed)/1.48)) : 1;
     const offset = Math.round(32*(1-lift*lift*(3-2*lift)));
     const effect = stars ? "stars" : ["ponder","curious","hover","flutter"].includes(mode) ? "thought" :
+      mode === "emerge" ? "dig" :
       ["purr","nuzzle"].includes(mode) && elapsed >= .32 ? "pat" : ["dig","hearts","confetti","sob","cheer","tear"].includes(mode) ? mode : "";
     const key = [mode,cycle,blink,offset,reach,elapsed>.18,effect,facing,effect && Math.floor(time*20)].join("/");
     if (key === previous) return;
@@ -330,7 +332,9 @@ function pixelRenderer(canvas, kind) {
       ctx.fillStyle = petColors[color];
       ctx.fillRect(x,y+offset,1,1);
     }));
-    if (fx) drawPetEffects(fx,effect,time,facing,offset);
+    // Kick soil out before the ears appear, then settle it as the paws land.
+    const depth = mode === "emerge" ? 32*(1-Math.min(1,elapsed*4,(duration-elapsed)*3)) : offset;
+    if (fx) drawPetEffects(fx,effect,time,facing,depth);
     if (mode === "peek" && offset > 4) {
       for (const x of elapsed > .18 ? [10,20] : [10]) {
         ctx.fillStyle = petColors.k;
@@ -406,9 +410,12 @@ const petStyles = `
   .fx { position:absolute; width:150%; height:150%; bottom:0; left:-25% }
   .dropmenu { position:fixed; inset:auto; margin:0; width:144px; max-width:calc(100vw - 32px);
     max-height:calc(100vh - 32px); overflow:auto; padding:7px;
-    background:var(--cardbg,var(--ba-bg,#fffdf7)); color:var(--fg,var(--ba-fg,#242420));
-    border:1px solid var(--line,var(--ba-line,#d4d4ca)); border-radius:var(--radius2,8px);
-    box-shadow:0 12px 40px #0002; font:500 14px "DM Sans",sans-serif; cursor:default }
+    background:var(--ba-pet-bg,var(--cardbg,var(--ba-bg,#fffdf7)));
+    color:var(--ba-pet-fg,var(--fg,var(--ba-fg,#242420)));
+    border:1px solid var(--ba-pet-line,var(--line,var(--ba-line,#d4d4ca)));
+    border-radius:var(--ba-pet-radius,var(--radius2,8px));
+    box-shadow:0 12px 40px var(--ba-pet-shadow,#0002);
+    font:500 14px var(--ba-pet-font,"DM Sans",sans-serif); cursor:default }
   .dropmenu div { display:grid; grid-template-columns:repeat(3,1fr); gap:4px;
     padding-bottom:7px; margin-bottom:5px; border-bottom:1px solid var(--line,var(--ba-line,#d4d4ca)) }
   .dropmenu button { display:flex; align-items:center; justify-content:center; height:35px;

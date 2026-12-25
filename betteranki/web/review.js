@@ -15,11 +15,33 @@ window.baSyncBottomClass = () => {
   const isNative = document.documentElement.dataset.baDesign === "native";
   document.body.classList.toggle("ba-native-bottom", isNative);
   document.body.classList.toggle("ba-bottom", !isNative);
+  drawCounts(counts, totals, current);
 };
+function sideTooltip(name) {
+  const keys = prefs.keys?.[name] || [];
+  return keys.map(keyLabel).join(" / ");
+}
+window.baSideButtons = (edit, more) => {
+  prefs.showEditButton = edit;
+  prefs.showMoreButton = more;
+  document.querySelectorAll("#innertable .stat button").forEach((button, i) => {
+    button.hidden = !(i ? more : edit);
+    const tip = sideTooltip(i ? "more" : "edit");
+    if (tip) button.title = tip;
+    else button.removeAttribute("title");
+  });
+  publishControls();
+};
+window.baReviewKeys = next => {
+  prefs.keys = next;
+  window.baSideButtons(prefs.showEditButton, prefs.showMoreButton);
+};
+window.baSideButtons(prefs.showEditButton, prefs.showMoreButton);
 function updateButtons() {
   const isNative = document.documentElement.dataset.baDesign === "native";
   const ans = middle.querySelector("#ansbut");
   if (ans) {
+    ans.removeAttribute("title");
     if (!isNative) ans.firstChild.nodeValue = t("Show answer");
     const parts = ["new", "learn", "review"].map(k => ans.querySelector("." + k + "-count"));
     if (parts.every(Boolean))
@@ -31,10 +53,7 @@ function updateButtons() {
   buttons.forEach((button, i) => {
     button.closest("td").style.display = labels[i] ? "" : "none";
     if (labels[i] && (!isNative || prefs.passFail)) button.firstChild.nodeValue = labels[i];
-    const action = ["again", "hard", "good", "easy"][Number(button.dataset.ease)-1];
-    const keys = prefs.keys[action] || [];
-    if (!isNative) button.removeAttribute("title");
-    button.dataset.info = keys.map(keyLabel).join(" / ");
+    button.removeAttribute("title");
   });
   publishControls();
 }
@@ -53,12 +72,11 @@ function publishControls() {
     .map(button => ({
       ease: button.dataset.ease,
       label: button.firstChild.nodeValue,
-      interval: button.querySelector(".nobold")?.textContent,
-      title: button.dataset.info || button.title
+      interval: button.querySelector(".nobold")?.textContent
     }));
   if (!actions.length) return;
   const sides = [...document.querySelectorAll("#innertable .stat button")].map(button =>
-    ({label:button.textContent.trim(), title:button.title}));
+    ({label:button.textContent.trim(), title:button.title, hidden:button.hidden}));
   pycmd("better-controls:" + JSON.stringify({
     actions, sides, totals, current, remaining:document.body.dataset.remaining
   }));

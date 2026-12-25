@@ -7,6 +7,37 @@ const keyActions = {
   toggleStudyNav: ["Hide navigation bar while studying"],
   toggleMCP: ["Toggle MCP server"]
 };
+const reviewCardActions = {
+  edit: ["Edit card"],
+  more: ["More"],
+  flag1: ["Red flag"],
+  flag2: ["Orange flag"],
+  flag3: ["Green flag"],
+  flag4: ["Blue flag"],
+  flag5: ["Pink flag"],
+  flag6: ["Turquoise flag"],
+  flag7: ["Purple flag"],
+  buryCard: ["Bury card"],
+  resetCard: ["Reset card"],
+  setDueDate: ["Set due date"],
+  suspendCard: ["Suspend card"],
+  options: ["Options"],
+  cardInfo: ["Card info"],
+  previousCardInfo: ["Previous card info"],
+  markNote: ["Mark note"],
+  buryNote: ["Bury note"],
+  suspendNote: ["Suspend note"],
+  createCopy: ["Create copy"],
+  deleteNote: ["Delete note"],
+  replayAudio: ["Replay audio"],
+  pauseAudio: ["Pause audio"],
+  audioBack: ["Audio -5s"],
+  audioForward: ["Audio +5s"],
+  recordVoice: ["Record own voice"],
+  replayVoice: ["Replay own voice"],
+  autoAdvance: ["Auto advance"]
+};
+Object.assign(keyActions, reviewCardActions);
 const categories = ["General", "Study", "Shortcuts", "MCP server"];
 let category = "General", recording;
 const assistants = ["ChatGPT", "Claude", "Gemini", "Grok", "DeepSeek", "Copilot", "Muse", "Qwen"];
@@ -74,7 +105,7 @@ function keyCaps(binding) {
   return parts.map(part => `<kbd>${esc(part === "+" ? "+" : keyLabel(part))}</kbd>`).join("");
 }
 function bindingRow(name) {
-  const keys = prefs.keys[name];
+  const keys = prefs.keys[name] || [];
   const rating = prefs.passFail && {again:"Fail", good:"Pass"}[name];
   const label = esc(rating ? t(rating) : actionName(name));
   return `<div class="binding"><span>${label}</span>${[0, 1].map(i =>
@@ -82,8 +113,11 @@ function bindingRow(name) {
   ).join("")}${name.startsWith("deck:") ? `<button data-remove-key="${name}" aria-label="${t("Remove")}">${ic("close")}</button>` : ""}</div>`;
 }
 function keySettings() {
-  const actions = Object.keys(keyActions).filter(name => !prefs.passFail || !["hard", "easy"].includes(name));
+  const cardSet = new Set(Object.keys(reviewCardActions));
+  const actions = Object.keys(keyActions).filter(name => !cardSet.has(name) && (!prefs.passFail || !["hard", "easy"].includes(name)));
   return `${actions.map(bindingRow).join("")}
+    <div class="line"><h3>${t("Card actions")}</h3></div>
+    ${Object.keys(reviewCardActions).map(bindingRow).join("")}
     ${lookupKeys()}
     <div class="line"><h3>${t("Study a specific deck")}</h3>
     <button data-picker="binding">${ic("plus")}${t("Choose deck")}</button></div>
@@ -133,7 +167,7 @@ function captureKey(e) {
   const {name, slot, button} = recording;
   stopRecording();
   if (e.key === "Escape") return;
-  const keys = [...prefs.keys[name]];
+  const keys = [...(prefs.keys[name] || [])];
   if (["Backspace", "Delete"].includes(e.key)) keys.splice(slot, 1);
   else {
     const context = keyActions[name]?.[1];
@@ -273,6 +307,18 @@ function petSettings() {
     pl:["Dźwięki zwierzaka","Krótkie dźwięki przy głaskaniu, zderzeniach, kopaniu, skokach i reakcjach na odpowiedzi."]
   };
   const [soundLabel,soundTip] = sounds[prefs.lang] || sounds.en;
+  const entrances = {
+    en:["Entrance","Default","Walk from right","Dig up"],
+    it:["Ingresso","Predefinito","Da destra","Scava dal basso"],
+    es:["Entrada","Predeterminada","Desde la derecha","Excavar"],
+    fr:["Entrée","Par défaut","Par la droite","En creusant"],
+    pt:["Entrada","Padrão","Pela direita","Cavar"],
+    de:["Auftritt","Standard","Von rechts","Herausgraben"],
+    hu:["Érkezés","Alapértelmezett","Jobbról","Kiásás"],
+    pl:["Wejście","Domyślne","Z prawej","Wykop się"]
+  };
+  const [entrance,standard,walk,dig] = entrances[prefs.lang] || entrances.en;
+  Object.assign(words, {default:standard,walk,dig});
   const open = expandedProviders.has("showPet");
   const choice = (key, label, values) => `<div class="petChoice"><span>${label}</span>
     <div class="choices" role="group" aria-label="${label}">${values.map(value =>
@@ -284,6 +330,7 @@ function petSettings() {
     ${prefs.showPet ? `<div id="petList" class="providerList" ${open ? "" : "inert"}><div>
       <div class="choices">${["cat","dog","bird"].map(kind => `<button data-pref="pet" data-value="${kind}" aria-pressed="${kind === prefs.pet}">${petArt(kind)}${words[kind]}</button>`).join("")}</div>
       ${choice("petSize", words.size, Object.keys(petSizes))}
+      ${prefs.pet === "bird" ? "" : choice("petEntrance", entrance, ["default","walk","dig"])}
       ${choice("petPages", words.pages, ["all","study","other"])}
       <div class="prefToggle"><span><label for="petSpeech">${words.talk}</label> ${infoButton(words.talkTip)}</span>
         <input type="checkbox" id="petSpeech" data-toggle-pref="petSpeech" ${prefs.petSpeech ? "checked" : ""}></div>
