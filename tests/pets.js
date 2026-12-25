@@ -624,3 +624,181 @@ try {
 } finally {
   panel.remove();
 }
+
+// Keep the pet menu adapted to theme, accent and light/dark mode across surfaces.
+{
+  const savedBa = document.documentElement.dataset.ba;
+  const savedDesign = document.documentElement.dataset.baDesign;
+  const savedPet = prefs.pet, savedSize = prefs.petSize, savedShow = prefs.showPet,
+    savedPages = prefs.petPages, savedDesignPref = prefs.design, savedDarkPref = prefs.dark;
+  const existingSwiss = document.getElementById("swiss");
+  const holder = existingSwiss?.parentNode, nextSibling = existingSwiss?.nextSibling;
+  const restoreDataset = () => {
+    if (savedBa === undefined) delete document.documentElement.dataset.ba;
+    else document.documentElement.dataset.ba = savedBa;
+    if (savedDesign === undefined) delete document.documentElement.dataset.baDesign;
+    else document.documentElement.dataset.baDesign = savedDesign;
+  };
+  let scene;
+  try {
+    existingSwiss?.remove();
+    prefs.pet = "cat";
+    prefs.petSize = "small";
+    prefs.showPet = true;
+    prefs.petPages = "all";
+    prefs.design = "native";
+    prefs.dark = true;
+    document.documentElement.dataset.ba = "dark";
+    document.documentElement.dataset.baDesign = "native";
+    scene = studyPet(false);
+    step(20);
+    const actor = host();
+    actor.oncontextmenu({preventDefault(){}, stopPropagation(){}});
+    const menu = actor.shadowRoot.querySelector(".dropmenu");
+    const selected = menu.querySelector("[aria-checked=true]");
+    const group = menu.querySelector("[role=group]");
+    check(getComputedStyle(menu).backgroundColor === "rgb(54, 54, 54)" &&
+      getComputedStyle(menu).color === "rgb(252, 252, 252)" &&
+      getComputedStyle(menu).borderTopColor === "rgb(72, 72, 72)" &&
+      getComputedStyle(group).borderBottomColor === "rgb(72, 72, 72)" &&
+      getComputedStyle(selected).color === "rgb(147, 197, 253)" &&
+      getComputedStyle(selected).boxShadow.includes("rgb(96, 165, 250)"),
+      "Native dark pet menu must use native dark colors and blue accent");
+    // Live light/dark switch updates an already-open menu.
+    document.documentElement.dataset.ba = "light";
+    prefs.dark = false;
+    scene.refresh();
+    check(getComputedStyle(menu).backgroundColor === "rgb(255, 255, 255)" &&
+      getComputedStyle(menu).color === "rgb(2, 2, 2)" &&
+      getComputedStyle(group).borderBottomColor === "rgb(196, 196, 196)" &&
+      getComputedStyle(selected).color === "rgb(29, 78, 216)" &&
+      getComputedStyle(selected).boxShadow.includes("rgb(59, 130, 246)"),
+      "Native light pet menu must update live when dark mode toggles");
+    // Dashboard #swiss tokens (including Still monochrome and Swiss accents).
+    const swiss = document.createElement("div");
+    swiss.id = "swiss";
+    swiss.dataset.design = "still";
+    swiss.className = "dark";
+    swiss.style.cssText = "--cardbg:#202020;--fg:#e2e2e2;--rule:#2f2f2f;--line:#3e3e3e;--tint:#292929;--hot:#dadada;--accent-text:#e2e2e2";
+    document.body.append(swiss);
+    scene.refresh();
+    check(getComputedStyle(menu).backgroundColor === "rgb(32, 32, 32)" &&
+      getComputedStyle(menu).borderTopColor === "rgb(47, 47, 47)" &&
+      getComputedStyle(group).borderBottomColor === "rgb(47, 47, 47)" &&
+      getComputedStyle(selected).color === "rgb(226, 226, 226)" &&
+      getComputedStyle(selected).boxShadow.includes("rgb(218, 218, 218)"),
+      "Still dark pet menu must use monochrome Still tokens and matching divider");
+    swiss.dataset.design = "swiss";
+    swiss.className = "";
+    swiss.style.cssText = "--cardbg:#fffef9;--fg:#191a18;--line:#c9cac1;--tint:#eaeae2;--hot:#2685fa;--accent-text:#1164c6";
+    scene.refresh();
+    check(getComputedStyle(menu).backgroundColor === "rgb(255, 254, 249)" &&
+      getComputedStyle(group).borderBottomColor === "rgb(201, 202, 193)" &&
+      getComputedStyle(selected).color === "rgb(17, 100, 198)" &&
+      getComputedStyle(selected).boxShadow.includes("rgb(38, 133, 250)"),
+      "Swiss blue light pet menu must follow accent-text and hot tokens");
+    swiss.remove();
+  } finally {
+    document.getElementById("swiss")?.remove();
+    if (existingSwiss && holder) holder.insertBefore(existingSwiss, nextSibling);
+    restoreDataset();
+    prefs.pet = savedPet;
+    prefs.petSize = savedSize;
+    prefs.showPet = savedShow;
+    prefs.petPages = savedPages;
+    prefs.design = savedDesignPref;
+    prefs.dark = savedDarkPref;
+    scene?.suspend();
+    host()?.remove();
+  }
+}
+
+// Show the study pet on Edit and trigger confused stars when returning onto Show answer or rating buttons.
+{
+  const savedPet = prefs.pet, savedSize = prefs.petSize, savedShow = prefs.showPet, savedPages = prefs.petPages;
+  let scene, dialog;
+  try {
+    prefs.pet = "cat";
+    prefs.petSize = "small";
+    prefs.showPet = true;
+    prefs.petPages = "study";
+    scene = studyPet(true);
+    // 1. Centered Show answer button -> returning from Edit triggers bump + stunned stars.
+    scene.buttons(innerWidth, 64, [innerWidth/2 - 110, innerWidth/2 + 110]);
+    scene.resumeScene({
+      pose: {kind: "cat", fraction: 0.5, height: 0, facing: 1},
+      fromEdit: true
+    });
+    check(host()?.dataset.motion === "bump", "returning from Edit over Show answer must bump");
+    step(200);
+    check(host()?.hasAttribute("data-stunned"), "bumped pet over Show answer must show stunned stars");
+    scene.suspend();
+    host()?.remove();
+
+    // 2. Again / Hard / Good / Easy button row -> returning from Edit triggers bump + stunned stars.
+    scene = studyPet(true);
+    scene.buttons(innerWidth, 64, [
+      innerWidth/2 - 250, innerWidth/2 - 134,
+      innerWidth/2 - 122, innerWidth/2 - 6,
+      innerWidth/2 + 6, innerWidth/2 + 122,
+      innerWidth/2 + 134, innerWidth/2 + 250
+    ]);
+    scene.resumeScene({
+      pose: {kind: "cat", fraction: 0.5 + 180 / innerWidth, height: 0, facing: 1},
+      fromEdit: true
+    });
+    check(host()?.dataset.motion === "bump", "returning from Edit over rating buttons must bump");
+    step(200);
+    check(host()?.hasAttribute("data-stunned"), "bumped pet over rating buttons must show stunned stars");
+    scene.suspend();
+    host()?.remove();
+
+    // 3. Off to the side of the buttons -> calm, no bump or stars.
+    scene = studyPet(true);
+    scene.buttons(innerWidth, 64, [innerWidth/2 - 110, innerWidth/2 + 110]);
+    scene.resumeScene({
+      pose: {kind: "cat", fraction: 0.08, height: 0, facing: 1},
+      fromEdit: true
+    });
+    check(host()?.dataset.motion !== "bump" && !host()?.hasAttribute("data-stunned"),
+      "returning from Edit away from buttons must not bump");
+    scene.suspend();
+    host()?.remove();
+
+    // 4. Bird flying high above buttons -> keeps flying, no bump.
+    prefs.pet = "bird";
+    scene = studyPet(true);
+    scene.buttons(innerWidth, 64, [innerWidth/2 - 110, innerWidth/2 + 110]);
+    scene.resumeScene({
+      pose: {kind: "bird", fraction: 0.5, height: 220, facing: 1, flying: true},
+      fromEdit: true
+    });
+    check(host()?.dataset.motion !== "bump" && !host()?.hasAttribute("data-stunned"),
+      "bird flying high above buttons on Edit return must not bump");
+    scene.suspend();
+    host()?.remove();
+
+    // 5. Mounted inside #studyEditor dialog with showPet enabled (dashboard WebView has nativePet false).
+    const savedNative = prefs.nativePet;
+    prefs.nativePet = false;
+    prefs.pet = "cat";
+    dialog = document.createElement("dialog");
+    dialog.id = "studyEditor";
+    document.body.append(dialog);
+    dialog.showModal();
+    scene = studyPet(false);
+    scene.previewReview(dialog, {pose: {kind: "cat", fraction: 0.5, height: 0, facing: 1}}, true);
+    check(host()?.parentNode === dialog, "pet must mount inside #studyEditor when enabled");
+    scene.endPreview();
+    prefs.nativePet = savedNative;
+  } finally {
+    dialog?.close();
+    dialog?.remove();
+    prefs.pet = savedPet;
+    prefs.petSize = savedSize;
+    prefs.showPet = savedShow;
+    prefs.petPages = savedPages;
+    scene?.suspend();
+    host()?.remove();
+  }
+}

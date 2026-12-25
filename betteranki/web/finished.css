@@ -2,6 +2,8 @@
   --paper: #f6f5ee;
   --ink: #191a18;
   --muted: #61625c;
+  --ba-line: #d3d4ca;
+  --ba-btn: #eaeae4;
   --action: #cdd0c5;
   --label: #242520;
 }
@@ -9,6 +11,8 @@
   --paper: #181917;
   --ink: #d9dad2;
   --muted: #a1a39b;
+  --ba-line: #343632;
+  --ba-btn: #292a27;
   --action: #cdd0c5;
   --label: #242520;
 }

@@ -29,7 +29,9 @@ function petBounds(studying, preview, nativeBar) {
   const box = selector => document.querySelector(selector)?.getBoundingClientRect();
   // Keep the viewport and button edges from the same layout pass.
   const width = nativeBar?.width ?? box(".lookupPane")?.left ?? innerWidth;
-  const ceiling = preview ? 0 : box("#swiss > .nav")?.bottom || 0;
+  const ceiling = preview
+    ? (preview.querySelector(":scope > .nav")?.getBoundingClientRect().bottom || 0)
+    : box("#swiss > .nav")?.bottom || 0;
   let buttons = [];
   if (nativeBar) {
     for (let i=0; i<nativeBar.edges.length; i+=2) {
@@ -61,7 +63,7 @@ function studyPet(studying, {startup = false, suspended = false} = {}) {
   let active, initial = true;
   // Only delay the saved dashboard pet. Settings previews and review handoffs
   // take precedence, while background preference refreshes keep the same timer.
-  let entrance = null, returnTimer = null, returnAt = 0, pendingRestore;
+  let entrance = null, returnTimer = null, returnAt = 0, pendingRestore, pendingFromEdit = false;
   const savedKind = prefs.pet;
   let lastPetPages = prefs.petPages;
   if (startup && prefs.showPet && prefs.petPages !== "study") {
@@ -106,7 +108,7 @@ function studyPet(studying, {startup = false, suspended = false} = {}) {
     const preview = stage.preview && !(stage.studying && prefs.petPages === "other");
     return prefs.showPet && (allowed || preview) ? prefs.pet : null;
   }
-  function refresh(departOnHide = false) {
+  function refresh(departOnHide = false, deferEnter = false) {
     if (stage.suspended) return;
     const selected = selection();
     // The card and the controls load independently. Start in the measured
@@ -123,6 +125,7 @@ function studyPet(studying, {startup = false, suspended = false} = {}) {
     if (!selected) {
       cancelReturn();
       pendingRestore = undefined;
+      pendingFromEdit = false;
     }
     if (active && active.kind !== selected) {
       const previous = active;
@@ -142,12 +145,14 @@ function studyPet(studying, {startup = false, suspended = false} = {}) {
           active = existing;
           active.resume();
         } else if (returnTimer === null) {
-          active = createPet(stage,selected,initial,finished);
+          active = createPet(stage,selected,initial,finished,deferEnter);
           pets.set(selected,active);
           if (pendingRestore !== undefined) {
             const saved = pendingRestore;
+            const fromEdit = pendingFromEdit;
             pendingRestore = undefined;
-            active.restore(saved);
+            pendingFromEdit = false;
+            active.restore(saved, fromEdit);
           }
         }
       }
@@ -157,7 +162,7 @@ function studyPet(studying, {startup = false, suspended = false} = {}) {
   }
   // Only the foreground document runs the scene. A retiring pet no longer
   // has an active ID, but its path and clock still belong to that scene.
-  function resumeScene({pose, departures = [], returnIn = 0} = {}) {
+  function resumeScene({pose, departures = [], returnIn = 0, fromEdit = false} = {}) {
     stage.suspended = true;
     cancelReturn();
     if (pose && entrance !== null) {
@@ -173,7 +178,7 @@ function studyPet(studying, {startup = false, suspended = false} = {}) {
     if (active && (active.pageExit || exiting.has(active.kind))) active = null;
     if (active && active.departing) active.resume();
     for (const [kind,saved] of exiting) {
-      const actor = pets.get(kind) || createPet(stage,kind,false,finished);
+      const actor = pets.get(kind) || createPet(stage,kind,false,finished,true);
       pets.set(kind,actor);
       actor.depart(saved);
     }
@@ -183,12 +188,14 @@ function studyPet(studying, {startup = false, suspended = false} = {}) {
         !matchMedia("(prefers-reduced-motion: reduce)").matches) {
       scheduleReturn(Math.min(1500, returnIn));
     }
-    refresh();
+    refresh(false, Boolean(pose));
     if (active) {
       pendingRestore = undefined;
-      active.restore(pose);
+      pendingFromEdit = false;
+      active.restore(pose, fromEdit);
     } else if (pose) {
       pendingRestore = pose;
+      pendingFromEdit = Boolean(fromEdit);
     }
     notifyGone();
   }
@@ -259,7 +266,7 @@ function studyPet(studying, {startup = false, suspended = false} = {}) {
   };
 }
 
-function createPet(stage,kind,initial,finished) {
+function createPet(stage,kind,initial,finished,deferEnter = false) {
   let {studying,preview,nativeBar} = stage;
   let departing = false, pageExit = false;
   let entranceStyle = prefs.petEntrance;
@@ -564,7 +571,15 @@ function createPet(stage,kind,initial,finished) {
       ...(pageExit ? {pageExit:true} : {})};
   }
 
-  function continueMotion(saved) {
+  function shouldBumpOnReturn(saved, fromEdit) {
+    if (!studying || reduced.matches || saved.away) return false;
+    if (saved.perched) return true;
+    return Boolean(fromEdit && bounds.buttons.length &&
+      overRow(saved.fraction * bounds.width) &&
+      bounds.floor - (saved.height || 0) >= bounds.top - 2);
+  }
+
+  function continueMotion(saved, fromEdit = false) {
     const state = saved.animation;
     const scale = bounds.width/state.width;
     const shift = bounds.floor-state.floor;
@@ -580,7 +595,7 @@ function createPet(stage,kind,initial,finished) {
     y = bounds.floor-saved.height;
     ({distance,turn,visitWall,stunned,nextTrip,nextWash,resizing} = state);
     setSize(state.size);
-    queuedBump = studying && saved.perched;
+    queuedBump = shouldBumpOnReturn(saved, fromEdit);
     const time = now();
     // Timed paths use their original start time. Integrated motion needs the
     // distance travelled since the source's last frame, including bridge time.
@@ -592,13 +607,13 @@ function createPet(stage,kind,initial,finished) {
     layout();
   }
 
-  function restore(saved) {
+  function restore(saved, fromEdit = false) {
     if (!host || !saved || saved.kind !== kind || !Number.isFinite(saved.fraction)) return;
     bounds = measure();
     facing = saved.facing === -1 ? -1 : 1;
     const avoidDialog = kind === "bird" && preview && !departing &&
       birdOverlaps(birdPanels(size),saved.fraction*bounds.width,bounds.floor-(saved.height || 0));
-    if (saved.animation && !reduced.matches && !avoidDialog) return continueMotion(saved);
+    if (saved.animation && !reduced.matches && !avoidDialog) return continueMotion(saved, fromEdit);
     x = onScreen(saved.fraction*bounds.width);
     visitWall = false;
     turn = 0;
@@ -616,7 +631,7 @@ function createPet(stage,kind,initial,finished) {
       layout();
       return;
     }
-    queuedBump = studying && saved.perched && !reduced.matches;
+    queuedBump = shouldBumpOnReturn(saved, fromEdit);
     if ((saved.height > 0 || saved.flying) && !reduced.matches) {
       y = clamp(bounds.floor-saved.height,ceiling(),support(x));
       if (saved.flying && kind === "bird" && saved.flight) {
@@ -625,6 +640,7 @@ function createPet(stage,kind,initial,finished) {
       } else if (saved.flying && kind === "bird") fly(onScreen(x+facing*size*4));
       else if (!queuedBump && y < support(x)-1) fall();
     }
+    if (queuedBump && bounds.buttons.length) adjust(bounds);
     draw(now());
     layout();
   }
@@ -776,50 +792,73 @@ function createPet(stage,kind,initial,finished) {
     stunned = 0;
     reaction = null;
     queuedBump = false;
-    if (initial && prefs.petPose?.kind === kind && !prefs.browser) restore(prefs.petPose);
-    else enter();
     enableDrag();
-    draw(last);
-    layout();
+    if (initial && prefs.petPose?.kind === kind && !prefs.browser) {
+      restore(prefs.petPose);
+      draw(last);
+      layout();
+    } else if (!deferEnter) {
+      enter();
+      draw(last);
+      layout();
+    }
   }
 
   function syncTheme() {
     if (!host) return;
     const surface = document.getElementById("swiss");
-    const dark = surface ? surface.classList.contains("dark") : document.documentElement.dataset.ba === "dark";
+    const rootData = document.documentElement.dataset;
+    const dark = surface
+      ? surface.classList.contains("dark")
+      : rootData.ba ? rootData.ba === "dark" : Boolean(prefs.dark);
+    const design = surface?.dataset.design || rootData.baDesign || prefs.design || "swiss";
+    const isStill = design === "still";
+    const isNative = design === "native";
+    const set = (key, value) => {
+      if (value) host.style.setProperty("--ba-pet-" + key, value);
+      else host.style.removeProperty("--ba-pet-" + key);
+    };
     if (surface) {
       const cs = getComputedStyle(surface);
-      const isStill = surface.dataset.design === "still";
-      const isNative = surface.dataset.design === "native";
-      for (const name of ["--cardbg", "--fg", "--line", "--tint", "--hot", "--radius2"]) {
-        const val = cs.getPropertyValue(name).trim();
-        if (val) host.style.setProperty(name, val);
-      }
-      const bg = cs.getPropertyValue("--cardbg").trim();
-      const fg = cs.getPropertyValue("--fg").trim();
-      const line = cs.getPropertyValue(isStill ? "--rule" : "--line").trim();
-      if (bg) host.style.setProperty("--ba-pet-bg", bg);
-      if (fg) host.style.setProperty("--ba-pet-fg", fg);
-      if (line) host.style.setProperty("--ba-pet-line", line);
-      host.style.setProperty("--ba-pet-radius", isStill ? "12px" : isNative ? "8px" : "6px");
-      host.style.setProperty("--ba-pet-font", isNative
-        ? '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif'
-        : '"DM Sans", sans-serif');
-    } else {
+      const read = name => cs.getPropertyValue(name).trim();
+      const accent = read("--hot");
+      const danger = isNative ? read("--state-learn") : read("--a");
+      set("bg", read("--cardbg"));
+      set("fg", read("--fg"));
+      set("line", read(isStill ? "--rule" : "--line"));
+      set("tint", read("--tint"));
+      set("accent", accent);
+      set("accent-text", read("--accent-text") || accent);
+      set("danger", danger || (dark ? "#f87171" : "#dc2626"));
+    } else if (isNative) {
       // Native cards can supply light --fg without a matching --cardbg.
-      if (document.documentElement.dataset.baDesign === "native") {
-        host.style.setProperty("--ba-pet-bg", dark ? "#383838" : "#ffffff");
-        host.style.setProperty("--ba-pet-fg", dark ? "#fcfcfc" : "#202020");
-        host.style.setProperty("--ba-pet-line", dark ? "#555555" : "#d3d3d3");
-      } else {
-        for (const key of ["bg", "fg", "line"]) host.style.removeProperty("--ba-pet-" + key);
-      }
-      host.style.setProperty("--ba-pet-radius", document.documentElement.dataset.baDesign === "still" ? "12px" : "8px");
-      host.style.setProperty("--ba-pet-font", document.documentElement.dataset.baDesign === "native"
-        ? '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif'
-        : '"DM Sans", sans-serif');
+      set("bg", dark ? "#363636" : "#ffffff");
+      set("fg", dark ? "#fcfcfc" : "#020202");
+      set("line", dark ? "#484848" : "#c4c4c4");
+      set("tint", dark ? "#474747" : "#eaeaea");
+      set("accent", dark ? "#60a5fa" : "#3b82f6");
+      set("accent-text", dark ? "#93c5fd" : "#1d4ed8");
+      set("danger", dark ? "#f87171" : "#dc2626");
+    } else {
+      const accentFallback = isStill
+        ? (dark ? "#dadada" : "#171717")
+        : (dark ? "#ff603d" : "#ff4529");
+      const accentTextFallback = isStill
+        ? (dark ? "#e2e2e2" : "#171717")
+        : accentFallback;
+      set("bg", `var(--ba-panel,var(--ba-bg,var(--paper,${dark ? "#181917" : "#f6f5ee"})))`);
+      set("fg", `var(--ba-fg,var(--ink,${dark ? "#d9dad2" : "#191a18"}))`);
+      set("line", `var(--ba-line,${dark ? "#343632" : "#d3d4ca"})`);
+      set("tint", `var(--ba-btn,${dark ? "#292a27" : "#eaeae4"})`);
+      set("accent", `var(--ba-accent,${accentFallback})`);
+      set("accent-text", `var(--ba-accent,${accentTextFallback})`);
+      set("danger", dark ? "#d87461" : "#c53626");
     }
-    host.style.setProperty("--ba-pet-shadow", dark ? "rgb(0 0 0 / 42%)" : "rgb(0 0 0 / 12%)");
+    set("radius", isStill ? "12px" : isNative ? "8px" : "6px");
+    set("font", isNative
+      ? '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif'
+      : '"DM Sans", sans-serif');
+    set("shadow", dark ? "rgb(0 0 0 / 42%)" : "rgb(0 0 0 / 12%)");
   }
 
   function mount() {
@@ -891,14 +930,6 @@ function createPet(stage,kind,initial,finished) {
     menu.className = "dropmenu";
     menu.role = "menu";
     menu.ariaLabel = words[kind];
-    const theme = getComputedStyle(document.getElementById("swiss") || document.documentElement);
-    const native = {cardbg:"var(--ba-bg,var(--paper))",fg:"var(--ba-fg,var(--ink))",
-      sub:"var(--ba-sub,var(--muted))",hot:"var(--ba-accent,#ff4529)",line:"var(--ba-line,#9996)",
-      tint:"var(--ba-btn,#9992)",radius2:"7px"};
-    for (const key of ["cardbg","line","fg","hot","tint","radius2","sub"]) {
-      const value = prefs.nativePet ? native[key] : theme.getPropertyValue("--"+key);
-      if (value) menu.style.setProperty("--"+key,value);
-    }
     const sizes = document.createElement("div");
     sizes.role = "group";
     sizes.ariaLabel = words.size;

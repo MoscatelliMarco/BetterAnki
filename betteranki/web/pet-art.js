@@ -417,15 +417,20 @@ const petStyles = `
     box-shadow:0 12px 40px var(--ba-pet-shadow,#0002);
     font:500 14px var(--ba-pet-font,"DM Sans",sans-serif); cursor:default }
   .dropmenu div { display:grid; grid-template-columns:repeat(3,1fr); gap:4px;
-    padding-bottom:7px; margin-bottom:5px; border-bottom:1px solid var(--line,var(--ba-line,#d4d4ca)) }
+    padding-bottom:7px; margin-bottom:5px;
+    border-bottom:1px solid var(--ba-pet-line,var(--line,var(--ba-line,#d4d4ca))) }
   .dropmenu button { display:flex; align-items:center; justify-content:center; height:35px;
     padding:0; border:0; border-radius:5px; color:inherit; background:none; cursor:pointer; font:inherit }
-  .dropmenu button:is(:hover,:focus-visible) { background:var(--tint,var(--ba-btn,#eee)); outline:0 }
-  .dropmenu button[aria-checked=true] { font-weight:750; color:var(--hot,var(--ba-accent,#ff4529));
-    background:color-mix(in srgb,currentColor 12%,transparent); box-shadow:inset 0 -3px currentColor }
+  .dropmenu button:is(:hover,:focus-visible) {
+    background:var(--ba-pet-tint,var(--tint,var(--ba-btn,#eee))); outline:0 }
+  .dropmenu button[aria-checked=true] { font-weight:750;
+    color:var(--ba-pet-accent-text,var(--ba-pet-accent,var(--hot,var(--ba-accent,#ff4529))));
+    background:color-mix(in srgb,var(--ba-pet-accent,currentColor) 12%,transparent);
+    box-shadow:inset 0 -3px var(--ba-pet-accent,currentColor) }
   .dropmenu button[data-value=remove] { width:100%; gap:8px; height:33px }
   .dropmenu button[data-value=remove]:is(:hover,:focus-visible) {
-    background:color-mix(in srgb,#e64a38 12%,transparent); color:#e64a38 }
+    background:color-mix(in srgb,var(--ba-pet-danger,#e64a38) 12%,transparent);
+    color:var(--ba-pet-danger,#e64a38) }
   .dropmenu svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.75;
     stroke-linejoin:round; stroke-linecap:round }
   span { position:absolute; z-index:1; width:max-content; max-width:158px;
