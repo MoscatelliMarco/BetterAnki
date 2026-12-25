@@ -203,7 +203,7 @@ function nativeDeckRows(expanded) {
 
 function nativeStudiedToday() {
   const today = series(data.history, 1, 0)[0];
-  const cards = today[0];
+  const cards = today[8];
   const ms = today[1];
   const avg = cards ? (ms / cards / 1000).toFixed(1) : "0";
   const text = demoText("Studied {n} cards in {time} today ({avg}s/card)")

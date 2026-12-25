@@ -284,12 +284,59 @@
     return `<div class="ba-native-card">${renderActivityBlock(data.history, 365, deckHistoryEnd, "data-ba-deck-hist", true)}</div>`;
   }
 
+  function syncStudiedToday() {
+    const el = document.getElementById("studiedToday");
+    if (!el || !data?.history) return;
+    if (el.dataset.baOrig === undefined) el.dataset.baOrig = el.innerHTML;
+    else el.innerHTML = el.dataset.baOrig;
+    const today = overviewDays(data.history, 1, 0)[0];
+    if (!today) return;
+    const reviews = today[0], ms = today[1], cards = today[8];
+    if (!reviews || !cards || reviews === cards) return;
+    const oldAvg = ms / reviews / 1000;
+    const newAvg = ms / cards / 1000;
+    let replacedCount = false;
+    let replacedAvg = false;
+    const numRe = /\d[\d.,\u00a0\u202f ]*\d|\d/g;
+    const nodes = [];
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let node; (node = walker.nextNode()); ) nodes.push(node);
+    for (const node of nodes) {
+      node.nodeValue = node.nodeValue.replace(numRe, raw => {
+        const trimmed = raw.trim();
+        const digits = trimmed.replace(/\D/g, "");
+        if (!replacedCount && !/[.,]\d{1,2}$/.test(trimmed) && digits === String(reviews)) {
+          replacedCount = true;
+          const lead = raw.slice(0, raw.indexOf(trimmed));
+          const trail = raw.slice(raw.indexOf(trimmed) + trimmed.length);
+          const groupSep = trimmed.match(/[\s\u00a0\u202f.,](?=\d{3}(?:\D|$))/)?.[0];
+          const formatted = groupSep
+            ? String(cards).replace(/\B(?=(\d{3})+(?!\d))/g, groupSep)
+            : fmt(cards);
+          return lead + formatted + trail;
+        }
+        const avgMatch = trimmed.match(/^\d+([.,])(\d{1,2})$/);
+        if (avgMatch && !replacedAvg) {
+          const val = parseFloat(trimmed.replace(",", "."));
+          if (Math.abs(val - oldAvg) <= 0.15) {
+            replacedAvg = true;
+            const lead = raw.slice(0, raw.indexOf(trimmed));
+            const trail = raw.slice(raw.indexOf(trimmed) + trimmed.length);
+            return lead + newAvg.toFixed(avgMatch[2].length).replace(".", avgMatch[1]) + trail;
+          }
+        }
+        return raw;
+      });
+    }
+  }
+
   function renderBottom() {
     const slot = document.getElementById("ba-native-bottom-slot");
     if (!slot || !data) return;
     const heat = nativeHeatmapCard();
     slot.hidden = !heat;
     slot.innerHTML = heat ? `<div class="ba-native-section">${heat}</div>` : "";
+    syncStudiedToday();
   }
 
   // Native Deck Overview renderer (used on Anki's overview page).
