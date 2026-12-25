@@ -303,6 +303,21 @@
     font-weight: 600;
   }
   .browser :is(.on, .headers .sorted, .toggle[aria-expanded=true]) { color: var(--fg); }
+  .browser aside .sideDot { background: var(--fg); }
+  .browser aside .sideHeading { color: var(--sub); }
+  .browser aside .sideHeading:hover { color: var(--fg); }
+  #studyEditor .studyEditTop {
+    width: min(1040px, 94%);
+    padding-top: clamp(18px, 4vh, 38px);
+    font-weight: 500;
+    font-size: 14px;
+  }
+  @media (max-width: 1099px) {
+    #studyEditor .studyEditTop { width: min(1040px, calc(100% - 24px)); }
+  }
+  #studyEditor .studyEditBack { color: var(--fg); font-size: 16px; }
+  #studyEditor .studyEditBack:hover,
+  #studyEditor .studyEditNative:hover { color: var(--fg); }
   .editor .format { background: var(--tint); }
   :is(.fieldPreview, .editor [data-field], .tagBox, .browseSearch) { background: var(--cardbg); }
   :is(#popup, #preferences) { background: var(--cardbg); border-color: var(--rule); }

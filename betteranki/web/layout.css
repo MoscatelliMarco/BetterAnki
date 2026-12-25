@@ -1556,13 +1556,251 @@ button:disabled {
   font-size: 12px;
   color: color-mix(in srgb, var(--sub) 68%, var(--fg));
 }
-#swiss .browser aside :is(.name, [data-check], [data-state], [data-deck]) {
-  display: block;
+#swiss .browser aside :is(.name, [data-check], [data-state], [data-deck], [data-today], [data-flag]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   min-width: 0;
   text-align: left;
+}
+#swiss .browser aside :is([data-state], [data-deck], [data-check], .name) {
+  display: block;
+}
+#swiss .browser aside :is([data-today], [data-flag], [data-tag="none"]) svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+#swiss .browser aside [data-today] svg,
+#swiss .browser aside .ntRow svg,
+#swiss .browser aside .tagRow svg {
+  color: var(--sub);
+  width: 14px;
+  height: 14px;
+}
+#swiss .browser aside :is(.sideHeading) {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  width: 100%;
+  height: auto;
+  min-height: 28px;
+  margin: 16px 0 4px;
+  padding: 4px 13px;
+  border-radius: var(--radius2);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--sub);
+  text-align: left;
+}
+#swiss .browser aside .sideHeading:first-of-type { margin-top: 6px; }
+#swiss .browser aside .sideHeading svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  transition: transform 140ms ease;
+}
+#swiss .browser aside .sideHeading[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+#swiss .browser aside .sideHeading:hover {
+  color: var(--fg);
+  opacity: 1;
+}
+#swiss .browser aside .sideDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--hot);
+  margin-left: auto;
+  flex: none;
+}
+#swiss {
+  --flag-1: #ef4444;
+  --flag-2: #fb923c;
+  --flag-3: #4ade80;
+  --flag-4: #3b82f6;
+  --flag-5: #e879f9;
+  --flag-6: #2dd4bf;
+  --flag-7: #a855f7;
+}
+#swiss.dark {
+  --flag-1: #f87171;
+  --flag-2: #fdba74;
+  --flag-3: #86efac;
+  --flag-4: #60a5fa;
+  --flag-5: #f0abfc;
+  --flag-6: #5eead4;
+  --flag-7: #c084fc;
+}
+.flagSolid[data-flag-color="1"] { color: var(--flag-1); }
+.flagSolid[data-flag-color="2"] { color: var(--flag-2); }
+.flagSolid[data-flag-color="3"] { color: var(--flag-3); }
+.flagSolid[data-flag-color="4"] { color: var(--flag-4); }
+.flagSolid[data-flag-color="5"] { color: var(--flag-5); }
+.flagSolid[data-flag-color="6"] { color: var(--flag-6); }
+.flagSolid[data-flag-color="7"] { color: var(--flag-7); }
+#swiss .browser aside .sideItem {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  height: var(--filter-height);
+  min-height: var(--filter-height);
+  padding: 0 13px;
+  border-radius: var(--radius2);
+  font-size: 14px;
+  font-weight: 400;
+  text-align: left;
+}
+#swiss .browser aside .sideItem > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#swiss .browser aside :is(.ntRow, .tagRow) .name {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+#swiss .browser aside :is(.ntRow, .tagRow) .name > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#swiss .browser .cardLine .richCell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+#swiss .browser .cardLine .richCell .flagSolid {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+#swiss .browser .cardLine .richCell .rich {
+  min-width: 0;
+  flex: 1;
+}
+#studyEditor {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: var(--bg);
+  color: var(--fg);
+  overflow: hidden;
+}
+#studyEditor[open] {
+  display: flex;
+  flex-direction: column;
+}
+#studyEditor > .nav {
+  flex: none;
+  width: 100%;
+}
+#studyEditor .studyEditScroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable both-edges;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+#studyEditor:focus { outline: none; }
+#studyEditor::backdrop { background: var(--bg); }
+#studyEditor .studyEditTop {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: min(936px, calc(100% - clamp(24px, 5vw, 64px)));
+  min-height: 68px;
+  margin: 0 auto;
+  padding-top: 20px;
+  font: 400 15px "DM Sans", sans-serif;
+  color: var(--sub);
+}
+#studyEditor .studyEditBack,
+#studyEditor .studyEditNative {
+  display: inline-flex;
+  align-items: center;
+  border: 0;
+  box-shadow: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: 1.25;
+  white-space: nowrap;
+  padding: 10px 0;
+  cursor: pointer;
+}
+#studyEditor .studyEditBack {
+  gap: 4px;
+}
+#studyEditor .studyEditNative {
+  gap: 5px;
+}
+#studyEditor .studyEditBack svg {
+  margin: 1px 0 0;
+  width: 1em;
+  height: 1em;
+  stroke-width: 1.8;
+}
+#studyEditor .studyEditNative svg {
+  width: 0.92em;
+  height: 0.92em;
+  margin: 1px 0 0;
+  stroke-width: 1.8;
+}
+#studyEditor .studyEditBack:hover,
+#studyEditor .studyEditNative:hover {
+  color: var(--red);
+  opacity: 1;
+}
+@media (max-width: 1099px) {
+  #studyEditor .studyEditTop {
+    width: min(988px, calc(100% - 24px));
+  }
+}
+@media (max-width: 540px) {
+  #studyEditor .studyEditTop { font-size: 13px; }
+}
+#studyEditor .studyEditPage {
+  padding: 20px 0 64px;
+  gap: 24px;
+}
+@media (min-width: 1100px) {
+  #studyEditor .studyEditPage {
+    padding-top: calc(18px + 2px / 0.82);
+    zoom: 0.82;
+  }
+}
+#studyEditor h1 {
+  font: 700 44px/1.05 var(--f);
+  letter-spacing: -.05em;
+  margin: 0;
+}
+#studyEditor .editor {
+  gap: 21px;
+}
+#studyEditor .fieldPreview,
+#studyEditor .editor [data-field] {
+  min-height: 110px;
 }
 .browser aside .branch .pathCell { min-width: 0; width: 100%; }
 .funFact {

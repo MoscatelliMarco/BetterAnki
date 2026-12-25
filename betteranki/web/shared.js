@@ -296,7 +296,29 @@ const italian = {
   "Open in Anki": "Apri in Anki",
   Cancel: "Annulla",
   Continue: "Continua",
-  "More actions": "Altre azioni"
+  "More actions": "Altre azioni",
+  Flags: "Bandiere",
+  "Any flag": "Qualsiasi bandiera",
+  "No flag": "Nessuna bandiera",
+  Red: "Rosso",
+  Orange: "Arancione",
+  Green: "Verde",
+  Blue: "Blu",
+  Pink: "Rosa",
+  Turquoise: "Turchese",
+  Purple: "Viola",
+  Added: "Aggiunte",
+  Edited: "Modificate",
+  Studied: "Studiate",
+  "First Review": "Primo ripasso",
+  Rescheduled: "Ripianificate",
+  Overdue: "Scadute",
+  "Note Types": "Tipi di nota",
+  Untagged: "Senza etichetta",
+  "Show edit button on study page": "Mostra il pulsante Modifica nella pagina di studio",
+  "Show more button on study page": "Mostra il pulsante Altro nella pagina di studio",
+  "Shows the Edit button in the bottom-left corner of the study page.": "Mostra il pulsante Modifica in basso a sinistra nella pagina di studio.",
+  "Shows the More button in the bottom-right corner of the study page.": "Mostra il pulsante Altro in basso a destra nella pagina di studio."
 };
 const t = s => (prefs.it ? italian : translations[prefs.lang])?.[s] ?? s;
 const locale = () => ({ en: "en-GB", pt: "pt-BR" }[prefs.lang] ?? prefs.lang);
@@ -329,38 +351,41 @@ let navKey;
 function updateNav(active, streak, busy) {
   const key = prefs.lang;
   if (key !== navKey) {
-    $(".nav")?.remove();
+    $("#swiss > .nav")?.remove();
     $("#swiss").insertAdjacentHTML("afterbegin", nav(active));
     navKey = key;
   }
-  const brand = $(".brand");
+  const navEl = $("#swiss > .nav");
+  const brand = navEl.querySelector(".brand");
   brand.classList.toggle("is-settings", active === "Settings");
   brand.dataset.view = active === "Settings" ? "Decks" : "Settings";
   brand.setAttribute("aria-label", t(active === "Settings" ? "Decks" : "Settings"));
-  document.querySelectorAll(".tabs button").forEach(button =>
+  navEl.querySelectorAll(".tabs button").forEach(button =>
     button.classList.toggle("on", button.dataset.view === active)
   );
-  $(".streak span").textContent = fmt(streak);
-  $(".streak").ariaLabel = t("Current streak") + " · " + dayCount(streak);
+  navEl.querySelector(".streak span").textContent = fmt(streak);
+  navEl.querySelector(".streak").ariaLabel = t("Current streak") + " · " + dayCount(streak);
   showSync(busy);
 }
 let syncActive = false;
 function showSync(active) {
-  const button = $('.tabs [data-view="Sync"]');
-  if (!button) return;
-  button.classList.toggle("pending", !!prefs.syncPending);
   syncActive = active;
-  button.classList.toggle("syncing", active);
-  const icon = button.querySelector("svg");
-  if (active) button.classList.add("spinning");
-  const spin = icon.getAnimations().find(a => a.animationName === "rotate");
-  if (!spin) return;
-  // Finish the current turn at the same angular velocity, even on a short sync.
-  const turns = (spin.currentTime || 0) / spin.effect.getTiming().duration;
-  spin.effect.updateTiming({ iterations: active ? Infinity : Math.max(1, Math.ceil(turns)) });
-  spin.onfinish = () => {
-    if (!syncActive) button.classList.remove("spinning");
-  };
+  const buttons = document.querySelectorAll('.tabs [data-view="Sync"]');
+  if (!buttons.length) return;
+  buttons.forEach(button => {
+    button.classList.toggle("pending", !!prefs.syncPending);
+    button.classList.toggle("syncing", active);
+    const icon = button.querySelector("svg");
+    if (active) button.classList.add("spinning");
+    const spin = icon.getAnimations().find(a => a.animationName === "rotate");
+    if (!spin) return;
+    // Finish the current turn at the same angular velocity, even on a short sync.
+    const turns = (spin.currentTime || 0) / spin.effect.getTiming().duration;
+    spin.effect.updateTiming({ iterations: active ? Infinity : Math.max(1, Math.ceil(turns)) });
+    spin.onfinish = () => {
+      if (!syncActive) button.classList.remove("spinning");
+    };
+  });
 }
 function theme() {
   document.documentElement.lang = prefs.lang;
@@ -369,8 +394,9 @@ function theme() {
   if (app.dataset.accent === prefs.accent && app.classList.contains("dark") === prefs.dark) return;
   app.dataset.accent = prefs.accent;
   app.classList.toggle("dark", prefs.dark);
-  const logo = $(".brandMark img");
-  if (logo) logo.src = prefs.icons[prefs.dark ? "dark" : "light"];
+  document.querySelectorAll(".brandMark img").forEach(logo => {
+    logo.src = prefs.icons[prefs.dark ? "dark" : "light"];
+  });
   const palette = palettes[prefs.accent];
   for (const [role, pair] of Object.entries(palette))
     app.style.setProperty("--" + role, pair[Number(prefs.dark)]);

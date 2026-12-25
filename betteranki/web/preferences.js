@@ -276,12 +276,12 @@ function openSettings(overlay) {
       dialog.remove();
       if (!overlay) rpc("settingsOpen", {open:false});
       if (overlay) return;
-      companion.settings(null);
+      companion.settings($("#studyEditor")?.open ? $("#studyEditor") : null);
       if (prefs.design === "native") {
         $("#swiss").classList.remove("nativeStudy");
         return;
       }
-      if (!dirty && !saving) render(true);
+      if (!dirty && !saving && !$("#studyEditor")?.open) render(true);
     };
   }
   if (!overlay) rpc("settingsOpen", {open:true});
@@ -290,7 +290,7 @@ function openSettings(overlay) {
   // Let Tab enter the controls without highlighting General on opening Study.
   dialog.focus({preventScroll:true});
   if (overlay) companion.previewReview(dialog, overlay.petPreview, overlay.studying);
-  else companion.settings(category === "Study" ? dialog : null);
+  else companion.settings($("#studyEditor")?.open || category === "Study" ? dialog : null);
   revealCategory(dialog);
 }
 

@@ -1,6 +1,33 @@
 const toughestHint = "Top 5% across all decks by the share of Again ratings in each card’s last 20 scheduled reviews, using available reviews for newer cards. Ties favor more reviews. Cards without lapses are excluded.";
-let filters = { size: 50, checks: [], deck: "", state: "", query: "", sort: "field", desc: false, page: 0 };
+let filters = {
+  size: 50,
+  checks: [],
+  deck: "",
+  state: "",
+  today: "",
+  flag: "",
+  notetype: "",
+  template: null,
+  tag: "",
+  query: "",
+  sort: "field",
+  desc: false,
+  page: 0
+};
+const defaultBrowseSections = {
+  state: true,
+  decks: true,
+  checks: true,
+  flags: false,
+  today: false,
+  notetypes: false,
+  tags: false
+};
 let browseOpen = new Set(),
+  noteTypeOpen = new Set(),
+  tagOpen = new Set(),
+  browseSections = null,
+  browseMeta = { flags: [], notetypes: [], tags: [] },
   collapsed = false,
   result,
   searchTimer,
@@ -11,7 +38,83 @@ let selectAll = false;
 let edit,
   dirty = false,
   saving = false,
-  lastField;
+  lastField,
+  studyEditPrev = null,
+  studyEditChanged = false;
+const editorRoot = () => ($("#studyEditor")?.open ? $("#studyEditor") : document);
+function sectionOpen(key) {
+  if (!browseSections) {
+    let saved = prefs.browseSections;
+    if (!saved && prefs.browser) {
+      try { saved = JSON.parse(localStorage.getItem("baBrowseSections") || "{}"); } catch { saved = {}; }
+    }
+    browseSections = { ...defaultBrowseSections, ...(saved || {}) };
+  }
+  return !!browseSections[key];
+}
+function toggleSection(key) {
+  sectionOpen(key);
+  browseSections[key] = !browseSections[key];
+  if (prefs.browser) {
+    try { localStorage.setItem("baBrowseSections", JSON.stringify(browseSections)); } catch {}
+  } else {
+    rpc("browseSections", { sections: browseSections });
+  }
+  drawSidebar();
+}
+function sideHeading(key, label, hasActive) {
+  const open = sectionOpen(key);
+  return `<button type="button" class="sideHeading" data-section="${key}" aria-expanded="${open}">${ic("right")}<span>${t(label)}</span>${hasActive && !open ? '<i class="sideDot" aria-hidden="true"></i>' : ""}</button>`;
+}
+function buildTagTree(tags) {
+  const root = { children: new Map(), full: "", name: "" };
+  for (const tag of tags || []) {
+    if (!tag) continue;
+    const parts = tag.split("::");
+    let node = root;
+    let path = "";
+    for (const part of parts) {
+      path = path ? path + "::" + part : part;
+      if (!node.children.has(part)) node.children.set(part, { children: new Map(), full: path, name: part });
+      node = node.children.get(part);
+    }
+  }
+  return root;
+}
+function tagTreeRows(tags, selected) {
+  const tree = buildTagTree(tags);
+  function renderNode(node, depth) {
+    const entries = [...node.children.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+    return entries.map(child => {
+      const hasKids = child.children.size > 0;
+      const open = tagOpen.has(child.full);
+      const arrow = hasKids
+        ? `<button type="button" class="twisty" data-expand-tag="${esc(child.full)}" aria-label="${t(open ? "Collapse" : "Expand")} ${esc(child.name)}" aria-expanded="${open}">${ic("right")}</button>`
+        : '<span class="twisty"></span>';
+      const chosen = selected === child.full ? " chosen" : "";
+      return `<div class="branch tagRow${chosen}"><div class="pathCell" style="--depth:${Math.min(7, depth)}">${arrow}<button type="button" class="name" data-tag="${esc(child.full)}" data-info="${esc(child.full)}" aria-pressed="${selected === child.full}">${ic("tag")}<span>${esc(child.name)}</span></button></div></div>`
+        + (hasKids && open ? renderNode(child, depth + 1) : "");
+    }).join("");
+  }
+  return renderNode(tree, 0);
+}
+function noteTypeRows(notetypes) {
+  return (notetypes || []).map(nt => {
+    const hasKids = nt.templates.length > 0;
+    const open = noteTypeOpen.has(nt.id);
+    const arrow = hasKids
+      ? `<button type="button" class="twisty" data-expand-nt="${esc(nt.id)}" aria-label="${t(open ? "Collapse" : "Expand")} ${esc(nt.name)}" aria-expanded="${open}">${ic("right")}</button>`
+      : '<span class="twisty"></span>';
+    const ntActive = filters.notetype === nt.id && filters.template === null;
+    const children = hasKids && open
+      ? nt.templates.map(tpl => {
+          const tplActive = filters.notetype === nt.id && filters.template === tpl.ord;
+          return `<div class="branch ntRow${tplActive ? " chosen" : ""}"><div class="pathCell" style="--depth:1"><span class="twisty"></span><button type="button" class="name" data-notetype="${esc(nt.id)}" data-template="${tpl.ord}" aria-pressed="${tplActive}"><span>${esc(tpl.name)}</span></button></div></div>`;
+        }).join("")
+      : "";
+    return `<div class="branch ntRow${ntActive ? " chosen" : ""}"><div class="pathCell" style="--depth:0">${arrow}<button type="button" class="name" data-notetype="${esc(nt.id)}" data-info="${esc(nt.name)}" aria-pressed="${ntActive}">${ic("noteType")}<span>${esc(nt.name)}</span></button></div></div>` + children;
+  }).join("");
+}
 const modelOf = id => data.models.find(m => m.id === id);
 const sortOptions = [
   ["field", "Name"],
@@ -46,23 +149,49 @@ function showPanel(panel) {
 narrowBrowse.addEventListener("change", () =>
   showPanel(narrowBrowse.matches && dirty && edit?.id ? "edit" : "list")
 );
-function sidebar() {
+function sidebar(page = result) {
+  const meta = page?.meta || browseMeta;
+  if (page?.meta) browseMeta = page.meta;
   const states = ["", "Due", "New", "Learning", "Review", "Suspended", "Buried"];
-  return `<h3>${t("Browse")}</h3><b>${t("Card state")}</b>
+  const todayItems = ["Due", "Added", "Edited", "Studied", "First Review", "Rescheduled", "Again", "Overdue"];
+  const flagList = meta.flags?.length ? meta.flags : [
+    { id: "1", name: "Red" }, { id: "2", name: "Orange" }, { id: "3", name: "Green" },
+    { id: "4", name: "Blue" }, { id: "5", name: "Pink" }, { id: "6", name: "Turquoise" }, { id: "7", name: "Purple" }
+  ];
+  const stateOn = sectionOpen("state");
+  const decksOn = sectionOpen("decks");
+  const checksOn = sectionOpen("checks");
+  const flagsOn = sectionOpen("flags");
+  const todayOn = sectionOpen("today");
+  const ntOn = sectionOpen("notetypes");
+  const tagsOn = sectionOpen("tags");
+  return `<h3>${t("Browse")}</h3>
+ ${sideHeading("state", "Card state", !!filters.state)}
  ${states
    .map(
      s =>
-       `<button class="${filters.state === s ? "on" : ""}" data-state="${s}">${t(s || "All cards")}</button>`
+       `<button ${stateOn ? "" : "hidden"} class="${filters.state === s ? "on" : ""}" data-state="${s}">${t(s || "All cards")}</button>`
    )
    .join("")}
- <b>${t("Decks")}</b><button class="${!filters.deck ? "on" : ""}" data-deck="">${t("All decks")}</button>
- <div class="sideTree">${treeRows("browse", browseOpen, "", filters.deck)}</div>
- <b>${t("Card checks")}</b>
+ ${sideHeading("decks", "Decks", !!filters.deck)}
+ <button ${decksOn ? "" : "hidden"} class="${!filters.deck ? "on" : ""}" data-deck="">${t("All decks")}</button>
+ ${decksOn ? `<div class="sideTree">${treeRows("browse", browseOpen, "", filters.deck)}</div>` : ""}
+ ${sideHeading("checks", "Card checks", filters.checks.length > 0)}
  ${[
    ["duplicates", "Possible duplicates", "Cards from different notes must match in the same direction. Numbers must match in order on each side. Required text similarity drops from 98% to 94% as the text gets longer."],
    ["inconsistencies", "Inconsistencies", "Checks note fields for missing local media, unmatched math delimiters, braces and LaTeX environments."],
    ["toughest", "Toughest cards", toughestHint]
- ].map(([key, label, tip]) => `<div class="qualityFilter"><button data-check="${key}" aria-pressed="${filters.checks.includes(key)}" class="${filters.checks.includes(key) ? "on" : ""}">${t(label)}</button>${infoButton(tip)}</div>`).join("")}
+ ].map(([key, label, tip]) => `<div ${checksOn ? "" : "hidden"} class="qualityFilter"><button data-check="${key}" aria-pressed="${filters.checks.includes(key)}" class="${filters.checks.includes(key) ? "on" : ""}">${t(label)}</button>${infoButton(tip)}</div>`).join("")}
+ ${sideHeading("flags", "Flags", filters.flag !== "")}
+ ${flagsOn ? `<button type="button" class="sideItem${filters.flag === "any" ? " on" : ""}" data-flag="any" aria-pressed="${filters.flag === "any"}">${flagIcon("any")}<span>${t("Any flag")}</span></button>
+ <button type="button" class="sideItem${filters.flag === "0" ? " on" : ""}" data-flag="0" aria-pressed="${filters.flag === "0"}">${flagIcon("0")}<span>${t("No flag")}</span></button>
+ ${flagList.map(f => `<button type="button" class="sideItem sideFlag${filters.flag === f.id ? " on" : ""}" data-flag="${f.id}" aria-pressed="${filters.flag === f.id}">${flagIcon(f.id)}<span>${f.custom ? esc(f.name) : t(f.name)}</span></button>`).join("")}` : ""}
+ ${sideHeading("today", "Today", !!filters.today)}
+ ${todayOn ? todayItems.map(key => `<button type="button" class="sideItem${filters.today === key ? " on" : ""}" data-today="${esc(key)}" aria-pressed="${filters.today === key}">${ic("clock")}<span>${t(key)}</span></button>`).join("") : ""}
+ ${sideHeading("notetypes", "Note Types", !!filters.notetype)}
+ ${ntOn ? `<div class="sideTree">${noteTypeRows(meta.notetypes)}</div>` : ""}
+ ${sideHeading("tags", "Tags", !!filters.tag)}
+ ${tagsOn ? `<div class="sideTree"><div class="branch tagRow${filters.tag === "none" ? " chosen" : ""}"><div class="pathCell" style="--depth:0"><span class="twisty"></span><button type="button" class="name" data-tag="none" aria-pressed="${filters.tag === "none"}">${ic("tagOff")}<span>${t("Untagged")}</span></button></div></div>${tagTreeRows(meta.tags, filters.tag)}</div>` : ""}
 `;
 }
 function drawSidebar() {
@@ -84,12 +213,12 @@ function sortHeaders() {
    )
    .join("");
 }
-function browserPage() {
+function browserPage(page = result) {
   const cardCount = roots.reduce((n, d) => n + d.size, 0);
   const searchHint = t(singularCount(cardCount) ? "Search {n} card by text or tag" : "Search {n} cards by text or tag");
   return `<div class="browser" data-panel="${mobilePanel}" data-sidebar="${
     collapsed ? "collapsed" : "expanded"
-  }"><aside>${sidebar()}</aside><div class="splitter sideSplit" tabindex="0" role="separator" aria-orientation="vertical" aria-label="${t("Filters")}"></div><section class="results">
+  }"><aside>${sidebar(page)}</aside><div class="splitter sideSplit" tabindex="0" role="separator" aria-orientation="vertical" aria-label="${t("Filters")}"></div><section class="results">
  <div class="browseSearch"><button class="toggle" data-toggle aria-label="${t("Filters")}" aria-expanded="${
     narrowBrowse.matches ? mobilePanel === "filters" : !collapsed
   }">${ic("filters")}</button>
@@ -108,7 +237,7 @@ function browserPage() {
 }
 function prepareBrowserPage(page) {
   const root = document.createElement("div");
-  root.innerHTML = browserPage();
+  root.innerHTML = browserPage(page);
   const selected = selectAll && page.total > 1 ? null : page.initial;
   drawResults(root, page, selected);
   drawEditor(root, page, selected);
@@ -131,7 +260,9 @@ function drawResults(root = document, page = result, selected = edit) {
             selectAll ? "included" : selected?.id === c.id ? "on" : ""
           }" aria-pressed="${selectAll || selected?.id === c.id}"  data-card="${
             c.id
-          }"><span class="rich" data-info="${esc(c.field)}">${esc(c.field) || "—"}</span><span>${t(
+          }"><span class="richCell">${
+            c.flag ? flagIcon(String(c.flag)) : ""
+          }<span class="rich" data-info="${esc(c.field)}">${esc(c.field) || "—"}</span></span><span>${t(
             c.state
           )}</span><span data-deck-tip="${esc(pathOf(c.deck))}">${esc(leaf(c.deck))}</span></button>`
       )
@@ -184,8 +315,11 @@ async function search(reset = true, refresh = false, check = null) {
     const out = check ? await runCardCheck(check, token) : await rpc("browse", filters);
     if (token !== searchToken || screen !== "Browse") return;
     const changed = !refresh || JSON.stringify(result) !== JSON.stringify(out);
+    const metaChanged = JSON.stringify(browseMeta) !== JSON.stringify(out.meta || browseMeta);
     result = out;
+    if (out.meta) browseMeta = out.meta;
     filters.page = out.page;
+    if (metaChanged) drawSidebar();
     if (changed) drawResults();
     if (!refresh) $(".cardList").scrollTop = 0;
     $(".cardList").inert = false;
@@ -304,6 +438,103 @@ function tagChips(note = edit) {
     )
     .join("");
 }
+async function openStudyEdit(id, token) {
+  const card = await rpc("editor", { id });
+  let dialog = $("#studyEditor");
+  if (dialog) {
+    dialog.oncancel = null;
+    if (dialog.open) dialog.close();
+    dialog.remove();
+  }
+  if (!studyEditPrev) studyEditPrev = { edit, dirty, editToken, saving };
+  edit = card;
+  dirty = false;
+  saving = false;
+  studyEditChanged = false;
+  dialog = document.createElement("dialog");
+  dialog.id = "studyEditor";
+  dialog.dataset.editToken = token;
+  dialog.setAttribute("aria-label", t("Edit note"));
+  dialog.oncancel = event => {
+    event.preventDefault();
+    closeStudyEditor();
+  };
+  $("#swiss").prepend(dialog);
+  drawStudyEditor();
+  dialog.showModal();
+  dialog.focus({ preventScroll: true });
+}
+function syncStudyEditNav() {
+  const dialog = $("#studyEditor");
+  if (!dialog) return;
+  const existing = dialog.querySelector(":scope > .nav");
+  if (prefs.hideStudyNav) {
+    existing?.remove();
+    return;
+  }
+  if (!existing) {
+    dialog.insertAdjacentHTML("afterbegin", nav("Decks"));
+    const navEl = dialog.querySelector(":scope > .nav");
+    navEl.querySelector(".streak span").textContent = fmt(streak);
+    navEl.querySelector(".streak").ariaLabel = t("Current streak") + " · " + dayCount(streak);
+    showSync(busy);
+  }
+}
+function drawStudyEditor() {
+  const dialog = $("#studyEditor");
+  if (!dialog) return;
+  dialog.innerHTML = `${prefs.hideStudyNav ? "" : nav("Decks")}<div class="studyEditScroll">
+    <div class="studyEditTop">
+      <button type="button" class="studyEditBack" data-close-study-edit>${ic("left")}<span>${t("Study")}</span></button>
+      <button type="button" class="studyEditNative" data-native="editCurrent"><span>${t("Native editor")}</span>${ic("up")}</button>
+    </div>
+    <div class="page addpage studyEditPage">
+      <h1>${t("Edit note")}</h1>
+      ${edit ? editorHTML(edit) : `<p class="muted">${t("Select a card")}</p>`}
+    </div>
+  </div>`;
+  const navEl = dialog.querySelector(":scope > .nav");
+  if (navEl) {
+    navEl.querySelector(".streak span").textContent = fmt(streak);
+    navEl.querySelector(".streak").ariaLabel = t("Current streak") + " · " + dayCount(streak);
+    showSync(busy);
+  }
+  if (edit) initFields(dialog, edit);
+}
+async function reloadStudyCard() {
+  if (!edit?.id || saving || !canLeave()) return;
+  const card = await rpc("editor", { id: edit.id });
+  if (!$("#studyEditor")?.open) return;
+  edit = card;
+  drawStudyEditor();
+}
+function closeStudyEditor() {
+  const dialog = $("#studyEditor");
+  if (!dialog || dialog.inert || saving) return;
+  if (!canLeave()) return;
+  dialog.inert = true;
+  const scene = companion.previewState();
+  companion.suspend();
+  pycmd(`better-edit-resume:${dialog.dataset.editToken}:${studyEditChanged ? "1" : "0"}:${JSON.stringify(scene)}`);
+}
+function endStudyEdit() {
+  if ($("#popup")?.open) $("#popup").close();
+  const dialog = $("#studyEditor");
+  companion.endPreview();
+  if (dialog) {
+    dialog.oncancel = null;
+    if (dialog.open) dialog.close();
+    dialog.remove();
+  }
+  if (studyEditPrev) {
+    ({ edit, dirty, editToken, saving } = studyEditPrev);
+    studyEditPrev = null;
+  }
+  if (studyEditChanged) {
+    browseCache = null;
+    studyEditChanged = false;
+  }
+}
 function collectTags(input, finish = false) {
   const parts = input.value.split(/\s+/);
   const draft = finish ? "" : parts.pop();
@@ -318,7 +549,7 @@ function collectTags(input, finish = false) {
   edit.tags = tags.join(" ");
   edit.tagDraft = draft;
   if (input.value !== draft) input.value = draft;
-  if (parts.length) $(".tagList").innerHTML = tagChips();
+  if (parts.length) editorRoot().querySelector(".tagList").innerHTML = tagChips();
 }
 document.addEventListener("click", e => {
   const button = e.target.closest("[data-remove-tag]");
@@ -328,13 +559,13 @@ document.addEventListener("click", e => {
     .filter(tag => tag !== button.dataset.removeTag)
     .join(" ");
   dirty = true;
-  $(".tagList").innerHTML = tagChips();
-  $("#tags").focus();
+  editorRoot().querySelector(".tagList").innerHTML = tagChips();
+  editorRoot().querySelector("#tags").focus();
 });
 document.addEventListener("keydown", e => {
   if (e.target.id === "tags" && !e.isComposing && e.key === "Backspace" && !e.target.value) {
     e.preventDefault();
-    if (!e.repeat) $(".tagChip:last-child")?.click();
+    if (!e.repeat) e.target.closest(".tagBox")?.querySelector(".tagChip:last-child")?.click();
     return;
   }
   if (e.target.id === "tags" && !e.isComposing && e.key === "Enter" && !e.ctrlKey && !e.metaKey) {
@@ -354,9 +585,11 @@ function addPage() {
 }
 async function saveNote() {
   if (!edit || saving) return;
-  collectTags($("#tags"), true);
+  const root = editorRoot();
+  collectTags(root.querySelector("#tags"), true);
   saving = true;
-  $(".editor").inert = true;
+  const form = root.querySelector(".editor");
+  if (form) form.inert = true;
   const adding = !edit.id;
   try {
     try {
@@ -373,12 +606,19 @@ async function saveNote() {
       $("[data-field]")?.focus();
     } else {
       edit = await rpc("editor", { id: edit.id });
-      drawEditor();
+      if ($("#studyEditor")?.open) {
+        studyEditChanged = true;
+        browseCache = null;
+        drawStudyEditor();
+      } else {
+        drawEditor();
+      }
     }
     toast(t(adding ? "Note added" : "Changes saved"));
   } finally {
     saving = false;
-    if ($(".editor")) $(".editor").inert = false;
+    const currentForm = editorRoot().querySelector(".editor");
+    if (currentForm) currentForm.inert = false;
   }
 }
 function changeFilter(changes) {

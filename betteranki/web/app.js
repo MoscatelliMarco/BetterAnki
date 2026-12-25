@@ -19,7 +19,7 @@ function toast(text, error = false) {
   msg.id = "message";
   msg.textContent = text;
   msg.setAttribute("role", error ? "alert" : "status");
-  $("#swiss").append(msg);
+  ($("#studyEditor")?.open ? $("#studyEditor") : $("#swiss")).append(msg);
   clearTimeout(timer);
   const duration = error ? 7500 : 4000;
   if (matchMedia("(prefers-reduced-motion: no-preference)").matches) {
@@ -175,11 +175,13 @@ function settings() {
    ["showDeckOverview", "Show deck overview before studying"],
    ["showPinned", "Show pinned decks"],
    ["showRecents", "Show recent decks"],
-   ["showEditButton", "Show edit button"],
-   ["showMoreButton", "Show more button"],
+   ["showEditButton", "Show edit button on study page", "Shows the Edit button in the bottom-left corner of the study page."],
+   ["showMoreButton", "Show more button on study page", "Shows the More button in the bottom-right corner of the study page."],
    ["hideStudyNav", "Hide navigation bar while studying"]
- ].map(([key, label]) => key === "showPinned" ?
+ ].map(([key, label, tip]) => key === "showPinned" ?
    pinnedSetting(label) :
+   tip ?
+   `<div class="prefToggle"><span><label for="${key}">${t(label)}</label> ${infoButton(tip)}</span><input id="${key}" type="checkbox" role="switch" data-toggle-pref="${key}" ${prefs[key] ? "checked" : ""}></div>` :
    `<label class="prefToggle"><span>${t(label)}</span><input type="checkbox" role="switch" data-toggle-pref="${key}" ${prefs[key] ? "checked" : ""}></label>`
  ).join("")}
  <div class="prefToggle"><span><label for="passFail">${t("Pass or fail")}</label>
@@ -220,7 +222,7 @@ function render(preserve = false, prepared = null) {
     drawEditor();
   }
   if (screen === "Decks") renderFact();
-  if (screen === "Add") initFields();
+  if (screen === "Add") initFields($(".screen"));
   if (screen in historyEnd)
     $(".heat")?.scrollTo(historyEnd[screen] < 0 ? 0 : 1e6, 0);
 }
@@ -264,6 +266,7 @@ function rememberPage() {
 }
 function goBack() {
   if ($("#popup")?.open) return $("#popup").close();
+  if ($("#studyEditor")?.open) return closeStudyEditor();
   if ($("#preferences")?.open) return closeSettings();
   if (screen === "Browse" && narrowBrowse.matches && mobilePanel !== "list") {
     if (canLeave()) showPanel("list");
@@ -276,7 +279,19 @@ function goBack() {
 }
 async function editReviewCard(id) {
   if (!canLeave()) return;
-  filters = { ...filters, checks: [], deck: "", state: "", query: "cid:" + id, page: 0 };
+  filters = {
+    ...filters,
+    checks: [],
+    deck: "",
+    state: "",
+    today: "",
+    flag: "",
+    notetype: "",
+    template: null,
+    tag: "",
+    query: "cid:" + id,
+    page: 0
+  };
   selectAll = false;
   browseCache = null;
   if (screen === "Browse") {
@@ -413,6 +428,7 @@ async function click(e) {
     return;
   }
   if ("closeSettings" in d) return closeSettings();
+  if ("closeStudyEdit" in d) return closeStudyEditor();
   if ("checkShortcuts" in d) return checkShortcuts();
   if (d.category) {
     category = d.category;
@@ -469,7 +485,23 @@ async function click(e) {
     return;
   }
   if (d.history) return moveHistory(Number(d.history));
-  if (d.view) return navigate(d.view);
+  if (d.view) {
+    if ($("#studyEditor")?.open && el.closest("#studyEditor")) {
+      if (d.view === "Sync") return rpc("sync");
+      if (d.view === "Settings") return openSettings();
+      if (!canLeave()) return;
+      const dialog = $("#studyEditor");
+      dialog.inert = true;
+      dirty = false;
+      studyEditPrev = null;
+      if (studyEditChanged) {
+        browseCache = null;
+        studyEditChanged = false;
+      }
+      return pycmd(`better-edit-nav:${dialog.dataset.editToken}:${d.view}`);
+    }
+    return navigate(d.view);
+  }
   if ("createDeck" in d) return newDeckDialog();
   if (d.native)
     return rpc("native", {
@@ -502,7 +534,7 @@ async function click(e) {
       } else {
         if (edit.id && edit.deck !== d.deck) dirty = true;
         edit.deck = d.deck;
-        const btn = $('[data-picker="edit"]');
+        const btn = editorRoot().querySelector('[data-picker="edit"]');
         btn.dataset.deckTip = pathOf(d.deck);
         btn.querySelector("span").textContent = btn.dataset.deckTip;
       }
@@ -553,11 +585,30 @@ async function click(e) {
     if (!checks.delete(d.check)) checks.add(d.check);
     return changeFilter({ checks: [...checks], page: 0 });
   }
+  if (d.section) return toggleSection(d.section);
+  if (d.expandNt) {
+    if (noteTypeOpen.has(d.expandNt)) noteTypeOpen.delete(d.expandNt);
+    else noteTypeOpen.add(d.expandNt);
+    return drawSidebar();
+  }
+  if (d.expandTag) {
+    if (tagOpen.has(d.expandTag)) tagOpen.delete(d.expandTag);
+    else tagOpen.add(d.expandTag);
+    return drawSidebar();
+  }
+  if ("today" in d) return changeFilter({ today: filters.today === d.today ? "" : d.today, page: 0 });
+  if ("flag" in d) return changeFilter({ flag: filters.flag === d.flag ? "" : d.flag, page: 0 });
+  if ("notetype" in d) {
+    const tpl = "template" in d ? Number(d.template) : null;
+    const same = filters.notetype === d.notetype && filters.template === tpl;
+    return changeFilter(same ? { notetype: "", template: null, page: 0 } : { notetype: d.notetype, template: tpl, page: 0 });
+  }
+  if ("tag" in d) return changeFilter({ tag: filters.tag === d.tag ? "" : d.tag, page: 0 });
   if ("state" in d) changeFilter({ state: d.state, page: 0 });
   if (d.order) changeFilter({ sort: d.order, desc: d.order === filters.sort && !filters.desc, page: 0 });
   if (d.page) changeFilter({ page: filters.page + Number(d.page) });
   if (d.card) return openCard(d.card, true);
-  if ("reload" in d) openCard(edit.id);
+  if ("reload" in d) return $("#studyEditor")?.open ? reloadStudyCard() : openCard(edit.id);
   if (d.format) {
     el.closest(".field")
       .querySelector("[contenteditable]")
@@ -615,6 +666,13 @@ document.addEventListener("keydown", e => {
     return;
   }
   if ($("#preferences")?.open || e.isComposing || e.defaultPrevented) return;
+  if ($("#studyEditor")?.open) {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && edit) {
+      e.preventDefault();
+      saveNote();
+    }
+    return;
+  }
   if (shortcut && prefs.keys.find.includes(key)) {
     e.preventDefault();
     if (!e.repeat) navigate("Find");
@@ -748,7 +806,7 @@ window.BA = {
       if (!busy) return openDeck(overview.id, true);
     }
     if (screen === "Stats") return getStats();
-    if (!dirty && !saving && !$("#popup")?.open) {
+    if (!dirty && !saving && !$("#popup")?.open && !$("#studyEditor")?.open) {
       render(true);
       if (screen === "Browse") search(false);
     }
@@ -762,18 +820,19 @@ window.BA = {
     prefs = p;
     if (!p.petSounds || !p.showPet) petAudio.stop();
     else if (soundEnabled) petAudio.play([p.pet,"pat"]);
+    theme();
     companion.refresh();
+    if ($("#studyEditor")?.open) syncStudyEditNav();
     if (reload) {
       facts = prefs.facts || [];
       currentFact = null;
       loadFact();
     }
-    theme();
     if ($("#preferences")?.open) {
       if ($("#preferences").dataset.reviewToken) overlayChanged = true;
       drawSettings();
       if (changed) $(".shortcutNotice")?.scrollIntoView({block:"nearest", container:"nearest"});
-    } else if (!dirty && !saving) {
+    } else if (!dirty && !saving && !$("#studyEditor")?.open) {
       if (prefs.design === "native") $(".startup")?.remove();
       else render(true);
     }
@@ -815,7 +874,17 @@ window.BA = {
     }
     overlayChanged = false;
   },
+  endStudyEdit,
+  enterStudyEditPet(scene) {
+    const dialog = $("#studyEditor");
+    if (!dialog?.open) return;
+    const editScene = scene
+      ? { pose: scene.pose, departures: scene.departures, returnIn: scene.returnIn }
+      : {};
+    companion.previewReview(dialog, editScene, true);
+  },
   async prepare({ target, token, petPreview, studying }) {
+    let failed = false;
     try {
       if (target === "Settings") {
         $("#swiss").classList.add("nativeStudy");
@@ -823,11 +892,36 @@ window.BA = {
         openSettings({token, petPreview, studying});
       } else if (target.startsWith("overview:")) await chooseDeck(target.slice(9));
       else if (target.startsWith("edit:")) {
-        await editReviewCard(target.slice(5));
-        target = "Browse";
-      } else await navigate(target.startsWith("deck:") ? "Decks" : target);
+        if (studying) {
+          $("#swiss").classList.add("nativeStudy");
+          try {
+            await openStudyEdit(target.slice(5), token);
+          } catch (error) {
+            failed = true;
+            toast(t(errors[error.message] ?? error.message), true);
+            pycmd("better-edit-resume:" + token + ":0:{}");
+            return;
+          }
+        } else {
+          await editReviewCard(target.slice(5));
+          target = "Browse";
+        }
+      } else {
+        const leavingStudyEdit = !target.startsWith("edit:") && target !== "Settings" && $("#studyEditor")?.open;
+        const editPetScene = leavingStudyEdit ? companion.previewState(false) : null;
+        await navigate(target.startsWith("deck:") ? "Decks" : target);
+        if (leavingStudyEdit) {
+          if (target === "Add" && (!edit || edit.id)) {
+            edit = blank();
+            render();
+          }
+          $("#swiss").classList.remove("nativeStudy");
+          endStudyEdit();
+          companion.resumeScene(editPetScene || {});
+        }
+      }
     } finally {
-      if (screen === target || target === "Settings" || target.startsWith("overview:") || target.startsWith("deck:")) {
+      if (!failed && (screen === target || target === "Settings" || (target.startsWith("edit:") && studying) || target.startsWith("overview:") || target.startsWith("deck:"))) {
         if ($(".screen")) void $(".screen").offsetHeight;
         await document.fonts.ready;
         // The native host already waits for the final paint after presentation.

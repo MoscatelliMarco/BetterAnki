@@ -399,6 +399,7 @@ class BetterAnki(QObject):
         self.finding = False
         self.pet_menu = False
         self.pending_page = None
+        self.study_edit = None
         self.sync_timer = QTimer(self)
         self.sync_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.sync_timer.timeout.connect(self.auto_sync)
@@ -956,7 +957,8 @@ class BetterAnki(QObject):
             key = "Shift+Tab"
         key = normalize_key(key)
         bindings = self.bindings()
-        if self.pet_menu or self.finding or self.pending_page == "Settings" or self.settings_open:
+        if (self.pet_menu or self.finding or self.pending_page == "Settings"
+                or self.settings_open or (self.pending_page or "").startswith("edit:")):
             if event.type() == QEvent.Type.ShortcutOverride:
                 event.accept()
                 return True
@@ -1322,6 +1324,7 @@ class BetterAnki(QObject):
     def dashboard_prefs(self, prefs):
         prefs["mathJaxUrl"] = self.view.webBundlePath("js/vendor/mathjax/tex-chtml-full.js")
         prefs["keyChanges"] = mw.pm.profile.get("betterankiKeyChanges", [])
+        prefs["browseSections"] = mw.pm.profile.get("betterankiBrowseSections") or {}
         prefs["engines"] = list(lookup.ENGINES)
         prefs["providerIcons"] = provider_icons(prefs["dark"])
         prefs["mcp"] = self.mcp.settings()
@@ -1866,6 +1869,9 @@ class BetterAnki(QObject):
         if self.is_native():
             if self.pending_page == "Settings":
                 self.send("endOverlay", None)
+            elif (self.pending_page or "").startswith("edit:"):
+                self.study_edit = None
+                self.send("endStudyEdit", None)
             self.transition += 1
             self.set_finding(False)
             self.pet_menu = False
@@ -1896,6 +1902,9 @@ class BetterAnki(QObject):
         prepared = new == "deckBrowser" and self.pending_page == "Decks"
         if self.pending_page == "Settings":
             self.send("endOverlay", None)
+        elif (self.pending_page or "").startswith("edit:"):
+            self.study_edit = None
+            self.send("endStudyEdit", None)
         self.transition += 1
         self.set_finding(False)
         self.pet_menu = False
@@ -2132,12 +2141,15 @@ class BetterAnki(QObject):
             return
         if mw.state == "deckBrowser":
             self.send("navigate", target)
-        elif target in ("Decks", "Settings") and self.pending_page == target:
+        elif (target in ("Decks", "Settings") or target.startswith("edit:")) and self.pending_page == target:
             return
         else:
             # A later click or state change invalidates the pending frame.
             if self.pending_page == "Settings":
                 self.send("endOverlay", None)
+            elif (self.pending_page or "").startswith("edit:"):
+                self.study_edit = None
+                self.send("endStudyEdit", None)
             self.transition += 1
             token = self.transition
             self.pending_page = target
@@ -2151,6 +2163,14 @@ class BetterAnki(QObject):
                     if self.open and token == self.transition:
                         self.send("prepare", dict(target=target, token=token, petPreview=snapshot, studying=(mw.state == "review")))
                 mw.web.page().runJavaScript("window.baPet?.previewState()", prepare)
+            elif target.startswith("edit:") and mw.state == "review" and mw.reviewer.card:
+                self.study_edit = {
+                    "id": target.split(":", 1)[1],
+                    "state": mw.reviewer.state,
+                    "changed": False,
+                }
+                # Defer the live pet handoff until #studyEditor is mounted and fonts are ready.
+                self.send("prepare", dict(target=target, token=token, studying=True))
             else:
                 self.send("prepare", dict(target=target, token=token))
 
@@ -2163,6 +2183,10 @@ class BetterAnki(QObject):
             return
         target = self.pending_page
         if target == "Settings" and (self.is_native() or mw.state in ("review", "overview")):
+            mw.web.eval('window.baPet?.suspend(); document.documentElement.setAttribute("data-ba-settings", "")')
+            self.visible(True, settings=True)
+            return
+        if target.startswith("edit:") and mw.state == "review" and self.study_edit:
             mw.web.eval('window.baPet?.suspend(); document.documentElement.setAttribute("data-ba-settings", "")')
             self.visible(True, settings=True)
             return
@@ -2348,7 +2372,66 @@ class BetterAnki(QObject):
             self.send("endOverlay", False)
             mw.web.setFocus()
 
+    def finish_study_edit(self, token):
+        if not self.open or token != self.transition or not (self.pending_page or "").startswith("edit:"):
+            return
+        self.study_edit = None
+        self.pending_page = None
+        self.visible(False, settings=True)
+        self.send("endStudyEdit", None)
+        mw.web.setFocus()
+
+    def resume_study_edit(self, token, changed, scene=None):
+        if not self.open or token != self.transition or not (self.pending_page or "").startswith("edit:"):
+            return
+        info = self.study_edit
+        did_change = bool(changed) or bool(info and info.get("changed"))
+        if did_change and mw.state == "review" and info:
+            try:
+                card = mw.col.get_card(int(info["id"]))
+            except Exception:
+                card = None
+            if card:
+                mw.reviewer.card = card
+                mw.reviewer.state = info["state"]
+                mw.reviewer._redraw_current_card()
+        payload = dict(scene) if isinstance(scene, dict) else {}
+        payload.pop("height", None)
+        payload.pop("edges", None)
+        payload.pop("width", None)
+        payload["fromEdit"] = True
+        mw.web.eval(f'document.documentElement.removeAttribute("data-ba-settings"); window.baPet?.resumeScene({js(payload)});')
+        if did_change or payload.get("pose") or payload.get("departures"):
+            self.wait_for_paint((mw.web,), self.finish_study_edit, pet_handoff=bool(payload.get("pose") or payload.get("departures")))
+        else:
+            self.finish_study_edit(token)
+
     def command(self, cmd):
+        nav_edit = f"better-edit-nav:{self.transition}:"
+        if self.open and (self.pending_page or "").startswith("edit:") and cmd.startswith(nav_edit):
+            dest = cmd[len(nav_edit):]
+            if dest in ("Decks", "Add", "Browse", "Stats"):
+                self.study_edit = None
+                self.pending_page = None
+                self.target = None
+                mw.web.eval('document.documentElement.removeAttribute("data-ba-settings")')
+                self.transition += 1
+                token = self.transition
+                self.pending_page = dest
+                self.send("prepare", dict(target=dest, token=token))
+            return
+        resume_edit = f"better-edit-resume:{self.transition}:"
+        if self.open and (self.pending_page or "").startswith("edit:") and cmd.startswith(resume_edit):
+            rest = cmd[len(resume_edit):]
+            changed_flag, _, raw_scene = rest.partition(":")
+            try:
+                scene = json.loads(raw_scene) if raw_scene else {}
+            except ValueError:
+                scene = {}
+            if not isinstance(scene, dict):
+                scene = {}
+            self.resume_study_edit(self.transition, changed_flag == "1", scene)
+            return
         resume = f"better-resume:{self.transition}:"
         if self.open and self.pending_page == "Settings" and cmd.startswith(resume):
             scene = json.loads(cmd[len(resume):])
@@ -2370,15 +2453,22 @@ class BetterAnki(QObject):
 
             def present(scene):
                 if self.open and self.transition == token:
-                    if self.pending_page != "Settings":
+                    is_edit = self.pending_page.startswith("edit:")
+                    is_overlay = self.pending_page == "Settings" or is_edit
+                    if is_edit:
+                        mw.web.eval('window.baPet?.suspend()')
+                        self.send("enterStudyEditPet", scene or {})
+                    elif not is_overlay:
                         self.send("present", scene)
                     if self.is_native() and self.pending_page == "Settings":
                         # self.view is hidden in Native mode, so Chromium skips rAF until shown.
                         self.show_page(token)
                     else:
-                        self.wait_for_paint((self.view,), self.show_page)
+                        self.wait_for_paint((self.view,), self.show_page, pet_handoff=is_edit and bool((scene or {}).get("pose") or (scene or {}).get("departures")))
 
-            if self.pending_page != "Settings" and self.shares_dashboard_pet(mw.state):
+            if self.pending_page != "Settings" and (
+                self.pending_page.startswith("edit:") or self.shares_dashboard_pet(mw.state)
+            ):
                 mw.web.page().runJavaScript("window.baPet?.previewState()", present)
             else:
                 present(None)
@@ -2439,6 +2529,14 @@ class BetterAnki(QObject):
                     mw.pm.save()
                     if mw.state == "review":
                         mw.bottomWeb.eval(f"window.baReviewKeys?.({js(self.bindings())})")
+            elif action == "browseSections":
+                raw = p.get("sections")
+                if isinstance(raw, dict):
+                    allowed = ("state", "decks", "checks", "flags", "today", "notetypes", "tags")
+                    mw.pm.profile["betterankiBrowseSections"] = {
+                        k: bool(raw[k]) for k in allowed if k in raw
+                    }
+                    mw.pm.save()
             elif action == "unpin":
                 self.set_pin(p["id"], False)
             elif action == "pref":
@@ -2493,8 +2591,15 @@ class BetterAnki(QObject):
                 ).run_in_background()
                 return
             elif action == "write":
+                editing_study = self.study_edit
+
+                def wrote(_):
+                    if editing_study is not None and editing_study is self.study_edit:
+                        editing_study["changed"] = True
+                    reply()
+
                 CollectionOp(mw, lambda col: db.write_note(col, p)).success(
-                    lambda _: reply()
+                    wrote
                 ).failure(fail).run_in_background(initiator=self)
                 return
             else:
@@ -2536,6 +2641,9 @@ class BetterAnki(QObject):
                 browser.table.select_all()
         elif name == "add":
             mw.onAddCard()
+        elif name == "editCurrent":
+            if mw.state == "review" and mw.reviewer.card:
+                mw.onEditCurrent()
         elif name == "options":
             rect = p.get("rect")
             if isinstance(rect, list) and len(rect) == 4 and all(isinstance(v, (int, float)) for v in rect):
