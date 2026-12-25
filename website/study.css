@@ -330,10 +330,24 @@ html body:has(> #swiss[data-design="native"]:not(.nativeStudy)) > [data-ba-pet] 
   .nav.ba-native-nav .tabs button svg {
     display: none;
   }
+  .nav.ba-native-nav .tabs [data-view="Sync"] {
+    flex-direction: row-reverse;
+  }
+  .nav.ba-native-nav .tabs [data-view="Sync"].pending:not(.syncing) {
+    color: var(--state-new) !important;
+  }
+  .nav.ba-native-nav .tabs [data-view="Sync"].full-sync:not(.syncing) {
+    color: var(--state-learn) !important;
+  }
+  .nav.ba-native-nav .tabs [data-view="Sync"].syncing {
+    color: var(--fg) !important;
+  }
   .nav.ba-native-nav .tabs [data-view="Sync"].spinning svg {
     display: block;
-    width: 13px;
-    height: 13px;
+    width: 14px;
+    height: 14px;
+    color: var(--fg-subtle);
+    animation: rotate 2s linear infinite;
   }
   .nav.ba-native-nav .tabs .on::after {
     display: none;

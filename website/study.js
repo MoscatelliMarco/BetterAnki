@@ -48,7 +48,7 @@ function browseCards(request) {
     if (checks.includes("inconsistencies") && card.fields.every(field => plain(field) && (field.match(/{/g) || []).length === (field.match(/}/g) || []).length)) return false;
     if (checks.includes("toughest") && !card.lapses) return false;
     const text = [card.key, card.tags, names.get(card.deck)].join(" ").toLowerCase();
-    return terms.every(term => text.includes(term.replace(/^tag:/, "")));
+    return terms.every(term => term.startsWith("cid:") ? String(card.id) === term.slice(4) : text.includes(term.replace(/^tag:/, "")));
   });
   const value = card => sort === "deck" ? names.get(card.deck) : card[sort];
   matches.sort((a,b) => value(a).localeCompare(value(b)) * (desc ? -1 : 1));
@@ -271,7 +271,7 @@ function drawReview(reveal = false) {
   if (isNative) {
     const stateClasses = ["is-new", "is-learn", "is-review"];
     controls.innerHTML = '<span id="ba-counts" class="webRemaining">' +
-      counts.map((n, i) => `<b class="${stateClasses[i]}${card.state === states[i] ? " current" : ""}">${fmt(n)}</b>`).join(" · ") +
+      counts.map((n, i) => `<b class="${stateClasses[i]}${card.state === states[i] ? " current" : ""}">${fmt(n)}</b>`).join(" + ") +
       '</span>';
   } else {
     controls.innerHTML = '<span class="webRemaining">' + counts.join(" · ") + '</span>';
@@ -283,7 +283,6 @@ function drawReview(reveal = false) {
     const interval = ms >= dayMs ? ms / dayMs + "d" : ms / 60000 + "m";
     const button = document.createElement("button");
     button.dataset.rating = index;
-    button.dataset.info = prefs.keys[answerActions[index]].map(keyLabel).join(" / ");
     button.innerHTML = isNative
       ? `<span class="nobold">${interval}</span>${label}`
       : label + "<small>" + interval + "</small>";

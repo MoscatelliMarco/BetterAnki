@@ -220,10 +220,11 @@ function nativeHome() {
   if (pinned || recent) {
     topParts.push(`<div class="ba-native-section ba-native-top"><div class="ba-native-card">${pinned}${recent}</div></div>`);
   }
-  const factHtml = nativeFactCard();
-  if (factHtml) topParts.push(`<div class="ba-native-section ba-native-top">${factHtml}</div>`);
+  for (const html of [nativeXpCard(), nativeFactCard()]) {
+    if (html) topParts.push(`<div class="ba-native-section ba-native-top">${html}</div>`);
+  }
 
-  const bottomParts = [nativeXpCard()];
+  const bottomParts = [];
   if (data.history) {
     bottomParts.push(`<div class="ba-native-card">${nativeActivityBlock(data.history, homePeriod, true)}</div>`);
   }
