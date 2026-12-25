@@ -203,8 +203,9 @@ try {
     step(750);
     check(mode()==="grip" && pet.pose().facing===side,"Cat failed to catch the wall");
     const pixels = petPixels("cat","grip",2,false,4);
-    check(pixels.slice(0,8).some(row=>row[30]!==".") && pixels.slice(23).some(row=>row[30]!=="."),
-      "Cat must brace high and low paws against wall");
+    check(pixels.slice(0,8).every(row=>row[30]===".") &&
+      pixels.slice(15,23).some(row=>row[30]!==".") && pixels.slice(23).some(row=>row[30]!=="."),
+      "Cat must brace compact front and hind paws against wall without long upper arms");
     step(2400);
     check(mode()==="land","Cat must slide to the floor");
   }

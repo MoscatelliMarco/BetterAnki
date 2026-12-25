@@ -76,33 +76,65 @@ function petPixels(kind, mode, frame, blink = false, reach = 0) {
   }
 
   if (cat && (grip || mode === "wall")) {
-    // The paws stay at the wall while the elbows and knees flex. Mirror
-    // this pose as a unit for the left wall.
-    const stretch = grip ? 4 : reach;
-    const edge = 27+stretch;
-    const pull = grip ? wave : 0;
-    const hip = 12+stretch;
-    const shoulder = 14+stretch;
-    line(hip,23,hip-4,28,3,"r");
-    line(hip-4,28,6+Math.sign(wave),29,3,"o");
-    rect(4+Math.sign(wave),27,3,3,"r");
-    // Far limbs sit behind the chest and muzzle.
-    line(shoulder,15,edge-3,4-pull,4,"r");
-    paw(edge-4,3-pull,true);
-    line(hip,23,edge-3,21+Math.sign(pull),4,"r");
-    paw(edge-4,20+Math.sign(pull),true);
-    line(hip,23,shoulder,15,10,"o");
-    line(hip+3,23,shoulder+3,15,4,"w");
-    rect(hip-4,20,4,2,"r"); rect(hip-2,17,4,2,"r");
-    profileHead(5+stretch,3);
-    // Reach up, hook the toes and push away with the bent rear leg.
-    line(shoulder-2,17,edge-6,16+pull,4,"o");
-    line(edge-6,16+pull,edge-2,10+pull,3,"o");
-    paw(edge-4,9+pull);
-    const foot = 27-Math.sign(pull);
-    line(hip-1,22,hip+5,23,5,"o");
-    line(hip+5,23,edge-2,foot+1,3,"o");
-    paw(edge-4,foot);
+    // Keep the head and short paws proportioned to rest/walk while hugging
+    // the wall. Mirror this pose as a unit for the left wall.
+    const shift = grip ? 0 : reach-4;
+    if (!grip && reach < 3) {
+      const lift = Math.min(2,reach);
+      line(13+shift,22-lift,9+shift,24-lift,3,"r");
+      line(9+shift,24-lift,6+shift,21-lift,3,"o");
+      rect(5+shift,19-lift,3,3,"r");
+      line(22+shift,20-lift,26+shift,18-lift,3,"r");
+      stamp(26+shift,17-lift,["cc","wc","cc"]);
+      line(15+shift,23-lift,11+shift,27-lift,3,"r");
+      stamp(10+shift,27-lift,["ccc","bbb"]);
+      stamp(12+shift,17-lift,[
+        "...oooooooo...",
+        "..ooooorooo...",
+        ".oooroooooww..",
+        ".ooooooooowww.",
+        ".ooorooooowww.",
+        "..ooooooooww..",
+        "...rrrrrrrr..."
+      ]);
+      rect(20+shift,17-lift,6,2,"t");
+      rect(24+shift,18-lift,2,2,"y");
+      line(22+shift,21-lift,27+shift,20-lift,3,"o");
+      stamp(27+shift,19-lift,["ww","wc","cc"]);
+      line(16+shift,24-lift,13+shift,28-lift,3,"o");
+      stamp(11+shift,28-lift,["www","ccc"]);
+      profileHead(15+shift,4-lift);
+    } else {
+      const pull = grip && wave > 0 ? -1 : 0;
+      const tailBob = grip ? -pull : 0;
+      // Press the pads flush to col 31 so there is no outline gap at the wall.
+      line(12+shift,26,7+shift,24+tailBob,3,"o");
+      line(7+shift,24+tailBob,6+shift,16+tailBob,3,"o");
+      rect(5+shift,14+tailBob,3,3,"r");
+      stamp(12+shift,18,[
+        "...ooooooooo...",
+        "..oorroooowww..",
+        ".oooooooooowww.",
+        ".oorroooooowww.",
+        ".oooooooooowww.",
+        ".oooooooooowww.",
+        ".oorroooooowww.",
+        "..ooooooooowww.",
+        "..oorroooooww..",
+        "...ooooooooo...",
+        "....rrrrrrr...."
+      ]);
+      // Shift both paws higher with angled legs so the body sags below them.
+      stamp(29+shift,14,["wc","cc"]);
+      stamp(29+shift,21,["wc","cc"]);
+      line(24+shift,21+pull,29+shift,16+pull,3,"o");
+      stamp(30+shift,15+pull,["ww","wp","ww","cc"]);
+      line(23+shift,27+pull,29+shift,23+pull,3,"o");
+      stamp(30+shift,22+pull,["ww","wp","ww","cc"]);
+      rect(20+shift,18,6,2,"t");
+      rect(22+shift,19,2,2,"y");
+      profileHead(14+shift,5);
+    }
   } else if (kind === "bird") {
     const y = brace ? 2 : airborne ? -2+(beat===2 || beat===3 ? 1 : 0) : 0;
     const wing = mode === "wiggle" || mode === "hearts" ? (wave>0 ? 1 : 2) : drag ? (beat<4 ? 1 : 0) : mode === "glide" ? 1 : mode === "hover" ? (beat<4 ? 1 : 2) :
