@@ -109,6 +109,9 @@
   }
   :is(.recent, .funFact) h3 { font-weight: 500; color: var(--sub); }
   .recent h3 { min-width: 0; margin-right: 12px; }
+  @container (width > 790px) {
+    .recent h3[data-icon="clock"] { margin-left: 4px; margin-right: 16px; }
+  }
   .recent h3 svg { width: 17px; height: 17px; stroke-width: 1.65; }
   .recent h3 span {
     position: absolute;

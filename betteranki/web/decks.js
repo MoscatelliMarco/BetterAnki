@@ -50,7 +50,7 @@ function shortcuts() {
 function deckGroup(ids, title, icon) {
   const recent = ids.map(id => decks.get(id)).filter(Boolean);
   if (!recent.length) return "";
-  return `<section class="recent"><h3>${ic(icon)}<span>${t(title)}</span></h3><div class="items">${recent
+  return `<section class="recent"><h3 data-icon="${icon}">${ic(icon)}<span>${t(title)}</span></h3><div class="items">${recent
     .map(
       d =>
         `<button class="go" data-deck="${d.id}" data-deck-tip="${esc(pathOf(d.id))}">${prefs.design === "still" ? "" : geometric(d.art ?? 0)}<span>${esc(

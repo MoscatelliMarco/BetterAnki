@@ -410,11 +410,16 @@ function showDay(event) {
   if (!cell || cell.dataset.deckTip === "" || cell.dataset.info === "" || cell.contains(event.relatedTarget)) return;
   if (event.type === "focusin" && !cell.matches(":focus-visible")) return;
   hideDay();
-  const baseDelay = cell.dataset.deckTip ? 450 : cell.matches(".infoButton") ? 200 : 100;
-  const delay = cell.matches(".cell[data-date]") || cell.closest(".details") ? baseDelay : baseDelay + 50;
+  const delay = tooltipDelay(cell, event.type);
   tooltipTimer = setTimeout(() => {
     if (cell.isConnected && cell.getClientRects().length) showDayTooltip(cell);
   }, delay);
+}
+function tooltipDelay(cell, eventType) {
+  // Match the review breadcrumb in review.css, including on the Statistics page.
+  if (cell.dataset.deckTip && eventType === "pointerover") return 550;
+  const baseDelay = cell.dataset.deckTip ? 450 : cell.matches(".infoButton") ? 200 : 100;
+  return cell.matches(".cell[data-date]") || cell.closest(".details") ? baseDelay : baseDelay + 50;
 }
 function showDayTooltip(cell) {
   const tip = document.createElement("div");
