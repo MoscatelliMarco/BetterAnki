@@ -730,6 +730,71 @@ def check_study_click(addon):
                       pet="cat", petSize="small", petPages="all", showPet=True)
     addon.appearance()
     parent = mw.col.decks.by_name("Knowledge Base")["id"]
+    if os.getenv("BA_TEST_EDIT_PET"):
+        for design in ("swiss", "still"):
+            addon.conf.update(design=design)
+            addon.appearance()
+            addon.refresh()
+            pump(650)
+            mouse(f'.row .name[data-deck="{parent}"]', wait=400)
+            mouse(".deckStudy button[data-start]")
+            for side in ("question", "answer"):
+                if side == "answer":
+                    mouse("#ansbut", mw.web, wait=350)
+                assert mw.reviewer.state == side
+                # A fast walk makes a pause followed by catch-up visible. Record
+                # the first suspension even if the host suspends the pet twice.
+                js("""(() => {
+                    baPet.restore({kind:'cat',fraction:.18});
+                    const p = baPet.pose();
+                    p.animation.motion = {mode:'walk',speed:300,target:490};
+                    p.facing = 1;
+                    baPet.restore(p);
+                    const {previewState,suspend} = baPet;
+                    window.editTrace = {};
+                    baPet.previewState = (...args) => {
+                        const scene = previewState(...args);
+                        editTrace.start = scene.pose.fraction;
+                        return scene;
+                    };
+                    baPet.suspend = () => {
+                        editTrace.stop = baPet.pose().fraction;
+                        Object.assign(baPet,{previewState,suspend});
+                        suspend();
+                    };
+                })()""", mw.web)
+                pump(70)
+                mouse("[data-command=edit]", mw.web, wait=0)
+                frames = []
+                for _ in range(50):
+                    pump(10)
+                    editing = addon.pages.currentWidget() is view
+                    frames.append((editing, mw.grab().toImage()))
+                    if editing:
+                        break
+                assert editing and js("!!document.querySelector('#studyEditor[open]')")
+                trace = js("window.editTrace", mw.web)
+                assert trace["stop"] > trace["start"], trace
+                assert js("BA.petPose().animation.motion.mode") == "walk"
+                # Check actual pixels on both sides of the switch, including
+                # the first editor frame, where a missing canvas would flash.
+                positions = []
+                for _, frame in frames:
+                    scale = frame.width()/1280
+                    xs = []
+                    for y in range(5, 50, 3):
+                        for x in range(200, 520, 3):
+                            c = frame.pixelColor(round(x*scale), frame.height()-round(y*scale))
+                            if c.red() > 200 and 115 < c.green() < 190 and c.blue() < 110:
+                                xs.append(x)
+                    assert xs, (design, side, positions)
+                    positions.append(round(sum(xs)/len(xs)))
+                print(design, side, "cat positions through Edit", positions)
+                assert all(b >= a-3 for a,b in zip(positions, positions[1:])), positions
+                mouse("[data-close-study-edit]", wait=400)
+                assert mw.reviewer.state == side and addon.pages.currentWidget() is addon.native_host
+            mouse("#ba-trail button", mw.web)
+        return
     if os.getenv("BA_TEST_STUDY_SPEED"):
         from math import exp
         from statistics import median
@@ -1069,19 +1134,27 @@ def check_finished_back(addon):
                 })()""", mw.web)
                 assert mw.web.height() == addon.study_host.height()
                 assert js("""(() => {
-                    const r = document.querySelector('#ba-finished-actions button').getBoundingClientRect();
+                    const button = document.querySelector('#ba-finished-actions button');
+                    const r = button.getBoundingClientRect();
                     const x = r.x+r.width/2, y = r.y+r.height/2;
                     window.baPet.restore({kind:'cat',fraction:x/innerWidth,height:0});
-                    return document.elementFromPoint(x,y) === document.querySelector('#ba-pet');
+                    const pet = document.querySelector('#ba-pet').getBoundingClientRect();
+                    return document.elementFromPoint(x,y) === button && Math.abs(pet.bottom-r.top) < 1;
                 })()""", mw.web)
                 pump(120)
-                assert js("document.getElementById('ba-pet').getBoundingClientRect().bottom === innerHeight", mw.web)
+                assert js("document.querySelectorAll('#ba-finished-actions').length === 1", mw.web)
                 shot(f"finished-pet-{width}")
             js("pycmd('better-pet:remove')", mw.web)
             pump(2300)
             assert not addon.conf["showPet"] and not addon.pet_overlay
             assert mw.web.height() + mw.bottomWeb.height() == addon.study_host.height()
             assert js("getComputedStyle(document.body).paddingBottom === '0px'", mw.web)
+            addon.conf.update(showPet=True)
+            addon.appearance()
+            pump(400)
+            assert addon.pet_overlay and not mw.bottomWeb.isVisible()
+            assert js("document.querySelectorAll('#ba-finished-actions button').length === 3", mw.web)
+            assert js("!!document.querySelector('#ba-pet')", mw.web)
             mw.web.setFocus()
             QTest.keyClick(mw.web.focusProxy(), Qt.Key.Key_BracketLeft, Qt.KeyboardModifier.ControlModifier)
         else:
@@ -3017,7 +3090,7 @@ def check():
             assert not addon.sync_pending
         print("Deck sync checks passed")
         return
-    if os.getenv("BA_TEST_STUDY_CLICK") or os.getenv("BA_TEST_STUDY_SPEED"):
+    if os.getenv("BA_TEST_STUDY_CLICK") or os.getenv("BA_TEST_STUDY_SPEED") or os.getenv("BA_TEST_EDIT_PET"):
         return check_study_click(addon)
     if os.getenv("BA_TEST_STUDY_KEYS"):
         return check_study_keys(addon)

@@ -1,5 +1,5 @@
-// Embedded footer and companion scene for Anki's native Overview and /congrats views.
-window.baPet = studyPet(false, {suspended: false});
+// Embedded footer and companion scene for Overview and finished decks in all themes.
+window.baPet = studyPet(false, {suspended});
 window.baReviewSettings = next => {
   prefs = next;
   window.baPet.refresh();
@@ -10,7 +10,7 @@ window.baFinishedFooter = buttons => {
     footer = document.createElement("footer");
     footer.id = "ba-finished-actions";
     document.body.append(footer);
-    const measure = () => document.documentElement.style.setProperty(
+    const measure = () => footer.isConnected && document.documentElement.style.setProperty(
       "--ba-footer-height", footer.offsetHeight + "px"
     );
     new ResizeObserver(measure).observe(footer);

@@ -1554,6 +1554,19 @@ class BetterAnki(QObject):
                     window.baSyncBottomClass?.();
                 }})()""")
             mw.web.eval(f"window.baReviewSettings?.({js(self.pet_prefs())})")
+        if (mw.state == "overview" and not now_native and not self.pet_overlay
+                and self.pet_enabled(studying=False)):
+            # Settings can enable the pet after the finished page was loaded.
+            # A normal Custom Study overview has no embedded footer renderer.
+            token = self.transition
+
+            def enable_footer(available):
+                if (available and self.open and token == self.transition and mw.state == "overview"
+                        and not self.pet_overlay and self.pet_enabled(studying=False)):
+                    self.pet_overlay = True
+                    self.finished_controls()
+
+            mw.web.evalWithCallback("!!window.baFinishedFooter", enable_footer)
         if mw.state == "review":
             mw.toolbarWeb.setVisible(not self.hide_study_nav())
             # Keep the floor at the same height through the last exit frame.
@@ -1665,8 +1678,10 @@ class BetterAnki(QObject):
         if not on and (not self.open or self.is_native()):
             self.view.hide()
         self.native_host.clearMask()
-        embedded_footer = (mw.state == "review" and self.pet_overlay) or (
-            self.is_native() and mw.state in ("deckBrowser", "overview") and self.pet_enabled(studying=False)
+        # The finished page embeds the same buttons as the Qt footer in every
+        # theme. Re-showing the Qt copy here shrinks the pet's viewport.
+        embedded_footer = (mw.state in ("review", "overview") and self.pet_overlay) or (
+            self.is_native() and mw.state == "deckBrowser" and self.pet_enabled(studying=False)
         )
         if settings:
             self.native_host.show()
@@ -2455,7 +2470,8 @@ class BetterAnki(QObject):
                     is_edit = self.pending_page.startswith("edit:")
                     is_overlay = self.pending_page == "Settings" or is_edit
                     if is_edit:
-                        mw.web.eval('window.baPet?.suspend()')
+                        # Keep animating the visible reviewer while the editor paints.
+                        # show_page suspends it when the two views actually switch.
                         self.send("enterStudyEditPet", scene or {})
                     elif not is_overlay:
                         self.send("present", scene)
@@ -2746,6 +2762,7 @@ class BetterAnki(QObject):
         }} else (() => {{
             {self.web_appearance()}
             let prefs = {js(self.pet_prefs())};
+            const suspended = false;
             const style = document.createElement("style");
             style.textContent = {js(asset("native-footer.css"))};
             document.head.append(style);
@@ -2761,6 +2778,8 @@ class BetterAnki(QObject):
 
         def ready(buttons):
             if not self.open or token != self.transition or mw.state != "overview":
+                return
+            if not self.pet_overlay:
                 return
             if buttons:
                 # The hidden copy still handles explicit clicks forwarded
@@ -2822,11 +2841,8 @@ class BetterAnki(QObject):
         finished.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
         finished.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
         css = self.web_css("finished.css", "finished") + asset("finder.css")
-        pet = ""
-        if self.pet_enabled(studying=False):
-            sources = "\n".join(map(asset, PET_SCRIPTS))
-            suspended = js(bool(self.pending_study))
-            pet = f"(() => {{let prefs = {js(self.pet_prefs())};\n{sources}\nwindow.baPet = studyPet(false, {{suspended:{suspended}}});window.baReviewSettings = next => {{prefs = next; window.baPet.refresh()}};}})()"
+        sources = "\n".join(map(asset, (*PET_SCRIPTS, "native-overview-pet.js")))
+        suspended = js(bool(self.pending_study and self.pet_overlay))
         body = self.simple_finished_html() if direct else None
         setup = f"""
             (() => {{
@@ -2856,25 +2872,11 @@ class BetterAnki(QObject):
                     back.textContent = {js(self.decks_label())};
                     back.onclick = () => pycmd("better-decks");
                     document.body.append(back);
-                    {pet}
-                    window.baFinishedFooter = buttons => {{
-                        const footer = document.createElement("footer");
-                        footer.id = "ba-finished-actions";
-                        buttons.forEach(([label, title, disabled], index) => {{
-                            const action = document.createElement("button");
-                            action.textContent = label;
-                            action.title = title;
-                            action.disabled = disabled;
-                            action.onclick = () => pycmd("better-finished-action:" + index);
-                            footer.append(action);
-                        }});
-                        document.body.append(footer);
-                        const measure = () => document.documentElement.style.setProperty(
-                            "--ba-footer-height", footer.offsetHeight + "px");
-                        new ResizeObserver(measure).observe(footer);
-                        measure();
-                        window.baPet?.layout();
-                    }};
+                    (() => {{
+                        let prefs = {js(self.pet_prefs())};
+                        const suspended = {suspended};
+                        {sources}
+                    }})();
                     void document.body.offsetHeight;
                     document.fonts.ready.then(() => pycmd("better-overview:{self.transition}"));
                 }};

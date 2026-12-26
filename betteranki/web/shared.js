@@ -451,6 +451,9 @@ function showDayTooltip(cell) {
   const tip = document.createElement("div");
   tip.id = "dayTooltip";
   tip.role = "tooltip";
+  // A Settings pet is itself in the top layer. Keep hints above its preview.
+  tip.popover = "manual";
+  tip.style.cssText = "inset:auto;margin:0";
   const heading = document.createElement("strong");
   if (cell.dataset.deckTip) {
     tip.classList.add("deckTip");
@@ -463,6 +466,7 @@ function showDayTooltip(cell) {
     tip.append(heading, cell.dataset.details);
   }
   (cell.closest("dialog") || $("#swiss") || document.body).append(tip);
+  tip.showPopover();
   const box = cell.getBoundingClientRect();
   const rect = tip.getBoundingClientRect();
   const above = box.top >= rect.height + 16 || box.top > innerHeight - box.bottom;
