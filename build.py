@@ -20,6 +20,17 @@ def apple_speech(package):
         return
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
+        inputs = []
+        for arch in ("arm64", "x86_64"):
+            inputs.append(root / (arch + ".dylib"))
+            subprocess.run([
+                "swiftc", "-module-cache-path", root / "cache", "-emit-library",
+                "-target", arch + "-apple-macos12.0", ROOT / "native/VoiceInput.swift",
+                "-o", inputs[-1],
+            ], check=True)
+        library = root / "VoiceInput.dylib"
+        subprocess.run(["lipo", "-create", *inputs, "-output", library], check=True)
+        package.write(library, "voice/VoiceInput.dylib")
         helper = root / "apple-speech"
         try:
             binaries = []
