@@ -211,6 +211,12 @@ def icon_svg(accent, dark):
     return source.replace(PALETTES["orange"]["icon"][dark], PALETTES[accent]["icon"][dark]).encode()
 
 
+def is_card_info(widget):
+    # Older Anki releases don't expose the Svelte CardInfoDialog.
+    cls = type(widget)
+    return cls.__name__ == "CardInfoDialog" and cls.__module__ == "aqt.browser.card_info"
+
+
 def style(*files):
     return "<style>" + "\n".join(map(asset, files)) + "</style>"
 
@@ -1151,6 +1157,29 @@ class BetterAnki(QObject):
                 + f':root[data-ba="light"] {{ --ba-accent: {light}; }}'
                 + f':root[data-ba="dark"] {{ --ba-accent: {dark}; }}')
 
+    def style_card_info(self, dialog):
+        self.style_dialog(dialog)
+        if self.is_native():
+            if dialog.property("betterAnkiCardInfo"):
+                dialog.web.eval("""
+                    document.getElementById("ba-card-info")?.remove();
+                    delete document.documentElement.dataset.ba;
+                    delete document.documentElement.dataset.baDesign;
+                """)
+                dialog.setProperty("betterAnkiCardInfo", False)
+            return
+        dialog.setProperty("betterAnkiCardInfo", True)
+        css = self.web_css("card-info.css", "accent-text")
+        dialog.web.eval(f"""
+            (() => {{
+                {self.web_appearance()}
+                const sheet = document.getElementById("ba-card-info") || document.createElement("style");
+                sheet.id = "ba-card-info";
+                sheet.textContent = {js(css)};
+                document.head.append(sheet);
+            }})();
+        """)
+
     def style_deck_options(self, dialog):
         if self.is_native():
             if dialog.property("betterAnkiOptions"):
@@ -1260,7 +1289,9 @@ class BetterAnki(QObject):
                 "aqt.import_export.exporting",
                 "aqt.exporting",
             )
-            if is_export or isinstance(obj, (AddonsDialog, Preferences, ProgressDialog, CustomStudy)):
+            if is_card_info(obj):
+                self.style_card_info(obj)
+            elif is_export or isinstance(obj, (AddonsDialog, Preferences, ProgressDialog, CustomStudy)):
                 self.style_dialog(obj)
             elif isinstance(obj, GetTextDialog) and obj.question == tr.decks_new_deck_name():
                 self.style_dialog(obj)
@@ -1463,11 +1494,15 @@ class BetterAnki(QObject):
         if self.lookup_panel:
             self.lookup_panel.apply_appearance(p)
             self.lookup_panel.engine = p["engine"] if p["webSearch"] else None
+        if self.voice:
+            self.style_voice_panel(p)
         self.style_titlebar(None if now_native else p["dark"])
         for widget in mw.app.topLevelWidgets():
             if not widget.isVisible():
                 continue
-            if widget.property("betterAnkiDialog"):
+            if is_card_info(widget):
+                self.style_card_info(widget)
+            elif widget.property("betterAnkiDialog"):
                 self.style_dialog(widget)
             elif widget.property("betterAnkiOptions"):
                 self.style_deck_options(widget)

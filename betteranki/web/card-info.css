@@ -1,0 +1,89 @@
+:root[data-ba] {
+  --ba-bg: #fafaf7;
+  --ba-panel: white;
+  --ba-fg: #191a18;
+  --ba-sub: #62645e;
+  --ba-line: #e0e1da;
+  --info-radius: 12px;
+  color-scheme: light;
+}
+:root[data-ba="dark"] {
+  --ba-bg: #181917;
+  --ba-panel: #20211f;
+  --ba-fg: #e4e5de;
+  --ba-sub: #a7aaa0;
+  --ba-line: #353632;
+  color-scheme: dark;
+}
+:root[data-ba-design="still"] { --info-radius: 6px; }
+html[data-ba], html[data-ba] body {
+  background: var(--ba-bg);
+  color: var(--ba-fg);
+  font: 14px/1.45 "DM Sans", sans-serif;
+  font-variant-numeric: tabular-nums;
+  scrollbar-color: var(--ba-line) transparent;
+  scrollbar-width: thin;
+}
+html[data-ba] .container {
+  max-width: 860px;
+  padding: clamp(12px, 3vw, 26px);
+  margin: auto;
+  box-sizing: border-box;
+}
+html[data-ba] .container .row {
+  display: block;
+  margin: 0 0 16px;
+  overflow-x: auto;
+  border: 1px solid var(--ba-line);
+  border-radius: var(--info-radius);
+  background: var(--ba-panel);
+}
+html[data-ba] .container table {
+  width: 100%;
+  margin: 0;
+  color: inherit;
+  font: inherit;
+  border-collapse: collapse;
+}
+html[data-ba] .container table :is(th,td) {
+  padding: 8px clamp(8px, 1.8vw, 16px);
+  font-weight: 400;
+  vertical-align: top;
+}
+html[data-ba] .container table th {
+  font-weight: 500;
+  color: var(--ba-sub);
+  white-space: nowrap;
+}
+html[data-ba] .container table tr + tr,
+html[data-ba] .container table thead + tbody { border-top: 1px solid var(--ba-line); }
+html[data-ba] .container table.stats-table.align-start th { width: 29%; text-align: left; }
+html[data-ba] .container table.stats-table.align-start td { overflow-wrap: anywhere; }
+html[data-ba] .container table thead th { color: var(--ba-accent); font-size: 13px; }
+html[data-ba] .container tbody tr:hover { background: color-mix(in srgb, var(--ba-fg) 4%, transparent); }
+html[data-ba-design="still"] .container table { font-size: 13px; }
+/* Anki renders the review log column by column. Keep every row on one line. */
+html[data-ba] .container .revlog-table {
+  display: flex;
+  gap: 0;
+  padding: 0 8px;
+  min-width: max-content;
+  font-size: 13px;
+  white-space: nowrap;
+}
+html[data-ba] .revlog-table .column { flex: 1 0 max-content; }
+html[data-ba] .revlog-table .column-head {
+  color: var(--ba-sub);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 10px 8px;
+}
+html[data-ba] .revlog-table .column-content > div {
+  padding: 7px 8px;
+  line-height: 18px;
+  border-top: 1px solid var(--ba-line);
+}
+html[data-ba] .revlog-table b { font-weight: 500; }
+html[data-ba] .revlog-table .revlog-review { color: #26734c; }
+html[data-ba="dark"] .revlog-table .revlog-review { color: #82cda3; }
+html[data-ba] .revlog-table .revlog-learn { color: var(--ba-accent); }
