@@ -18,7 +18,7 @@ import zipfile
 
 import requests
 
-from .providers import SPEECH_PROMPT, VOCABULARY
+from .providers import speech_prompt, vocabulary
 
 HERE = Path(__file__).parent
 CATALOG = json.loads((HERE / "catalog.json").read_text())
@@ -39,16 +39,6 @@ LANGUAGES = {
         "MY BO TL MG AS TT HA LN BA JV SU MS"
     ),
 }
-DESCRIPTIONS = {
-    "mac": "On-device · macOS built-in",
-    "bot": "Fastest & lightest · English commands",
-    "lfm": "Balanced · Multilingual everyday tasks",
-    "q4": "Strong reasoning · Harder follow-ups",
-    "q9": "Most capable · Heavy memory load",
-    "base": "Fastest · Light multilingual speech",
-    "small": "Balanced · Clearer multilingual speech",
-    "turbo": "Best accuracy · Heavier download",
-}
 
 
 def reveal_label():
@@ -59,13 +49,48 @@ def reveal_label():
     return "Show in Files"
 
 
+class Install:
+    """Keep a stop request and the final rename mutually exclusive."""
+
+    def __init__(self):
+        self.progress = "Preparing download…"
+        self.stopped = threading.Event()
+        self._lock = threading.Lock()
+        self._finished = False
+
+    def stop(self):
+        with self._lock:
+            if not self._finished:
+                self.stopped.set()
+
+    def finish(self):
+        with self._lock:
+            self._finished = True
+            return not self.stopped.is_set()
+
+    def public(self):
+        stopping = self.stopped.is_set()
+        return dict(text="Stopping…" if stopping else self.progress, stopping=stopping)
+
+
+class DownloadStopped(Exception):
+    pass
+
+
+def check_download(cancelled):
+    if cancelled():
+        raise DownloadStopped()
+
+
 def download(item, path, progress, cancelled=lambda: False):
+    check_download(cancelled)
     digest = hashlib.sha256()
     count = path.stat().st_size if path.exists() else 0
     if count >= item["size"]:
         count = 0
     headers = {"Range": f"bytes={count}-"} if count else {}
-    with requests.get(item["url"], headers=headers, stream=True, timeout=(15, 90)) as response:
+    with requests.get(item["url"], headers=headers, stream=True, timeout=(8, 10)) as response:
+        check_download(cancelled)
         response.raise_for_status()
         if response.status_code == 206:
             if not response.headers.get("Content-Range", "").startswith(f"bytes {count}-"):
@@ -73,19 +98,20 @@ def download(item, path, progress, cancelled=lambda: False):
             if count:
                 with path.open("rb") as previous:
                     for part in iter(lambda: previous.read(1024 * 1024), b""):
+                        check_download(cancelled)
                         digest.update(part)
         else:
             count = 0
         with path.open("ab" if count else "wb") as file:
-            for chunk in response.iter_content(1024 * 512):
-                if cancelled():
-                    raise ValueError("Download stopped.")
+            for chunk in response.iter_content(64 * 1024):
+                check_download(cancelled)
                 count += len(chunk)
                 if count > item["size"]:
                     raise ValueError("Unexpected download size.")
                 file.write(chunk)
                 digest.update(chunk)
                 progress(int(count * 100 / item["size"]))
+    check_download(cancelled)
     if digest.hexdigest() != item["sha"] or count != item["size"]:
         raise ValueError("Download verification failed. Please retry.")
 
@@ -114,6 +140,31 @@ def execute(args, timeout=180, **kwargs):
     return result.stdout.decode().strip()
 
 
+def run_installer(command, cancelled, timeout=None):
+    check_download(cancelled)
+    with subprocess.Popen(
+        command, env=process_env(), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    ) as worker:
+        started = time.monotonic()
+        try:
+            while True:
+                check_download(cancelled)
+                if timeout and time.monotonic() - started > timeout:
+                    raise ValueError("Speech setup timed out. Choose Download to retry.")
+                try:
+                    _, stderr = worker.communicate(timeout=0.2)
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+            if worker.returncode:
+                detail = stderr.decode(errors="replace").strip().splitlines()
+                raise ValueError(detail[-1] if detail else f"{Path(command[0]).name} could not install this model.")
+        finally:
+            if worker.poll() is None:
+                worker.kill()
+
+
 class Runtime:
     def __init__(self, path):
         self.path = Path(path)
@@ -121,6 +172,8 @@ class Runtime:
         self.recognizer = None
         self.recognition_lock = threading.Lock()
         self.lock = threading.Lock()
+        self.setup_locks = {"uv": threading.Lock(), "llama": threading.Lock()}
+        self.whisper_ready = False
         self.closed = False
         self.python = self.path / "whisper-env" / ("Scripts/python.exe" if WINDOWS else "bin/python")
 
@@ -163,7 +216,7 @@ class Runtime:
                 ready=True,
                 builtin=True,
                 codes="",
-                description=DESCRIPTIONS["mac"],
+                description="Uses macOS dictation for short phrases. Your Mac manages the language files.",
             )
         for k, m in MODELS.items():
             fluid = m.get("backend") == "fluid"
@@ -175,7 +228,7 @@ class Runtime:
                 kind=m["kind"],
                 ready=self.available(k),
                 codes=m.get("codes", LANGUAGES.get(k, LANGUAGES["qwen" if k.startswith("q") else "whisper"])),
-                description=m.get("description", DESCRIPTIONS.get(k, "")),
+                description=m["description"],
                 approximate=fluid,
             )
         return items
@@ -197,83 +250,106 @@ class Runtime:
             if target.exists():
                 target.unlink()
 
-    def install(self, name, progress):
+    def install(self, name, progress, job=None):
+        job = job or Install()
         item = MODELS[name]
-        if item.get("backend") == "fluid":
-            command = self.fluid_command(name, "install")
-            directory = self.fluid_directory(name)
-            directory.mkdir(parents=True, exist_ok=True)
-            marker = directory / ".installed"
-            marker.unlink(missing_ok=True)
-            progress("Downloading and preparing Core ML models…")
-            with subprocess.Popen(command, env=process_env(), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) as worker:
+        fluid = item.get("backend") == "fluid"
+        target = self.fluid_directory(name) if fluid else self.file(name).with_suffix(".part")
+
+        def cancelled():
+            return job.stopped.is_set() or self.closed
+
+        try:
+            check_download(cancelled)
+            if fluid:
+                command = self.fluid_command(name, "install")
+                target.mkdir(parents=True, exist_ok=True)
+                progress("Preparing Core ML model…")
+                run_installer(command, cancelled)
+            else:
+                binary = "uv" if item["kind"] == "speech" else "llama"
+                self.path.mkdir(exist_ok=True, parents=True)
+                self.prepare_runtime(binary, progress, cancelled)
+                progress("Connecting…")
                 try:
-                    while not self.closed:
-                        try:
-                            _, stderr = worker.communicate(timeout=1)
-                        except subprocess.TimeoutExpired:
-                            continue
-                        if worker.returncode:
-                            detail = stderr.decode(errors="replace").strip().splitlines()
-                            raise ValueError(detail[-1] if detail else "FluidAudio could not install this model.")
-                        marker.touch()
-                        return
-                    raise ValueError("Download stopped.")
-                finally:
-                    if worker.poll() is None:
-                        worker.kill()
-        binary = "uv" if item["kind"] == "speech" else "llama"
-        self.path.mkdir(exist_ok=True, parents=True)
-        with tempfile.TemporaryDirectory(dir=self.path) as tmp:
-            work = Path(tmp)
+                    download(item, target, lambda n: progress(f"Model · {n}%"), cancelled)
+                except requests.RequestException:
+                    check_download(cancelled)
+                    raise ValueError("Download interrupted. Choose Download to resume.") from None
+        except DownloadStopped:
+            return
+        finally:
+            # Close files and reap installer processes before cleaning up. A network
+            # interruption or profile shutdown still leaves resumable data.
+            if not job.finish():
+                if fluid:
+                    if target.exists():
+                        shutil.rmtree(target)
+                else:
+                    target.unlink(missing_ok=True)
+
+        if not cancelled():
+            if fluid:
+                (target / ".installed").touch()
+            else:
+                target.replace(self.file(name))
+
+    def prepare_runtime(self, binary, progress, cancelled):
+        # Only the shared setup is serialized. Model transfers run independently.
+        lock = self.setup_locks[binary]
+        if not lock.acquire(blocking=False):
+            progress("Waiting for shared setup…")
+            while not lock.acquire(timeout=0.1):
+                check_download(cancelled)
+        try:
+            check_download(cancelled)
             if not self.program(binary):
                 runtime = CATALOG["runtimes"].get(f"{binary}-{sys.platform}-{ARCH}")
                 if not runtime:
                     raise ValueError("No compatible runtime. Use Ollama or a remote provider.")
-                archive = work / "runtime"
-                download(runtime, archive, lambda n: progress(f"Runtime · {n}%"))
-                if WINDOWS:
-                    with zipfile.ZipFile(archive) as z:
-                        z.extractall(work / "bin")
-                else:
-                    with tarfile.open(archive, "r:gz") as t:
-                        t.extractall(work / "bin", filter="data")
-                (work / "bin").rename(self.path / binary)
-            if binary == "uv":
-                progress("Installing speech runtime…")
-                uv = self.program(binary)
-                if not self.python.exists():
-                    execute(
-                        [
-                            uv,
-                            "--no-config",
-                            "venv",
-                            "--python",
-                            "3.12",
-                            "--managed-python",
-                            self.python.parents[1],
-                        ]
-                    )
-                execute(
-                    [
-                        uv,
-                        "--no-config",
-                        "pip",
-                        "install",
-                        "--python",
-                        self.python,
-                        "--only-binary",
-                        ":all:",
-                        "pywhispercpp==1.5.3",
-                    ],
-                    timeout=360,
+                with tempfile.TemporaryDirectory(dir=self.path) as tmp:
+                    work = Path(tmp)
+                    archive = work / "runtime"
+                    progress("Setting up shared runtime…")
+                    try:
+                        download(runtime, archive, lambda n: progress(f"Shared runtime · {n}%"), cancelled)
+                    except requests.RequestException:
+                        check_download(cancelled)
+                        raise ValueError("Runtime download interrupted. Choose Download to retry.") from None
+                    check_download(cancelled)
+                    progress("Installing shared runtime…")
+                    if WINDOWS:
+                        with zipfile.ZipFile(archive) as z:
+                            z.extractall(work / "bin")
+                    else:
+                        with tarfile.open(archive, "r:gz") as t:
+                            t.extractall(work / "bin", filter="data")
+                    check_download(cancelled)
+                    (work / "bin").rename(self.path / binary)
+            if binary == "uv" and not self.whisper_ready:
+                self.prepare_whisper(progress, cancelled)
+                self.whisper_ready = True
+        finally:
+            lock.release()
+
+    def prepare_whisper(self, progress, cancelled):
+        progress("Setting up Whisper…")
+        uv = [self.program("uv"), "--no-config"]
+        env = self.python.parents[1]
+        new_env = not env.exists()
+        try:
+            if not self.python.exists():
+                run_installer(
+                    [*uv, "venv", "--python", "3.12", "--managed-python", env], cancelled, timeout=180
                 )
-            target = self.file(name).with_suffix(".part")
-            try:
-                download(item, target, lambda n: progress(f"Model · {n}%"), lambda: self.closed)
-            except requests.RequestException:
-                raise ValueError("Download interrupted. Choose Download to resume.") from None
-            target.replace(self.file(name))
+            run_installer(
+                [*uv, "pip", "install", "--python", self.python, "--only-binary", ":all:", "pywhispercpp==1.5.3"],
+                cancelled, timeout=360,
+            )
+        except Exception:
+            if new_env and env.exists():
+                shutil.rmtree(env)
+            raise
 
     def stop(self):
         self.stop_speech()
@@ -288,7 +364,7 @@ class Runtime:
             except subprocess.TimeoutExpired:
                 server.kill()
 
-    def start(self, name):
+    def start(self, name, *, on_loading=None):
         with self.lock:
             if self.closed or not self.available(name):
                 raise ValueError("Download the local model first.")
@@ -329,6 +405,8 @@ class Runtime:
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             self.server = proc
+            if on_loading:
+                on_loading(True)
             for _ in range(360):
                 if self.closed or proc.poll() is not None:
                     break
@@ -336,6 +414,8 @@ class Runtime:
                     if requests.get(
                         self.address + "/models", headers={"Authorization": "Bearer " + self.token}, timeout=1
                     ).ok:
+                        if on_loading:
+                            on_loading(False)
                         return self.address, self.token
                 except requests.RequestException:
                     pass
@@ -349,10 +429,10 @@ class Runtime:
             recognizer.terminate()
         self.recognizer = None
 
-    def recognize(self, name, language, wave, terms=()):
+    def recognize(self, name, language, wave, terms=(), *, on_loading=None):
         language = language.split("-")[0].lower()
         fluid = MODELS.get(name, {}).get("backend") == "fluid"
-        prompt = "" if fluid else speech_prompt(terms, max_chars=700)
+        prompt = "" if fluid else speech_prompt(terms, language=language)
         config = (name, language) if fluid else (name, language, prompt)
         with self.recognition_lock:
             if self.closed or not self.available(name):
@@ -386,11 +466,22 @@ class Runtime:
             timeout = threading.Timer(180 if fluid and starting else 90, worker.kill)
             timeout.start()
             try:
+                if starting:
+                    if on_loading:
+                        on_loading(True)
+                    if worker.stdout.readline().strip() != b"ready":
+                        self.stop_speech()
+                        raise ValueError(f"{MODELS[name]['name']} could not load. Check available memory.")
+                if on_loading:
+                    on_loading(False)
                 if fluid:
                     with tempfile.TemporaryDirectory(dir=self.path) as tmp:
                         recording = Path(tmp) / "utterance.wav"
                         recording.write_bytes(wave)
-                        payload = {"path": str(recording), "terms": list(vocabulary(terms, max_terms=150))}
+                        payload = {
+                            "path": str(recording),
+                            "terms": vocabulary(terms, language=language, max_terms=150),
+                        }
                         worker.stdin.write(json.dumps(payload).encode() + b"\n")
                         worker.stdin.flush()
                         line = worker.stdout.readline()
@@ -404,9 +495,9 @@ class Runtime:
             finally:
                 timeout.cancel()
 
-    def transcribe(self, name, language, wave, terms=()):
+    def transcribe(self, name, language, wave, terms=(), *, on_loading=None):
         if name != "mac":
-            return self.recognize(name, language, wave, terms=terms)
+            return self.recognize(name, language, wave, terms=terms, on_loading=on_loading)
         with tempfile.TemporaryDirectory(dir=self.path.parent) as tmp:
             recording = Path(tmp) / "utterance.wav"
             recording.write_bytes(wave)
@@ -419,5 +510,5 @@ class Runtime:
             else:
                 command = ["/usr/bin/swift", HERE / "speech.swift"]
             # AnalysisContext.contextualStrings applies only to this recognition call, never system settings.
-            vocab = vocabulary(terms, max_terms=250, max_bytes=4000)
+            vocab = vocabulary(terms, language=language, max_terms=250, max_bytes=4000)
             return execute([*command, recording, language, *vocab], timeout=120)

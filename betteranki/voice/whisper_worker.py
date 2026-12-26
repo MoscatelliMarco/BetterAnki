@@ -19,6 +19,7 @@ recognizer = Model(
     initial_prompt=prompt or None,
     carry_initial_prompt=bool(prompt),
 )
+print("ready", flush=True)
 stream = sys.stdin.buffer
 while size := stream.read(4):
     with wave.open(io.BytesIO(stream.read(int.from_bytes(size, "little"))), "rb") as wav:

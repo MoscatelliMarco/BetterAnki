@@ -82,6 +82,7 @@ struct Transcriber {
     @MainActor
     private static func serve(_ transcribe: (URL, [String]) async throws -> String) async throws {
         let output = FileHandle.standardOutput
+        try output.write(contentsOf: Data("ready\n".utf8))
         while let line = readLine() {
             let data = Data(line.utf8)
             let path: String
