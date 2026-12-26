@@ -3,14 +3,18 @@
 import json
 import re
 from difflib import SequenceMatcher
+from datetime import date
 
 from aqt import gui_hooks, mw
 from aqt.operations import CollectionOp, QueryOp
 from aqt.qt import QTimer
 
-from .. import collection, lookup
+from .. import lookup
+from . import study_stats
 from .audio import normalized
-from .providers import FLAGS
+from .commands import fold, grammar, mentions_answer
+from .phrases import RATING_LABELS
+from .providers import FLAGS, language_base
 
 LABELS = dict(
     decks="Choose deck",
@@ -25,7 +29,7 @@ LABELS = dict(
     set_flag="Set flag",
     mark_card="Mark note",
     bury_card="Bury card",
-    stats="Today",
+    stats="Study statistics",
     search="Search",
     ask="Ask AI",
     scroll="Scroll",
@@ -39,125 +43,23 @@ LABELS = dict(
 SCROLL_AMOUNTS = {"small": 0.30, "medium": 0.65, "large": 0.92}
 RATINGS = {"again": 1, "hard": 2, "good": 3, "easy": 4}
 BINARY = {"pass": 3, "fail": 1}
-NUMBERS = "one two three four five six seven eight nine ten".split()
-ORDINALS = "first second third fourth fifth sixth seventh eighth ninth tenth".split()
-DIGIT_ORDINALS = {
-    "1st": 0, "2nd": 1, "3rd": 2, "4th": 3, "5th": 4,
-    "6th": 5, "7th": 6, "8th": 7, "9th": 8, "10th": 9,
-}
-MULTILINGUAL_INDEXES = {
-    **{w: i for i, w in enumerate(NUMBERS)},
-    **{w: i for i, w in enumerate(ORDINALS)},
-    **DIGIT_ORDINALS,
-    # Common 1..5 cardinals and ordinals across supported European languages.
-    "uno": 0, "due": 1, "tre": 2, "quattro": 3, "cinque": 4,
-    "primo": 0, "secondo": 1, "terzo": 2, "quarto": 3, "quinto": 4,
-    "eins": 0, "zwei": 1, "drei": 2, "vier": 3, "funf": 4, "fünf": 4,
-    "erste": 0, "zweite": 1, "dritte": 2, "vierte": 3, "funfte": 4, "fünfte": 4,
-    "deux": 1, "trois": 2, "quatre": 3, "cinq": 4,
-    "premier": 0, "deuxieme": 1, "deuxième": 1, "troisieme": 2, "troisième": 2,
-    "quatrieme": 3, "quatrième": 3, "cinquieme": 4, "cinquième": 4,
-    "dos": 1, "tres": 2, "cuatro": 3, "cinco": 4,
-    "primero": 0, "segundo": 1, "tercero": 2, "cuarto": 3, "quinto": 4,
-    "dois": 1, "três": 2,
-}
-CANCEL_PHRASES = {
-    "no", "nope", "nah", "cancel", "dismiss", "never mind", "nevermind",
-    "forget it", "forget about it", "forget about the deck", "forget the deck",
-    "skip it", "leave it", "no thanks", "no thank you",
-    "don t open it", "do not open it", "don t open any deck", "do not open any deck",
-    "stop looking", "stop looking for a deck",
-    "close the menu", "close the deck menu", "close deck menu",
-    "lascia stare", "dimentica", "lasciamo perdere", "annulla",
-    "olvidalo", "olvídalo", "dejalo", "déjalo", "cancelar",
-    "laisse tomber", "annuler", "non",
-    "vergiss es", "abbrechen", "nein",
-    "nao", "não", "esquece", "deixa pra la",
-    "нет", "отмена", "いいえ", "やめて", "取消", "不用了", "아니", "아니요", "취소",
-}
-PREVIOUS_PHRASES = {
-    "previous", "open the previous deck", "open previous deck", "previous deck",
-    "go back to the deck", "return to the deck", "back to the deck",
-    "go back to the previous deck", "back to the previous deck",
-    "return to the previous deck", "open the last deck", "reopen the deck",
-    "go back", "back to decks", "back to the decks", "back to the deck list",
-    "return to decks", "return to the deck list", "show the deck list",
-    "go back to the list", "return to the list", "list of decks",
-    "torna al mazzo", "torna ai mazzi", "volver al mazo", "retour au paquet",
-    "zuruck zum stapel", "zurück zum stapel",
-}
-OPEN_DECK_PHRASES = {"open the deck", "open deck"}
-SEARCH_MORE_PHRASES = {
-    "more", "next", "search more", "search this more", "keep searching",
-    "search again", "try searching again", "try again",
-    "show more", "show more decks", "show more options",
-    "other decks", "other options", "different decks", "different options",
-    "more decks", "more options", "none of these", "none of them",
-    "not these", "not those", "not them", "not what i meant",
-    "this is not the deck", "this is not the right deck", "this is not the document",
-    "that s not the deck", "that s not the right deck", "that s not the one",
-    "not the right one", "these are not the decks", "none of those",
-}
-CONFIRM_PHRASES = {
-    "yes", "yeah", "yep", "yup", "aye", "sure", "sure thing", "ok", "okay",
-    "alright", "all right", "fine", "great", "good", "perfect",
-    "sounds good", "sounds great", "sounds right", "sounds fine", "looks good",
-    "that works", "this works", "works for me", "it works",
-    "that s fine", "that s great", "that s good", "that s right",
-    "that s the one", "that is the one", "this is the one", "this one", "that one",
-    "go ahead", "go for it", "do it", "let s do it", "let s do that", "let s go",
-    "proceed", "open it", "open that", "open that one", "open this", "open this one",
-    "study it", "study that", "study this", "confirm", "confirmed",
-    "correct", "right", "exact", "exactly", "absolutely", "definitely",
-    "of course", "by all means", "for sure", "enter",
-    # Multilingual affirmatives
-    "si", "sì", "va bene", "bene", "perfetto", "certo", "vai", "vai avanti",
-    "procedi", "procediamo", "aprilo", "aprila", "apri questo", "apri quello",
-    "quello", "questa", "questo", "esatto", "giusto", "d accordo", "daccordo",
-    "ottimo", "benissimo", "andiamo", "funziona", "mi va bene",
-    "vale", "claro", "perfecto", "adelante", "abrelo", "ábrelo", "abrela", "ábrela",
-    "de acuerdo", "eso funciona", "me sirve", "me va bien", "bueno", "listo",
-    "vamos", "ese", "esa", "correcto", "exacto", "por supuesto",
-    "oui", "ouais", "parfait", "vas y", "allons y", "ouvre le", "ouvre la",
-    "c est bon", "ca marche", "ça marche", "tres bien", "très bien",
-    "exactement", "bien sur", "bien sûr", "on y va", "celui la", "celle la",
-    "ja", "klar", "gut", "perfekt", "in ordnung", "passt", "passts", "das passt",
-    "mach das", "mach es", "machs", "los", "weiter", "offne es", "öffne es",
-    "offne das", "öffne das", "genau", "richtig", "gerne", "alles klar", "einverstanden",
-    "sim", "perfeito", "pode abrir", "abre", "tudo bem", "esta bom", "está bom",
-    "beleza", "isso", "isso mesmo", "exato", "combinado", "pode ser",
-    "prima", "goed", "akkoord", "doe maar", "tak", "dobrze", "swietnie", "świetnie",
-    "да", "хорошо", "давай", "конечно", "открой", "открывай",
-    "tamam", "evet", "olur", "peki", "harika", "bra", "absolut", "javisst",
-    "好", "好的", "是的", "可以", "行", "没问题", "打开",
-    "はい", "いいよ", "お願いします", "開いて", "了解",
-    "네", "예", "좋아", "좋아요", "열어", "그래",
-    "نعم", "حسنا", "موافق", "افتح", "हां", "हाँ", "ठीक है", "चलो", "खोलो",
-}
 CONFIRM_BLOCKERS = {
     "but", "not", "no", "none", "never", "wrong", "maybe", "perhaps", "unsure",
     "wait", "hold", "forse", "vielleicht", "quizas", "talvez", "except",
     "neither", "other", "different", "more", "again", "instead", "search",
 }
-FILLER_LEAD = (
-    "ok", "okay", "yeah", "yes", "yep", "sure", "well", "um", "uh", "alright",
-    "all right", "please", "actually", "sorry", "si", "sì", "ja", "oui", "sim",
-    "no thanks",
-)
-FILLER_TAIL = ("please", "thanks", "thank you", "then")
-CHOICE_NOUNS = ("one", "option", "choice", "deck", "item", "entry")
 
 
-def _strip_fillers(words):
+def _strip_fillers(words, commands):
     changed = True
     while changed and words:
         changed = False
-        for lead in FILLER_LEAD:
+        for lead in commands.deck_fillers:
             if words.startswith(lead + " "):
                 words = words[len(lead) + 1 :].strip()
                 changed = True
                 break
-        for tail in FILLER_TAIL:
+        for tail in ("please", "thanks", "thank you", "then") if commands.english else ():
             if words.endswith(" " + tail):
                 words = words[: -len(tail) - 1].strip()
                 changed = True
@@ -170,27 +72,24 @@ def _is_question_or_quote(text):
     return "?" in raw or bool(re.fullmatch(r"[\"'“”‘’].*[\"'“”‘’]", raw))
 
 
-def _deck_choice(text):
+def _deck_choice(text, language=""):
     if _is_question_or_quote(text):
         return None
-    words = normalized(text).removeprefix("please ").removesuffix(" please")
+    commands = grammar(language_base(language))
+    words = commands.strip_polite(fold(text))
     if not words:
         return None
-    tokens = words.split()
-    # Explicit deck-menu commands: cancel/forget, previous view, open the deck, search more.
-    trimmed = _strip_fillers(words)
-    no_tail = trimmed.removeprefix("no ").strip() if trimmed.startswith("no ") else ""
-    if words in CANCEL_PHRASES or (
-        trimmed in CANCEL_PHRASES and not (
-            words.startswith("no ") and trimmed == "no"
-        )
-    ) or (no_tail in CANCEL_PHRASES and no_tail != "no"):
-        return ("cancel", None, True)
-    if trimmed in PREVIOUS_PHRASES or words in PREVIOUS_PHRASES:
-        return ("previous", None, True)
-    if trimmed in OPEN_DECK_PHRASES or words in OPEN_DECK_PHRASES:
-        return ("open_deck", None, True)
-    if trimmed in SEARCH_MORE_PHRASES or words in SEARCH_MORE_PHRASES or (
+    trimmed = _strip_fillers(words, commands)
+    kind = commands.deck_phrases.get(words) or commands.deck_phrases.get(trimmed)
+    if kind == "confirm" and set(words.split()) & CONFIRM_BLOCKERS:
+        return None
+    if kind:
+        return (kind, None, True)
+    if commands.english and trimmed.startswith("no "):
+        rest = trimmed.removeprefix("no ")
+        if rest != "no" and commands.deck_phrases.get(rest) == "cancel":
+            return ("cancel", None, True)
+    if commands.english and (
         not re.search(r"\b(?:search for|try searching for|find|named|called)\s+(?!this\b|that\b|it\b|more\b|again\b)\w+", words)
         and re.search(
             r"\b(?:search(?: this| it)? (?:more|again)|keep searching|try (?:to )?search(?: this| it)? (?:more|again)|"
@@ -200,36 +99,30 @@ def _deck_choice(text):
         )
     ):
         return ("more", None, True)
-    if (
-        (words in CONFIRM_PHRASES or trimmed in CONFIRM_PHRASES)
-        and not (set(tokens) & CONFIRM_BLOCKERS)
-        and "peut etre" not in words
-        and "don t" not in words
-        and "do not" not in words
-    ):
-        return ("confirm", None, True)
     # Allow explicit selection/correction prefixes, never bare "no " or "not " before a number.
-    prefix = re.match(
-        r"^(?:(?:ok(?:ay)?|actually|sorry|wait|oops|well) |no (?:i meant |actually |sorry |wait ))*"
-        r"(?:(?:i meant|i wanted|i want|i d like|give me|choose|pick|select|open|study|take|try|go with|let s (?:do|go with|pick|open|choose|take)|show(?: me)?|say) )?"
-        r"(?P<marker>option |number |choice |deck |the )?",
-        words,
-    )
-    marker = bool(prefix.group("marker"))
-    choice = words[prefix.end() :]
-    for noun in CHOICE_NOUNS:
+    choice, marker = words, False
+    if commands.english:
+        prefix = re.match(
+            r"^(?:(?:ok(?:ay)?|actually|sorry|wait|oops|well) |no (?:i meant |actually |sorry |wait ))*"
+            r"(?:(?:i meant|i wanted|i want|i d like|give me|choose|pick|select|open|study|take|try|go with|let s (?:do|go with|pick|open|choose|take)|show(?: me)?|say) )?"
+            r"(?P<marker>option |number |choice |deck |the )?",
+            words,
+        )
+        marker = bool(prefix.group("marker"))
+        choice = words[prefix.end() :]
+    for noun in commands.deck_nouns:
         if choice.endswith(" " + noun):
             stem = choice[: -len(noun) - 1]
-            if stem in MULTILINGUAL_INDEXES or stem.isdecimal():
+            if stem in commands.deck_numbers or stem.isdecimal():
                 choice = stem
                 marker = True
                 break
-    if choice in MULTILINGUAL_INDEXES:
-        return ("index", MULTILINGUAL_INDEXES[choice], marker)
+    if choice in commands.deck_numbers:
+        return ("index", commands.deck_numbers[choice], marker)
     if choice.isdecimal():
         return ("index", int(choice) - 1, marker)
     # Fallback for minor STT slips around an explicit option marker (e.g. "Day 2nd option.").
-    if not _is_negated(text) and not re.match(r"^(?:no|not|never|don t|do not)\b", words):
+    if commands.english and not _is_negated(text) and not re.match(r"^(?:no|not|never|don t|do not)\b", words):
         explicit_pattern = (
             r"\b(?:(?:option|number|choice|deck)\s+(10|[1-9]|one|two|three|four|five|six|seven|eight|nine|ten)|"
             r"(1st|2nd|3rd|[4-9]th|10th|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\s+"
@@ -238,7 +131,7 @@ def _deck_choice(text):
         hits = list(re.finditer(explicit_pattern, words))
         if len(hits) == 1:
             token = hits[0].group(1) or hits[0].group(2)
-            idx = int(token) - 1 if token.isdecimal() else MULTILINGUAL_INDEXES[token]
+            idx = int(token) - 1 if token.isdecimal() else commands.deck_numbers[token]
             return ("index", idx, True)
     return None
 
@@ -290,7 +183,7 @@ def _refine_deck_query(query, *, exact_exists=False):
 
 CARD_WRITES = ("set_flag", "mark_card", "bury_card")
 CARD_ACTIONS = (*CARD_WRITES, "get_flag", "replay_audio", "pause_audio")
-CARD = r"(?:(?:the |this |current |the current )?(?:flash)?card|it|this|this one)"
+CARD = r"(?:(?:the |this |these |current |the current )?(?:flash)?cards?|it|this|these|this one)"
 COLOR = "|".join(FLAGS[1:])
 FLAG_CONDITION = (
     rf"if (?:(?:{CARD}|the flag|its flag) (?:is|s|has)|it s) "
@@ -334,8 +227,8 @@ def card_command(words):
     if condition and words in ("remove it", "clear it"):
         words = "remove the flag"
     if re.fullmatch(
-        rf"unflag(?: {CARD})?|(?:clear|remove|delete) (?:the |a |its |this |current |{CARD} s )?"
-        rf"flag(?: (?:from|on) {CARD})?",
+        rf"unflag(?: {CARD})?|(?:clear|remove|delete) (?:all )?(?:the |a |its |this |these |current |{CARD} s )?"
+        rf"flags?(?: (?:from|on) {CARD})?",
         words,
     ):
         return "set_flag", dict(color="none", **args)
@@ -353,68 +246,56 @@ def card_command(words):
         return "set_flag", dict(color=flag[1], **args)
 
 
-def direct(text, choosing):
-    words = normalized(text).removeprefix("please ").removesuffix(" please")
-    if words.startswith("stop show "):
-        words = words.removeprefix("stop ")
-    card = card_command(words)
-    if card and (
-        card[0] not in CARD_WRITES
-        or not _is_question_or_quote(text)
-        or (text.endswith("?") and words.startswith(("can you ", "could you ", "would you ")))
-    ):
-        return card
-    simple = {
-        "ask ai": "ask",
-        "ask the ai": "ask",
-        "search": "search",
-        "search the web": "search",
-        "show answer": "show",
-        "show the answer": "show",
-        "reveal answer": "show",
-        "close browser": "browser_close",
-        "stop listening": "close",
-        "close voice assistant": "close",
-        "close assistant": "close",
-        "start studying": "start",
-        "how am i doing": "stats",
-        "daily stats": "stats",
-    }
-    if re.fullmatch(r"open (?:the )?(?:side )?browser", words):
-        return "browser_open", {}
-    if words in simple:
-        return simple[words], {}
-    if words in ("show decks", "show all decks", "list decks", "open deck menu"):
-        return "decks", {"query": ""}
-    if words in ("find deck", "find a deck", "open deck finder", "deck finder"):
-        return "find_deck", {}
-    if not _is_question_or_quote(text) and re.fullmatch(
-        r"undo(?: (?:that|it|(?:my |the )?(?:last |previous )?(?:action|answer|rating|grade|review|card)))?",
-        words,
-    ):
-        return "undo", {}
-    compact = words.replace(" ", "")
-    for site in ["AI", *lookup.CHATS]:
-        target = "ask" + site.casefold()
-        args = {"provider": site} if site != "AI" else {}
-        if compact == target:
-            return "ask", args
-        if compact.startswith(target + "about"):
-            part = compact[len(target + "about") :].removeprefix("the").removesuffix("only")
-            scope = {
-                "answer": "answer",
-                "question": "question",
-                "both": "both",
-                "bothsides": "both",
-                "selectedtext": "selection",
-                "thisselection": "selection",
-            }.get(part)
-            if scope:
-                return "ask", {"scope": scope, **args}
-    if words in ("search selected text", "search the selected text"):
-        return "search", {"scope": "selection"}
+def direct(text, choosing, language=""):
+    commands = grammar(language_base(language))
+    if commands.english:
+        words = normalized(text).removeprefix("please ").removesuffix(" please")
+        if words.startswith("stop show "):
+            words = words.removeprefix("stop ")
+        card = card_command(words)
+        if card and (
+            card[0] not in CARD_WRITES
+            or not _is_question_or_quote(text)
+            or (text.endswith("?") and words.startswith(("can you ", "could you ", "would you ")))
+        ):
+            return card
+        simple = {
+            "close browser": "browser_close",
+            "stop listening": "close",
+            "close voice assistant": "close",
+            "close assistant": "close",
+            "start studying": "start",
+            "how am i doing": "stats",
+            "daily stats": "stats",
+        }
+        if re.fullmatch(r"open (?:the )?(?:side )?browser", words):
+            return "browser_open", {}
+        if words in simple:
+            return simple[words], {}
+        if words in ("show decks", "show all decks", "list decks", "open deck menu"):
+            return "decks", {"query": ""}
+        if words in ("find deck", "find a deck", "open deck finder", "deck finder"):
+            return "find_deck", {}
+    raw_words = commands.strip_polite(normalized(text))
+    folded = commands.strip_polite(fold(text))
+    if commands.english and folded.startswith("stop show "):
+        folded = folded.removeprefix("stop ")
+    if not _is_question_or_quote(text):
+        if folded in commands.resume_audio:
+            return "pause_audio", {}
+        if folded in commands.audio:
+            return commands.audio[folded], {}
+        if card_multi := commands.match_card_command(folded):
+            return card_multi
+        # Match AI/LLM commands before web search so "search with AI/LLM/LM" always routes to ask.
+        if ask := commands.match_ask(folded):
+            return ask
+        if search := commands.match_search(folded):
+            return search
+        if show := commands.match_show(folded):
+            return show
     if choosing:
-        picked = _deck_choice(text)
+        picked = _deck_choice(text, language)
         if picked:
             kind, value, _ = picked
             if kind == "index":
@@ -426,12 +307,13 @@ def direct(text, choosing):
                 "previous": "previous",
                 "open_deck": "open the deck",
             }[kind]}
-    if not _is_question_or_quote(text) and re.fullmatch(
-        r"(?:ok(?:ay)? |i think )?(?:this (?:one )?(?:was|is) |that (?:one )?(?:was|is) |mark (?:it |this )?(?:as )?|rate (?:it |this )?(?:as )?|i d say )?"
-        r"(again|hard|good|easy|pass|fail)",
-        words,
-    ):
-        return "rate", {"rating": words.split()[-1]}
+    if not _is_question_or_quote(text):
+        if undo := commands.match_undo(folded):
+            return undo
+        if rating := commands.match_rating(folded, raw_words=raw_words):
+            return rating
+    if not commands.english:
+        return None
     mode = re.fullmatch(r"(?:turn (on|off)|enable|disable) (?:the )?pass (?:or )?fail(?: mode)?", words)
     if mode:
         return "update_settings", {
@@ -492,15 +374,6 @@ def check_lookup(name, args, text):
         args.pop("provider", None)
 
 
-def today(col):
-    h = collection.history(col, include_future=False)
-    row = next((r for r in h["rows"] if r[0] == h["today"]), [None] + [0] * 9)
-    root = col.sched.deck_due_tree()
-    due = sum(d.review_count + d.learn_count + d.new_count for d in root.children)
-    recall = f" · {row[4] / row[3]:.0%} review recall" if row[3] else ""
-    return f"{row[1]} reviews · {row[9]} cards · {row[2] / 60000:.1f} min{recall} · {due} remaining"
-
-
 class Actions:
     secondary_page = None
     dashboard_page = "Decks"
@@ -530,13 +403,21 @@ class Actions:
             self.app.conf.get("passFail"),
         )
 
-    def context(self, text=""):
-        p = self.app.prefs()
+    def context(self, text="", *, stats=None):
+        local = date.today()
         data = {
+            "local_date": str(local),
+            "study_day": str(study_stats.study_day(mw.col)),
+            "weekday": local.strftime("%A"),
             "page": self.current_page(),
+        }
+        if stats:
+            return dict(data, stats_result=stats)
+        p = self.app.prefs()
+        data.update({
             "side": mw.reviewer.state if self.current_page() == "review" else "",
             "ratings": list(BINARY if p["passFail"] else RATINGS),
-        }
+        })
         if self.allowed("decks"):
             data["choices"] = []
             budget = 1200
@@ -621,11 +502,13 @@ class Actions:
                 entry["label"] = "Rate card · " + rating.title()
                 if mw.reviewer.state != "answer":
                     raise ValueError("Unavailable — show the answer first.")
-                if direct(spoken, False) != ("rate", {"rating": rating}):
+                if direct(spoken, False, self.config.get("language")) != ("rate", {"rating": rating}):
                     raise ValueError("Say the rating you want to apply.")
                 scale = BINARY if self.app.prefs()["passFail"] else RATINGS
                 if rating not in scale:
-                    raise ValueError("Say " + ", ".join(scale) + ".")
+                    labels = RATING_LABELS.get(language_base(self.config.get("language")), RATING_LABELS["en"])
+                    choices = labels[4:] if scale is BINARY else labels[:4]
+                    raise ValueError("Say " + ", ".join(choices) + ".")
                 entry["label"] = "Rate card"
                 if scale[rating] > mw.col.sched.answerButtons(mw.reviewer.card):
                     raise ValueError("That rating is not available on this card.")
@@ -634,13 +517,28 @@ class Actions:
                 mw.reviewer._answerCard(scale[rating])
                 return
             if name == "undo":
-                if spoken and direct(spoken, False) != ("undo", {}):
+                if spoken and direct(spoken, False, self.config.get("language")) != ("undo", {}):
                     raise ValueError("Say undo to reverse the last rating.")
                 return self.undo_grade(entry)
             if name == "stats":
+                calls = None
+                if args.get("metric") == "mcp":
+                    settings = self.app.mcp.settings()
+                    calls = {tool["name"]: settings["counts"].get(tool["name"], 0) for tool in settings["tools"]}
+
+                def ready(message):
+                    if self.pending is not entry or not self.allowed("stats"):
+                        return
+                    if not spoken or not args:
+                        self.finish(entry, message, read=True)
+                        self.exchange = (self.snapshot(), spoken, message[:420])
+                        return
+                    self.finish(entry, message, answered=True)
+                    self.answer(spoken, stats=message)
+
                 return (
-                    QueryOp(parent=mw, op=today, success=lambda msg: self.finish(entry, msg, read=True))
-                    .failure(lambda exc: self.fail(entry, exc))
+                    QueryOp(parent=mw, op=lambda col: study_stats.report(col, args, calls), success=ready)
+                    .failure(lambda exc: self.fail(entry, exc) if self.pending is entry else None)
                     .run_in_background()
                 )
             if name == "decks":
@@ -741,7 +639,8 @@ class Actions:
             reviewer.replayAudio()
             return self.finish(entry)
         if name == "pause_audio":
-            resume = "resume" in normalized(spoken).split()
+            commands = grammar(language_base(self.config.get("language")))
+            resume = "resume" in normalized(spoken).split() or commands.strip_polite(fold(spoken)) in commands.resume_audio
             if resume:
                 entry["label"] = "Resume audio"
             if not self.audio.has_player():
@@ -749,7 +648,7 @@ class Actions:
             if resume == self.audio.paused:
                 reviewer.on_pause_audio()
             return self.finish(entry)
-        if name in CARD_WRITES and direct(spoken, False) != (name, args):
+        if name in CARD_WRITES and direct(spoken, False, self.config.get("language")) != (name, args):
             raise ValueError("Say the card action and any flag color explicitly.")
         card = reviewer.card
         if name == "get_flag" or "if_flag" in args:
@@ -761,13 +660,44 @@ class Actions:
                 return self.finish(entry, detail, read=True)
             expected = args["if_flag"]
             if expected != current and not (expected == "flagged" and current != "none"):
+                if name == "set_flag" and args["color"] == "none" and expected in FLAGS[1:]:
+                    if current == "none":
+                        return self.finish(
+                            entry, f"{expected.title()} flag is already removed · No change", display=True, read=True
+                        )
+                    return self.finish(
+                        entry, f"{detail} · No {expected} flag · No change", display=True, read=True
+                    )
                 return self.finish(entry, f"{detail} · No change", read=True)
         if name == "set_flag":
-            flag = FLAGS.index(args["color"])
-            # Anki toggles an existing flag off when the same color is requested.
-            if card.user_flag() != flag:
-                reviewer.set_flag_on_current_card(flag)
-            return self.finish(entry, args["color"].title())
+            color = args["color"]
+            flag = FLAGS.index(color)
+            current_flag = card.user_flag()
+            current_color = FLAGS[current_flag] if 0 <= current_flag < len(FLAGS) else "none"
+            if args.get("mode") == "toggle":
+                if color == "none":
+                    raise ValueError("Specify a flag color to toggle.")
+                # Toggle the requested color off when already set; otherwise switch to it.
+                if current_flag == flag:
+                    return self._apply_flag(entry, card.id, 0, current_flag, f"{color.title()} flag removed.")
+                detail = (
+                    f"{color.title()} flag."
+                    if current_color == "none"
+                    else f"{color.title()} flag (replaced {current_color} flag)."
+                )
+                return self._apply_flag(entry, card.id, flag, current_flag, detail)
+            if color == "none":
+                if current_flag == 0:
+                    return self.finish(entry, "No flag is set — already removed.", display=True)
+                return self._apply_flag(entry, card.id, 0, current_flag, f"{current_color.title()} flag removed.")
+            if current_flag == flag:
+                return self.finish(entry, f"Already has a {color} flag.", display=True)
+            detail = (
+                f"{color.title()} flag."
+                if current_color == "none"
+                else f"{color.title()} flag (replaced {current_color} flag)."
+            )
+            return self._apply_flag(entry, card.id, flag, current_flag, detail)
         if name == "mark_card":
             mark = args["action"] == "mark"
             if not mark:
@@ -779,6 +709,135 @@ class Actions:
             reviewer.bury_current_card()
             return self.finish(entry)
         raise ValueError("Unknown card action.")
+
+    def _apply_flag(self, entry, card_id, new_flag, previous_flag, detail):
+        def apply(col):
+            if self.pending is not entry or not self.allowed("set_flag"):
+                raise ValueError("Flag change cancelled.")
+            return col.set_user_flag_for_cards(new_flag, [card_id])
+
+        def applied(_changes):
+            if self.dead:
+                return
+            status = mw.col.undo_status()
+            if status.undo:
+                entry.update(
+                    canUndo=self.allowed("undo"),
+                    undo_step=int(status.last_step),
+                    card_id=int(card_id),
+                    previous_flag=int(previous_flag),
+                    new_flag=int(new_flag),
+                )
+            self.finish(entry, detail, display=True)
+
+        CollectionOp(parent=mw, op=apply).success(applied).failure(
+            lambda exc: self.fail(entry, exc)
+        ).run_in_background()
+
+    def revert_flag_event(self, event_id, *, live_entry=None, on_done=None, on_error=None):
+        def report_error(message):
+            if on_error:
+                on_error(message)
+            else:
+                self.error(message)
+
+        if self.dead:
+            return
+        if not self.allowed("undo"):
+            return report_error("Enable Voice control and undo in Voice settings to revert this action.")
+        if (
+            self.pending
+            or self.processing
+            or getattr(self, "_reverting_event", None) is not None
+            or self.app.syncing
+            or mw.app.activeModalWidget()
+        ):
+            return report_error("Finish the current operation before reverting.")
+        if not mw.col:
+            return report_error("Open a collection before reverting.")
+
+        session = None
+        saved = None
+        store = getattr(self, "store", None)
+        if store is not None and event_id is not None:
+            if isinstance(event_id, bool):
+                return report_error("This flag change is no longer in history.")
+            try:
+                event_id = int(event_id)
+            except (TypeError, ValueError):
+                return report_error("This flag change is no longer in history.")
+            row = store.db.execute("SELECT session, data FROM events WHERE id=?", (event_id,)).fetchone()
+            if not row:
+                return report_error("This flag change is no longer in history.")
+            session, raw = row
+            saved = json.loads(raw)
+        elif live_entry is not None:
+            saved = dict(live_entry)
+        else:
+            return report_error("This flag change is no longer in history.")
+
+        if saved.get("tool") != "set_flag" or "undo_step" not in saved:
+            return report_error("This action cannot be reverted.")
+        if saved.get("status") == "undone" or not saved.get("canUndo"):
+            return report_error("This flag change has already been reverted.")
+
+        step = int(saved["undo_step"])
+        previous_flag = int(saved.get("previous_flag", 0))
+        prev_label = (
+            "no flag"
+            if not (0 < previous_flag < len(FLAGS))
+            else f"{FLAGS[previous_flag]} flag"
+        )
+        self._reverting_event = event_id if event_id is not None else id(live_entry)
+
+        def reverse(col):
+            if self.dead or not self.allowed("undo"):
+                raise ValueError("Undo cancelled.")
+            status = col.undo_status()
+            if not status.undo:
+                raise ValueError("Cannot revert this flag change because it is no longer in Anki’s undo history.")
+            if status.last_step != step:
+                raise ValueError("Cannot revert this flag change because a more recent action was performed.")
+            return col.undo()
+
+        def reverted(changes):
+            self._reverting_event = None
+            gui_hooks.state_did_undo(changes)
+            if self.dead:
+                return
+            base = str(saved.get("detail") or "").rstrip(".")
+            reverted_detail = f"{base} · Reverted to {prev_label}" if base else f"Reverted to {prev_label}"
+            saved.update(status="undone", canUndo=False, detail=reverted_detail)
+            if store is not None and session is not None:
+                store.log(session, saved)
+            updated_ids = set()
+            targets = []
+            if live_entry is not None:
+                targets.append(live_entry)
+            if hasattr(self.panel, "calls") and hasattr(self.panel, "trace"):
+                for container in (self.panel.calls.entries, self.panel.trace.entries):
+                    for item in container:
+                        if event_id is not None and item.get("id") == int(event_id):
+                            targets.append(item)
+            for item in targets:
+                if id(item) not in updated_ids:
+                    updated_ids.add(id(item))
+                    item.update(status="undone", canUndo=False, detail=reverted_detail)
+            if hasattr(self.panel, "refresh"):
+                self.panel.refresh()
+            self.history_dirty = True
+            if on_done:
+                on_done(dict(saved, session=session))
+            elif self.active:
+                self.respond(f"Reverted to {prev_label}.")
+
+        def failed(exc):
+            self._reverting_event = None
+            if self.dead:
+                return
+            report_error(str(exc) or "Could not revert this flag change.")
+
+        CollectionOp(parent=mw, op=reverse).success(reverted).failure(failed).run_in_background()
 
     def wait_for(self, entry, kind):
         self.awaiting = (kind, entry)
@@ -906,7 +965,7 @@ class Actions:
         query_text = normalized(query)
         exact_query = [d for d in decks if normalized(d[1]) == query_text]
         choice = _deck_choice(query)
-        spoken_choice = _deck_choice(spoken) if spoken.strip() else None
+        spoken_choice = _deck_choice(spoken, self.config.get("language")) if spoken.strip() else None
         current_context = (self.current_page(), getattr(mw.reviewer.card, "id", None))
         if self.decks and getattr(self, "_decks_context", None) not in (None, current_context):
             self._clear_decks()
@@ -1075,7 +1134,7 @@ class Actions:
             and not revealed
             and scope in ("answer", "both")
             and spoken.strip()
-            and not re.search(r"\b(?:answer|both|back|solution)\b", normalized(spoken))
+            and not mentions_answer(spoken)
         ):
             raise ValueError("Show the answer or ask about the answer explicitly.")
 
