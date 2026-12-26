@@ -126,6 +126,19 @@ def click(sel, web=None, wait=250):
     pump(wait)
 
 
+def click_with_settings_hint(selector):
+    # A plain .click() skips both hover and focus, which occur together on a real click.
+    js(f"""(() => {{
+        const button = document.querySelector('{selector}');
+        button.focus({{preventScroll: true}});
+        button.dispatchEvent(new PointerEvent('pointerover', {{bubbles: true}}));
+    }})()""")
+    pump(350)
+    assert js("!!document.querySelector('#preferences > #dayTooltip:popover-open')"), selector
+    click(selector)
+    assert js("!!document.querySelector('#preferences[open] .prefWindow .settings')"), selector
+
+
 def shot(name):
     if folder := os.environ.get("BETTERANKI_SHOTS"):
         mw.grab().save(str(Path(folder) / (name + ".png")))
@@ -504,7 +517,8 @@ def check_preferences(addon):
     assert js("document.querySelector('#pinList').inert")
     click("[data-pin-list]")
     assert js("!document.querySelector('#pinList').inert")
-    for _ in range(4):
+    click_with_settings_hint("[data-unpin]")
+    for _ in range(3):
         click("[data-unpin]", wait=100)
     assert not addon.pins()
     assert js("!document.querySelector('[data-pin-list], #pinList')")
@@ -1545,6 +1559,86 @@ def check_finder(addon):
     assert js("""!document.querySelector('#preferences[open], #ba-finder') &&
         !!document.querySelector('[data-tag="Sample::Child"][aria-pressed=true]')""")
     print("Finder OK")
+
+
+def check_voice_capture(addon):
+    """Open from wake mode with a packaged but silent Apple input available."""
+    from unittest.mock import patch
+    from aqt.qt import Qt
+    from betteranki.voice import audio as module
+
+    voice = addon.voice
+    audio = voice.audio
+    with (
+        patch.dict(voice.config, enabled=True, wake=True, controller="Ollama", speech="Local"),
+        patch.dict(voice.store.profile("controller", "Ollama"), model="test"),
+        patch.dict(voice.store.profile("speech", "Local"), model="base"),
+        patch.object(voice.runtime, "available", return_value=True),
+        patch.object(mw.app, "checkPermission", return_value=Qt.PermissionStatus.Granted),
+        patch.object(module, "QMediaDevices") as media,
+        patch.object(module, "QAudioSource") as source,
+        patch.object(module.VoiceInput, "open") as native,
+        patch.object(audio, "card_audio", return_value=False),
+        patch.object(voice, "work") as job,
+        patch.object(voice, "answer") as answer,
+    ):
+        media.defaultAudioInput.return_value.isNull.return_value = False
+        voice.listen()
+        voice.open()
+        native.assert_not_called()
+        source.assert_called_once()
+        device = source.return_value.start.return_value
+        ready = device.readyRead.connect.call_args.args[0]
+
+        def feed(raw):
+            device.readAll.return_value = raw
+            ready()
+
+        # Ordinary speech below the playback threshold still reaches the model.
+        quiet = b"\x00\x02" * 4800
+        silence = bytes(36000)
+        feed(quiet + silence)
+        job.call_args.args[1]("What is the capital of Italy?")
+        answer.assert_called_once_with("What is the capital of Italy?")
+        job.reset_mock()
+        answer.reset_mock()
+        audio.spoken = "The capital is Rome."
+        with patch.object(audio, "speaking", return_value=True):
+            feed(quiet)
+        feed(quiet)
+        job.assert_not_called()
+        audio.last_sound -= 1
+        feed(silence)
+        job.assert_not_called()
+        with patch.object(audio, "speaking", return_value=True):
+            feed(b"\x00\x08" * 4800)
+        feed(silence)
+        job.call_args.args[1]("The capital is Rome.")
+        answer.assert_not_called()
+        assert not module.remove_echo("The capital is roam.", audio.spoken)
+        assert module.remove_echo("The capital is Rome. Why?", audio.spoken) == "Why?"
+        audio.last_sound -= 1
+        feed(quiet + silence)
+        job.call_args.args[1]("And what about France?")
+        answer.assert_called_once_with("And what about France?")
+
+        # A stalled stream gets one fallback, then a visible error, never a loop.
+        assert audio.watchdog.isActive()
+        audio.watchdog.timeout.emit()
+        source.return_value.stop.assert_called_once()
+        native.assert_called_once()
+        assert audio.watchdog.isActive()
+        audio.watchdog.timeout.emit()
+        native.return_value.stop.assert_called_once()
+        assert not audio.watchdog.isActive() and voice.panel.status == "Error"
+        voice.config["wake"] = False
+        voice.close()
+        voice.open()
+        assert audio.device is device and audio.watchdog.isActive()
+        voice.close()
+        assert not audio.watchdog.isActive()
+        audio.spoken = ""
+    print("Voice microphone, echo and recovery checks passed")
 
 
 def check_voice_pages(addon):
@@ -3433,6 +3527,88 @@ def check_voice_sites(addon, voice, lookup):
     pump(800)
 
 
+def check_voice_downloads(addon):
+    from unittest.mock import patch
+
+    voice = addon.voice
+    rt = voice.runtime
+    module = sys.modules[type(rt).__module__]
+
+    def transfer(item, path, progress, cancelled):
+        path.write_bytes(b"partial")
+        progress(42 if item is module.MODELS["bot"] else 18)
+        deadline = time.monotonic() + 25
+        while not cancelled() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert cancelled()
+
+    def check_stopped(name):
+        click(f"[data-vstop={name}]")
+        assert name not in voice.installs and name not in voice.install_errors
+        assert not rt.file(name).with_suffix(".part").exists() and not rt.file(name).exists()
+        assert js(f"!!document.querySelector('[data-vinstall={name}]:enabled')")
+
+    with patch.object(rt, "program", return_value=True), patch.object(module, "download", transfer):
+        click("[data-vinstall=lfm]")
+        click("[data-vinstall=bot]")
+        pump(550)
+        assert set(voice.installs) == {"bot", "lfm"}
+        assert js("!!document.querySelector('[data-vinstall=q4]:enabled')")
+        assert js("document.querySelector('[data-model=lfm] .vProgressFill').style.width") == "18%"
+        assert js("document.querySelector('[data-model=bot] .vProgressFill').style.width") == "42%"
+        click("[data-vtab=Behavior]")
+        click("[data-vtab=Models]")
+        design, theme = addon.conf["design"], addon.conf["theme"]
+        for style in ("swiss", "still", "native"):
+            for tone in ("light", "dark"):
+                addon.conf.update(design=style, theme=tone)
+                addon.appearance()
+                pump(250)
+                js("document.querySelector('[data-model=lfm]').scrollIntoView({block:'center'})")
+                pump(150)
+                assert js("""(() => {
+                    const buttons = [...document.querySelectorAll('.vModel [data-vstop]:enabled')];
+                    return buttons.length === 2 && buttons.every(b => {
+                        const card = b.closest('.vModel'), css = getComputedStyle(b);
+                        return b.textContent === 'Stop' && b.getAttribute('aria-label').includes(card.querySelector('b').textContent)
+                            && css.borderRadius === css.getPropertyValue('--radius2').trim()
+                            && b.getBoundingClientRect().bottom <= card.querySelector('.vModelProgress').getBoundingClientRect().top
+                            && card.scrollWidth <= card.clientWidth;
+                    });
+                })()"""), (style, tone)
+                assert js("""(() => {
+                    const card = document.querySelector('[data-model=lfm]');
+                    const track = card.querySelector('.vProgressBar');
+                    const fill = card.querySelector('.vProgressFill');
+                    const width = track.getBoundingClientRect().width;
+                    const stable = [1, 8, 10, 88, 99, 100].every(n => {
+                        BA.voiceProgress({lfm: {text: 'Model · ' + n + '%'}, bot: {text: 'Model · 42%'}});
+                        const pct = card.querySelector('.vProgressPct');
+                        return track.getBoundingClientRect().width === width && fill.style.width === n + '%'
+                            && pct.textContent === n + '%' && pct.scrollWidth <= pct.clientWidth;
+                    });
+                    BA.voiceProgress({lfm: {text: 'Model · 18%'}, bot: {text: 'Model · 42%'}});
+                    return stable;
+                })()"""), (style, tone, "percentage layout")
+                shot(f"voice-downloads-{style}-{tone}")
+            mw.resize(452, 660)
+            pump(200)
+            assert js("Array.from(document.querySelectorAll('.vModel:has([data-vstop])')).every(c => c.scrollWidth <= c.clientWidth)")
+            mw.resize(1280, 860)
+            pump(200)
+        addon.conf.update(design=design, theme=theme)
+        addon.appearance()
+        pump(250)
+        check_stopped("lfm")
+        assert rt.file("bot").with_suffix(".part").exists()
+        assert js("!!document.querySelector('[data-vstop=bot]:enabled')")
+        click("[data-vinstall=lfm]")
+        check_stopped("bot")
+        check_stopped("lfm")
+        assert not js("!!document.querySelector('.vModelProgress, .vModel .vFieldError')")
+    print("Concurrent model downloads and Stop passed")
+
+
 def check_voice(addon):
     from unittest.mock import patch
     from urllib.parse import quote_plus
@@ -3463,34 +3639,85 @@ def check_voice(addon):
     js("document.querySelector('.vFieldError').scrollIntoView()")
     pump(100)
     shot("voice-error-inline")
-    js("document.getElementById('v-language').value='';document.querySelector('[data-vsave=language]').click()")
-    pump(150)
+    for language in ("", "en-US", ""):
+        if js("document.getElementById('v-language').disabled"):
+            click_with_settings_hint("[data-vedit=language]")
+        js(f"document.getElementById('v-language').value='{language}'")
+        click_with_settings_hint("[data-vsave=language]")
+        assert voice.config["language"] == language
+        assert js("document.getElementById('v-language').disabled") == bool(language)
+        assert not js("document.querySelector('.vFieldError')")
     for theme in ("swiss", "still", "native"):
-        addon.conf["design"] = theme
-        addon.conf["theme"] = "dark"
-        addon.appearance()
-        pump(200)
-        shot("voice-dark-" + theme)
-        addon.conf["theme"] = "light"
-        addon.appearance()
-        pump(350)
-        shot("voice-" + theme)
+        for tone in ("dark", "light"):
+            addon.conf.update(design=theme, theme=tone)
+            addon.appearance()
+            pump(350)
+            shot(("voice-dark-" if tone == "dark" else "voice-") + theme)
+            # The floating Qt panel and web settings use the same theme.
+            tokens = js("""(() => {
+                const css = getComputedStyle(document.querySelector('.vRoot'));
+                return ['--cardbg', '--fg', '--line', '--dialog-radius', '--radius2']
+                    .map(key => css.getPropertyValue(key).trim());
+            })()""")
+            fill, border, radius, _ = voice.panel.frame_colors
+            assert [fill.name(), voice.panel.palette_tokens["fg"], border.name(), f"{radius}px"] == tokens[:4], (
+                theme, tone, tokens, voice.panel.frame_colors
+            )
+            assert js("getComputedStyle(document.querySelector('.vModel .vBtn')).borderRadius") == tokens[4]
         assert js(
             "document.querySelector('.vRoot').scrollWidth<=document.querySelector('.settings').clientWidth"
         )
         addon.conf["theme"] = "system"
         addon.appearance()
-        mw.resize(560, 660)
+        mw.resize(452, 660)
         pump(200)
-        assert js(
-            "document.querySelector('.vRoot').scrollWidth<=document.querySelector('.settings').clientWidth"
-        )
+        assert js("""(() => {
+            const root = document.querySelector('.vRoot');
+            const card = root.querySelector('.vModel');
+            return root.scrollWidth <= root.clientWidth &&
+                card.querySelector('.vModelActions').getBoundingClientRect().top >=
+                card.querySelector('.vModelMain').getBoundingClientRect().bottom;
+        })()"""), theme
         mw.resize(1280, 860)
         pump(200)
     addon.conf["design"] = os.getenv("BA_VOICE_DESIGN", "swiss")
     addon.appearance()
     pump(350)
     assert js("getComputedStyle(document.querySelector('.vRoot nav button[aria-pressed=true]')).borderRadius") == "0px"
+    # Open near the bottom, scroll the trigger toward the header and then behind it.
+    js("""document.querySelector('[data-drop="voice:speech"]').scrollIntoView({block:'end'})""")
+    pump(150)
+    click('[data-drop="voice:speech"]')
+    for above in (True, False):
+        bounds = js("""(() => {
+            const trigger = document.querySelector('[data-drop="voice:speech"]');
+            const menu = trigger.nextElementSibling;
+            const box = menu.getBoundingClientRect();
+            const pane = document.querySelector('#preferences .settings').getBoundingClientRect();
+            const tabs = document.querySelector('.vHeader').getBoundingClientRect();
+            return {inside: menu.matches(':popover-open') && box.top >= tabs.bottom &&
+                box.bottom <= pane.bottom && box.left >= pane.left && box.right <= pane.right,
+                above: box.bottom <= trigger.getBoundingClientRect().top,
+                padding: getComputedStyle(menu).paddingTop, width: trigger.offsetWidth};
+        })()""")
+        assert bounds["inside"] and bounds["above"] == above, bounds
+        assert bounds["padding"] == "12px" and bounds["width"] <= 300, bounds
+        if above:
+            shot("voice-transcription-up")
+            js("""(() => {
+                const trigger = document.querySelector('[data-drop="voice:speech"]');
+                const header = document.querySelector('.vHeader');
+                document.querySelector('#preferences .settings').scrollTop +=
+                    trigger.getBoundingClientRect().top - header.getBoundingClientRect().bottom - 20;
+            })()""")
+            pump(250)
+    shot("voice-transcription-down")
+    js("document.querySelector('#preferences .settings').scrollTop += 100")
+    pump(150)
+    assert js("""document.querySelector('[data-drop="voice:speech"]').getAttribute('aria-expanded') === 'false'
+        && !document.querySelector('.dropmenu:popover-open')""")
+    js("""document.querySelector('[data-drop="voice:speech"]').scrollIntoView({block:'center'})""")
+    pump(150)
     # Verify Apple Speech is FIRST inside Local on macOS and has no separate provider option.
     click('[data-drop="voice:speech"]')
     pump(150)
@@ -3500,6 +3727,19 @@ def check_voice(addon):
     js("document.querySelector('.dropmenu:not([hidden]) [data-value=Local]').click()")
     pump(250)
     assert js("document.querySelectorAll('.vModel').length") >= 7
+    catalog = voice.runtime.catalog()
+    for kind in ("controller", "speech"):
+        cards = js(f"""Array.from(document.querySelector('[data-drop="voice:{kind}"]').closest('.vGroup')
+            .querySelectorAll('.vModel'), card => [card.dataset.model,
+                card.querySelector('.vModelSize').textContent, card.querySelector('.vModelDesc').textContent])""")
+        models = [key for key, model in catalog.items() if model["kind"] == kind]
+        assert [card[0] for card in cards] == sorted(models, key=lambda key: catalog[key]["size"]), cards
+        for key, size, description in cards:
+            model = catalog[key]
+            assert description and description == model["description"], key
+            prefix = "~" if model.get("approximate") else ""
+            expected = "Built-in" if model.get("builtin") else f"{prefix}{model['size'] / 1e9:.2f} GB"
+            assert size == expected, (key, size, expected)
     if sys.platform == "darwin":
         assert js(
             "document.querySelectorAll('.vGroup')[1].querySelector('.vModel').dataset.model === 'mac'"
@@ -3508,9 +3748,9 @@ def check_voice(addon):
     if addon_runtime.FLUID_SUPPORTED:
         assert addon_runtime.FLUID_WORKER.is_file()
         for key, label in (
-            ("parakeet-ultra", "~632 MB"),
+            ("parakeet-ultra", "~0.63 GB"),
             ("cohere-2", "~4.26 GB"),
-            ("cohere-2-nano", "~456 MB"),
+            ("cohere-2-nano", "~0.46 GB"),
         ):
             assert js(f"!!document.querySelector('[data-model={key}] [data-vinstall={key}]')")
             assert js(f"document.querySelector('[data-model={key}] .vModelSize').textContent") == label
@@ -3526,12 +3766,7 @@ def check_voice(addon):
         and codes_info["btn"]["l"] >= codes_info["last"]["r"] - 1
         and abs(codes_info["btn"]["t"] - codes_info["last"]["t"]) < 6
     ), codes_info
-    # Simulate an inline install progress bar inside BotPsy.
-    js("document.querySelector('[data-model=bot]').insertAdjacentHTML('beforeend', `<div class=\"vModelProgress\" role=\"status\"><div class=\"vProgressBar\"><div class=\"vProgressFill\" style=\"width:42%\"></div></div><span class=\"vProgressText\">Model · 42%</span></div>`)")
-    js("document.querySelector('[data-model=bot]').scrollIntoView()")
-    pump(150)
-    shot("voice-progress-inline")
-    js("document.querySelector('.vModelProgress')?.remove()")
+    check_voice_downloads(addon)
     js("document.querySelector('[data-model=base]').scrollIntoView()")
     pump(150)
     assert js(
@@ -3545,9 +3780,23 @@ def check_voice(addon):
         "Array.from(document.querySelectorAll('.vCodes span[data-info]')).every(el=>/^[A-Z]{2}$/.test(el.textContent) && !el.hasAttribute('title'))"
     )
     # Check custom dropdown on Controller
+    js("document.querySelector('#preferences .settings').scrollTop = 0")
+    pump(150)
     click('[data-drop="voice:controller"]')
     pump(150)
-    assert js("!!document.querySelector('.dropmenu:not([hidden])')")
+    assert js("""(() => {
+        const trigger = document.querySelector('[data-drop="voice:controller"]');
+        const menu = trigger.nextElementSibling;
+        const box = menu.getBoundingClientRect();
+        return trigger.offsetWidth <= 300 && getComputedStyle(menu).paddingTop === "12px" &&
+            box.top >= trigger.getBoundingClientRect().bottom &&
+            box.bottom <= document.querySelector('#preferences .settings').getBoundingClientRect().bottom;
+    })()""")
+    js("document.querySelector('.dropmenu:popover-open').scrollTop = 50")
+    pump(150)
+    assert js("document.querySelector('.dropmenu:popover-open')?.scrollTop > 0")
+    js("document.querySelector('.dropmenu:popover-open').scrollTop = 0")
+    pump(100)
     shot("voice-dropdown")
     # Verify OpenAI provider shows locked key Edit flow, auto-loaded searchable model picker,
     # refresh spinner, and linked invalid-API-key errors (no Model ID or Remove saved key).
@@ -3610,6 +3859,13 @@ def check_voice(addon):
     click('[data-drop="voice:speaker"]')
     pump(150)
     assert js("document.querySelectorAll('.dropmenu:not([hidden]) button').length") >= 1
+    assert js("""(() => {
+        const picker = document.querySelector('[data-drop="voice:speaker"]');
+        const selected = getComputedStyle(picker.nextElementSibling.querySelector('.selected'));
+        return picker.offsetWidth <= 300 && selected.borderTopLeftRadius !== "0px" &&
+            selected.borderTopLeftRadius === selected.borderTopRightRadius &&
+            document.querySelector('label[for="v-replies"]').textContent === "Read AI replies";
+    })()""")
     shot("voice-speech")
     with patch.object(voice.audio, "preview_voice") as prev_voice:
         js("document.querySelector('.dropmenu:not([hidden]) button').click()")
@@ -3646,7 +3902,7 @@ def check_voice(addon):
     click("[data-vedit=phrase]")
     assert js("document.activeElement.id === 'v-phrase' && !!document.querySelector('[data-vsave=phrase] svg')")
     js("document.querySelector('#v-phrase').value='Hello Anki'")
-    click("[data-vsave=phrase]")
+    click_with_settings_hint("[data-vsave=phrase]")
     assert voice.config["phrase"] == "Hello Anki" and js("document.querySelector('#v-phrase').disabled")
     click("[data-vedit=phrase]")
     js("""const phraseInput = document.querySelector('#v-phrase');
@@ -3727,6 +3983,18 @@ def check_voice(addon):
         assert not voice.config["wake"]
         shortcut(Qt.Key.Key_F8)
         assert voice.active
+        # Only a live recording can update the panel while its worker loads.
+        progress = voice.model_progress(pcm=voice.audio.pcm)
+        progress(True)
+        pump(50)
+        assert voice.panel.state.text() == "Loading the model…" and voice.panel.stop_reply.isVisible()
+        progress(False)
+        pump(50)
+        assert voice.panel.state.text() == "Transcribing…"
+        voice.interrupt()
+        progress(True)
+        pump(50)
+        assert voice.panel.state.text() == "Listening"
         # Verify voice panel stays raised above non-study pages (Decks) and shows study-only errors.
         assert mw.state == "deckBrowser"
         assert voice.panel.isVisible()
@@ -3736,6 +4004,30 @@ def check_voice(addon):
         pump(200)
         assert voice.panel.calls.entries[0]["status"] == "failed"
         assert voice.panel.calls.entries[0]["detail"] == "Open a card in Study first."
+        # Speech locale controls shortcuts, independently of the app language.
+        with patch.object(voice, "execute") as execute, patch.object(voice, "answer") as answer, \
+                patch.dict(voice.config, language="en-NZ"), patch.dict(addon.conf, language="it"):
+            for phrase in ("Bene", "Mostra la risposta", "Annulla", "Chiedi a Claude", "Segna questa carta"):
+                voice.command(phrase)
+            execute.assert_not_called()
+            answer.assert_not_called()
+            voice.command("Good")
+            execute.assert_called_once_with("rate", {"rating": "good"}, "Good")
+            execute.reset_mock()
+            voice.config["language"] = "it-CH"
+            voice.command("Good")
+            voice.command("Open browser")
+            execute.assert_not_called()
+            answer.assert_not_called()
+            voice.command("Explain the difference between good and easy")
+            answer.assert_called_once_with("Explain the difference between good and easy")
+            voice.command("Bene")
+            execute.assert_called_once_with("rate", {"rating": "good"}, "Bene")
+            execute.reset_mock()
+            voice.config["language"] = ""
+            voice.command("Good")
+            voice.command("Bene")
+            assert execute.call_count == 2
         voice.command("Open the browser")
         assert voice.panel.calls.entries[0]["detail"] == "Open a card in Study first."
         assert not addon.lookup_panel
@@ -3763,6 +4055,55 @@ def check_voice(addon):
         voice.panel.toggle.click()
         pump(260)
         action("stats")
+        from betteranki.voice.panel import ReplyView, spoken_text
+        from betteranki.voice import study_stats
+        # The temporary profile has 18 new cards and no reviews. Check that the
+        # tool reports the same current totals and forecast horizon as Stats.
+        assert "18 new" in study_stats.report(mw.col, {"metric": "cards"})
+        assert "No cards" in study_stats.report(mw.col, {"metric": "difficulty"})
+        assert "no eligible" in study_stats.report(mw.col, {"metric": "retention"})
+        assert "No reviews" in study_stats.report(mw.col, {"metric": "hourly"})
+        assert "0 scheduled" in study_stats.report(mw.col, {"metric": "scheduled"})
+        assert "5 MCP tool calls" in study_stats.report(mw.col, {"metric": "mcp"}, {"get_card": 3, "list_decks": 2})
+        assert study_stats.report(mw.col, {"metric": "forecast"}).count("predicted answers") == 21
+        with patch.object(voice, "work") as job:
+            voice.command("Show my reviews forecast")
+            assert voice.pending["tool"] == "stats"
+            voice.interrupt()
+            pump(250)
+            job.assert_not_called()
+            assert not voice.pending and voice.panel.calls.entries[0]["cancelled"]
+        with patch.object(voice, "work") as job:
+            voice.store.permissions["stats"] = False
+            voice.command("What was my recall yesterday?")
+            assert voice.panel.calls.entries[0]["status"] == "failed"
+            job.assert_not_called()
+            voice.store.permissions["stats"] = True
+        from PyQt6.QtGui import QTextTable
+        sample = ("## Summary\n\n**Today** and *yesterday*\n\n"
+                  "| Day | Reviews |\n| --- | ---: |\n| Today | 12 |\n\n"
+                  "```python\nif n < 20: print(n)\n```")
+        with patch("betteranki.voice.providers.control", return_value=("reply", {"text": sample})) as controller:
+            voice.command("How many reviews did I do yesterday?")
+            for _ in range(100):
+                pump(40)
+                if not voice.processing and not voice.pending:
+                    break
+            assert controller.call_count == 1, voice.store.history()[:3]
+            state, tools = controller.call_args.args[5:7]
+            assert not tools and "0 reviews" in state["stats_result"] and "study_day" in state
+            assert "values" not in state and "available_decks" not in state
+            pump(300)
+            view = voice.panel.trace.scroll.findChildren(ReplyView)[-1]
+            assert any(isinstance(frame, QTextTable) for frame in view.document().rootFrame().childFrames())
+            assert "if n < 20" in view.toPlainText() and "**" not in spoken_text(sample)
+            assert "Reviews 12" in spoken_text(sample)
+            assert view.verticalScrollBar().maximum() == 0, (view.size(), view.document().size())
+            voice.panel.resize_trace.click()
+            pump(300)
+            shot("voice-markdown")
+            voice.panel.resize_trace.click()
+            pump(250)
         voice.respond("This is an example of a longer reply. " * 20)
         pump(200)
         assert voice.panel.trace.scroll.verticalScrollBar().maximum() > 0
@@ -3807,6 +4148,22 @@ def check_voice(addon):
             assert stream("Stale reply", "") is False
             done(("show", {}))
             assert voice.store.history()[0]["cancelled"]
+        # A new spoken instruction must displace a streamed answer. No delayed
+        # completion from the old turn can speak or run its tool.
+        with patch.object(voice, "work") as job, patch.object(voice.audio, "card_audio", return_value=False):
+            voice.audio.say.reset_mock()
+            voice.command("Can you tell me a fact?")
+            stale = job.call_args.args[1]
+            voice.audio.capture(b"\x00\x08" * 4800)
+            assert not voice.processing and voice.audio.loud
+            stale(("reply", {"text": "Obsolete answer"}))
+            voice.audio.say.assert_not_called()
+            voice.audio.capture(bytes(36000))
+            assert voice.processing
+            job.call_args.args[1]("How am I doing?")
+            pump(350)
+            assert not voice.pending and voice.panel.calls.entries[0]["tool"] == "stats"
+            voice.audio.say.assert_not_called()
         voice.store.permissions["update_settings"] = True
         addon.mcp.port = 0
         action("update_settings", name="mcpEnabled", value="true")
@@ -4253,6 +4610,8 @@ def check_voice(addon):
         assert js("""(() => {
             const older = document.querySelector('[data-vmore]');
             return !older || (getComputedStyle(older).display === 'block' &&
+                getComputedStyle(older).fontWeight === '500' &&
+                parseFloat(getComputedStyle(older).paddingTop) >= 18 &&
                 older.getBoundingClientRect().top >= older.previousElementSibling.getBoundingClientRect().bottom);
         })()""")
         assert js("!!document.querySelector('[data-vsession-more]')")
@@ -4327,6 +4686,8 @@ def check():
         assert mw.col.note_count() == 18
         print("Browse tags passed")
         return
+    if os.getenv("BA_TEST_VOICE_CAPTURE"):
+        return check_voice_capture(addon)
     if os.getenv("BA_TEST_VOICE"):
         return check_voice(addon)
     if os.getenv("BA_TEST_REVEAL"):

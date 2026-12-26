@@ -126,6 +126,68 @@ class SpeechTests(unittest.TestCase):
         heard = audio.remove_echo("Last item added. Stop, show answer.", spoken)
         self.assertEqual(actions.direct(heard, False), ("show", {}))
 
+    def test_reading_drops_echo_before_transcription_then_interrupts(self):
+        for native in (True, False):
+            with self.subTest(native=native):
+                owner = MagicMock(active=True, processing=False, pending=None)
+                output = audio.Audio(owner)
+                output.input = object() if native else None
+                output.spoken = "There are twelve cards remaining."
+                output.queue = ["Old queued reply"]
+                output.card_audio = lambda: False
+                reading = [True]
+                output.speaking = lambda: reading[0]
+
+                def interrupt(*, keep_audio):
+                    self.assertTrue(keep_audio)
+                    output.interrupt()
+                    reading[0] = False
+
+                owner.interrupt.side_effect = interrupt
+                # Simulate residual device sound on processed and raw inputs.
+                residual = 140 if native else 480
+                output.capture(audio.array("h", [residual, -residual] * 20000).tobytes())
+                owner.preview.assert_not_called()
+                owner.utterance.assert_not_called()
+                owner.interrupt.assert_not_called()
+                self.assertFalse(output.pcm)
+                first = audio.array("h", [1700, -1700] * 1280).tobytes()
+                output.capture(first)
+                owner.interrupt.assert_called_once_with(keep_audio=True)
+                self.assertFalse(output.queue)
+                self.assertIn(first, output.pcm)
+                output.capture(bytes(36000))
+                owner.utterance.assert_called_once()
+                self.assertEqual(owner.utterance.call_args.args[1], output.spoken)
+                output.play()
+                self.assertFalse(output.queue)
+
+    def test_interrupt_while_thinking_queued_or_querying_stats(self):
+        for mode in ("processing", "queued", "stats"):
+            owner = MagicMock(active=True, processing=mode == "processing",
+                              pending={"tool": "stats"} if mode == "stats" else None)
+            output = audio.Audio(owner)
+            if mode == "queued":
+                output.say("Obsolete")
+            output.card_audio = lambda: False
+            output.capture(audio.array("h", [1200] * 3200).tobytes())
+            owner.interrupt.assert_called_once_with(keep_audio=True)
+            self.assertEqual(len(output.pcm), 6400)
+
+    def test_voice_preview_cannot_wake_or_issue_commands(self):
+        owner = MagicMock(active=True)
+        output = audio.Audio(owner)
+        output.card_audio = lambda: False
+        output.speaking = lambda: True
+        output.sampling = True
+        output.capture(audio.array("h", [3000] * 24000).tobytes())
+        owner.active = output.sampling = False
+        output.capture(audio.array("h", [3000] * 24000).tobytes())
+        owner.interrupt.assert_not_called()
+        owner.utterance.assert_not_called()
+        owner.preview.assert_not_called()
+        self.assertFalse(output.pcm)
+
     def test_voices_returns_four_curated_voices_and_previews_samantha_default(self):
         owner = types.SimpleNamespace(active=False, config={"speaker": "", "language": ""})
         output = audio.Audio(owner)
@@ -179,6 +241,7 @@ class FakeHarness(actions.Actions):
         self.audio = MagicMock()
         self.active = True
         self.dead = False
+        self.processing = False
         self.pending = None
         self.awaiting = None
         self.last_grade = None
@@ -250,8 +313,72 @@ class FakeHarness(actions.Actions):
     def respond(self, text):
         self.events.append({"kind": "assistant", "text": text})
 
+    def error(self, text):
+        self.events.append({"kind": "error", "text": text})
+
     def record(self, event):
         self.events.append(dict(event))
+
+
+class FakeCollectionOp:
+    """Minimal synchronous CollectionOp double for exercising flag and undo callbacks."""
+
+    def __init__(self, col, parent, op):
+        self.col = col
+        self.parent = parent
+        self.op = op
+        self._success = lambda _res: None
+        self._failure = lambda _exc: None
+
+    def success(self, fn):
+        self._success = fn
+        return self
+
+    def failure(self, fn):
+        self._failure = fn
+        return self
+
+    def run_in_background(self):
+        try:
+            result = self.op(self.col)
+        except Exception as exc:
+            self._failure(exc)
+        else:
+            self._success(result)
+
+
+class FakeUndoCollection:
+    """In-memory card flag + undo stack matching Anki's undo_status/undo contract."""
+
+    def __init__(self, card):
+        self.card = card
+        self._flag = 0
+        self._stack = []
+        self._next_step = 1
+        card.user_flag.side_effect = lambda: self._flag
+
+    def set_user_flag_for_cards(self, flag, card_ids):
+        self._stack.append(("flag", self._next_step, self._flag))
+        self._flag = int(flag)
+        step = self._next_step
+        self._next_step += 1
+        return {"step": step, "flag": self._flag, "card_ids": list(card_ids)}
+
+    def push_other_action(self):
+        self._stack.append(("other", self._next_step, None))
+        self._next_step += 1
+
+    def undo_status(self):
+        if not self._stack:
+            return types.SimpleNamespace(undo="", last_step=0)
+        kind, step, _ = self._stack[-1]
+        return types.SimpleNamespace(undo="Set Flag" if kind == "flag" else "Edit", last_step=step)
+
+    def undo(self):
+        kind, _, previous = self._stack.pop()
+        if kind == "flag":
+            self._flag = previous
+        return {"undone": kind}
 
 
 DECKS = [
@@ -285,6 +412,86 @@ class VoiceActionsSafetyTest(unittest.TestCase):
 
     # --- Direct parsing ---
 
+    def test_rating_languages_and_regional_variants(self):
+        locales = ("en-US", "it-CH", "es-MX", "fr-CA", "pt-BR", "de-AT", "hu-HU", "pl-PL")
+        for locale in (*locales, "EN", "en-AU", "en-GB", "en-NZ", "en_IN", "en-Latn-ZA", "pt-PT"):
+            base = locale[:2].lower()
+            for index, rating in enumerate((*actions.RATINGS, *actions.BINARY)):
+                phrase = actions.RATING_LABELS[base][index]
+                with self.subTest(locale=locale, phrase=phrase):
+                    expected = ("rate", {"rating": rating})
+                    for language in (locale, "", "Auto"):
+                        self.assertEqual(actions.direct(phrase, False, language), expected)
+                    foreign = "it-IT" if base == "en" else "en-AU"
+                    self.assertIsNone(actions.direct(phrase, False, foreign))
+                    self.assertIsNone(actions.direct(phrase, False, "et-EE"))
+
+    def test_language_scopes_entire_commands(self):
+        for language, phrases in {
+            "en-GB": ("show answer", "undo", "search online", "ask AI", "red flag", "bury the card",
+                      "mark this card", "pause audio", "open browser", "scroll down", "turn on pass fail",
+                      "find a deck", "close assistant", "daily stats", "start studying", "replay audio"),
+            "it-CH": ("mostra la risposta", "annulla", "cerca on line", "chiedi a Claude", "bandiera rossa",
+                      "seppellisci la carta", "segna la carta", "metti in pausa l’audio", "per favore bene"),
+            "es-AR": ("mostrar respuesta", "deshacer", "busca en internet", "pregunta a la IA", "bandera roja"),
+            "fr-CA": ("afficher la réponse", "annuler", "cherche en ligne", "demande à Claude", "raté"),
+            "pt-PT": ("mostrar resposta", "desfazer", "pesquise online", "pergunte à IA", "bandeira verde"),
+            "de-CH": ("Antwort zeigen", "rückgängig", "online suchen", "KI fragen", "rote Flagge setzen"),
+            "hu-HU": ("válasz megjelenítése", "visszavonás", "keress online", "keress AI-val", "nehéz"),
+            "pl-PL": ("pokaż odpowiedź", "cofnij", "szukaj online", "zapytaj SI", "zakop tę fiszkę"),
+        }.items():
+            for phrase in phrases:
+                with self.subTest(language=language, phrase=phrase):
+                    action = actions.direct(phrase, False)
+                    self.assertIsNotNone(action)
+                    self.assertEqual(actions.direct(phrase, False, language), action)
+                    other = "it" if language.startswith("en") else "en"
+                    self.assertIsNone(actions.direct(phrase, False, other))
+        for phrase in ("mark it bene", "questa era good", "good per favore", "please bene",
+                       "add bandiera rossa", "flag rosso", "ask Claude about la risposta",
+                       "cerca online answer", "search con AI", "bury questa carta"):
+            with self.subTest(phrase=phrase):
+                self.assertIsNotNone(actions.direct(phrase, False))
+                for lang in ("en", "it"):
+                    self.assertIsNone(actions.direct(phrase, False, lang))
+        for lang in ("it", "fr"):
+            self.assertEqual(actions.direct("facile", False, lang), ("rate", {"rating": "easy"}))
+        self.assertIsNone(actions.direct("rate", False, "fr"))
+
+    def test_deck_shortcuts_use_speech_language(self):
+        for lang, yes, second in (
+            ("en-NZ", "yes", "second option"), ("it-IT", "sì", "seconda opzione"),
+            ("es-ES", "vale", "segunda opción"), ("fr-FR", "oui", "deuxième option"),
+            ("pt-BR", "sim", "segunda opção"), ("de-DE", "ja", "zweite Option"),
+            ("hu-HU", "igen", "második lehetőség"), ("pl-PL", "tak", "druga opcja"),
+        ):
+            with self.subTest(lang=lang):
+                for phrase, query in ((yes, "yes"), (second, "2"), ("2", "2")):
+                    self.assertEqual(actions.direct(phrase, True, lang), ("decks", {"query": query}))
+                    if phrase != "2":
+                        other = "it" if lang.startswith("en") else "en"
+                        self.assertIsNone(actions.direct(phrase, True, other))
+        self.assertIsNone(actions.direct("cancel", True, "it"))
+        self.assertIsNone(actions.direct("annulla", True, "en"))
+
+    def test_execution_rechecks_language_for_controller_calls(self):
+        self.h.config["language"] = "en-NZ"
+        self.run_action("decks", {"query": "Italian"})
+        self.assertEqual(self.run_action("decks", {"query": "yes"}, "sì")["status"], "failed")
+        self.assertFalse(self.h.studied)
+        mw.state = "review"
+        mw.reviewer.card = types.SimpleNamespace(id=1)
+        mw.reviewer.state = "answer"
+        for text in ("Bene", "Annulla", "Segna la carta", "Bandiera rossa", "Seppellisci la carta"):
+            event = self.run_action(*actions.direct(text, False), text)
+            self.assertEqual(event["status"], "failed")
+        mw.reviewer._answerCard.assert_not_called()
+        self.h.config["language"] = "it-CH"
+        self.h._prefs["passFail"] = True
+        self.assertIn("promossa, bocciata", self.run_action("rate", {"rating": "good"}, "Bene")["detail"])
+        self.run_action("rate", {"rating": "pass"}, "Promossa")
+        mw.reviewer._answerCard.assert_called_once_with(3)
+
     def test_direct_guards_questions_quotes_and_negations(self):
         self.assertIsNone(actions.direct("Good?", False))
         self.assertIsNone(actions.direct('"good"', False))
@@ -308,32 +515,38 @@ class VoiceActionsSafetyTest(unittest.TestCase):
     def test_flag_conditions_and_permissions(self):
         mw.state = "review"
         card = mw.reviewer.card = MagicMock()
-        card.user_flag.return_value = 1
-        set_flag = mw.reviewer.set_flag_on_current_card
-        set_flag.reset_mock()
-        self.assertEqual(self.run_action("get_flag")["detail"], "Red flag")
-        for index, color in enumerate(actions.FLAGS[1:], 1):
-            text = f"Flag this card {color}"
+        card.id = 42
+        fake_col = FakeUndoCollection(card)
+        fake_col._flag = 1
+        mw.col.undo_status.side_effect = fake_col.undo_status
+        with patch.object(
+            actions, "CollectionOp", side_effect=lambda parent, op: FakeCollectionOp(fake_col, parent, op)
+        ):
+            self.assertEqual(self.run_action("get_flag")["detail"], "Red flag")
+            for index, color in enumerate(actions.FLAGS[1:], 1):
+                fake_col._flag = 1
+                text = f"Flag this card {color}"
+                name, args = actions.direct(text, False)
+                self.assertEqual(self.run_action(name, args, text)["status"], "done")
+                if index == 1:
+                    self.assertEqual(fake_col._flag, 1)
+                    self.assertFalse(fake_col._stack)
+                else:
+                    self.assertEqual(fake_col._flag, index)
+                    fake_col._stack.clear()
+            text = "If it has a red flag, remove it"
             name, args = actions.direct(text, False)
-            self.assertEqual(self.run_action(name, args, text)["status"], "done")
-            if index == 1:
-                set_flag.assert_not_called()
-            else:
-                set_flag.assert_called_once_with(index)
-            set_flag.reset_mock()
-        text = "If it has a red flag, remove it"
-        name, args = actions.direct(text, False)
-        self.assertEqual(args, {"color": "none", "if_flag": "red"})
-        self.h.permissions["get_flag"] = False
-        self.assertEqual(self.run_action(name, args, text)["status"], "failed")
-        self.h.permissions["get_flag"] = True
-        self.assertEqual(self.run_action(name, {"color": "none"}, text)["status"], "failed")
-        card.user_flag.return_value = 4
-        self.assertIn("No change", self.run_action(name, args, text)["detail"])
-        set_flag.assert_not_called()
-        card.user_flag.return_value = 1
-        self.run_action(name, args, text)
-        set_flag.assert_called_once_with(0)
+            self.assertEqual(args, {"color": "none", "if_flag": "red"})
+            self.h.permissions["get_flag"] = False
+            self.assertEqual(self.run_action(name, args, text)["status"], "failed")
+            self.h.permissions["get_flag"] = True
+            self.assertEqual(self.run_action(name, {"color": "none"}, text)["status"], "failed")
+            fake_col._flag = 4
+            self.assertIn("No change", self.run_action(name, args, text)["detail"])
+            self.assertEqual(fake_col._flag, 4)
+            fake_col._flag = 1
+            self.run_action(name, args, text)
+            self.assertEqual(fake_col._flag, 0)
 
     def test_start_uses_the_visible_deck_overview(self):
         self.h.app.is_native.return_value = False
@@ -827,6 +1040,710 @@ class VoiceActionsSafetyTest(unittest.TestCase):
         ev = self.run_action("ask", {"provider": "Claude"}, "Ask Claude")
         self.assertEqual(ev["status"], "failed")
         self.h.app.lookup.assert_not_called()
+
+    def test_direct_english_variants_punctuation_and_casing(self):
+        cases = [
+            # Ratings
+            ("Good.", ("rate", {"rating": "good"})),
+            ("GOOD!", ("rate", {"rating": "good"})),
+            ("good,", ("rate", {"rating": "good"})),
+            ("Easy!", ("rate", {"rating": "easy"})),
+            ("EASY...", ("rate", {"rating": "easy"})),
+            ("Again.", ("rate", {"rating": "again"})),
+            ("AGAIN!", ("rate", {"rating": "again"})),
+            ("Hard;", ("rate", {"rating": "hard"})),
+            ("HARD —", ("rate", {"rating": "hard"})),
+            ("Pass.", ("rate", {"rating": "pass"})),
+            ("PASS!", ("rate", {"rating": "pass"})),
+            ("Fail,", ("rate", {"rating": "fail"})),
+            ("FAIL!", ("rate", {"rating": "fail"})),
+            ("Good, please!", ("rate", {"rating": "good"})),
+            # Show / Show answer / Show result(s)
+            ("show", ("show", {})),
+            ("Show.", ("show", {})),
+            ("SHOW!", ("show", {})),
+            ("show answer", ("show", {})),
+            ("Show, answer!", ("show", {})),
+            ("show result", ("show", {})),
+            ("Show the result.", ("show", {})),
+            ("show results", ("show", {})),
+            ("SHOW RESULTS!", ("show", {})),
+            ("Please, show results.", ("show", {})),
+            # Undo
+            ("undo", ("undo", {})),
+            ("Undo.", ("undo", {})),
+            ("UNDO!", ("undo", {})),
+            ("Please undo!", ("undo", {})),
+            # Search online
+            ("search online", ("search", {})),
+            ("Search online.", ("search", {})),
+            ("SEARCH ONLINE!", ("search", {})),
+            ("search online (question)", ("search", {"scope": "question"})),
+            ("Search Online, question.", ("search", {"scope": "question"})),
+            ("search online (answer)", ("search", {"scope": "answer"})),
+            ("SEARCH ONLINE — ANSWER!", ("search", {"scope": "answer"})),
+            ("search the question online.", ("search", {"scope": "question"})),
+            ("search the answer online!", ("search", {"scope": "answer"})),
+            ("Search selected text!", ("search", {"scope": "selection"})),
+            # Ask AI / Ask LLM / Search using|with AI|LLM|LM
+            ("ask AI", ("ask", {})),
+            ("Ask A.I.!", ("ask", {})),
+            ("Ask the A.I.", ("ask", {})),
+            ("ASK LLM.", ("ask", {})),
+            ("ask L.L.M.!", ("ask", {})),
+            ("ask LM", ("ask", {})),
+            ("search using LLM", ("ask", {})),
+            ("Search using L.L.M.!", ("ask", {})),
+            ("search with LM", ("ask", {})),
+            ("SEARCH WITH L.M.!", ("ask", {})),
+            ("Search using the L.M.", ("ask", {})),
+            ("search with AI", ("ask", {})),
+            ("Search with A.I.", ("ask", {})),
+            ("search using AI", ("ask", {})),
+            ("Search online using AI!", ("ask", {})),
+            ("Search online with LLM.", ("ask", {})),
+            ("Search this using LM", ("ask", {})),
+            ("Search with Google.", ("search", {})),
+            ("Ask Chat GPT about the answer only!", ("ask", {"provider": "ChatGPT", "scope": "answer"})),
+        ]
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(actions.direct(text, False), expected)
+
+    def test_direct_all_supported_languages(self):
+        cases = [
+            # Italian (it)
+            ("Di nuovo!", ("rate", {"rating": "again"})),
+            ("Difficile.", ("rate", {"rating": "hard"})),
+            ("Bene!", ("rate", {"rating": "good"})),
+            ("Buona.", ("rate", {"rating": "good"})),
+            ("Facile,", ("rate", {"rating": "easy"})),
+            ("Promossa!", ("rate", {"rating": "pass"})),
+            ("Bocciata.", ("rate", {"rating": "fail"})),
+            ("Non superato", ("rate", {"rating": "fail"})),
+            ("Mostra", ("show", {})),
+            ("Mostra la risposta!", ("show", {})),
+            ("Mostra il risultato.", ("show", {})),
+            ("Mostra i risultati!", ("show", {})),
+            ("Per favore, mostra la risposta.", ("show", {})),
+            ("Annulla", ("undo", {})),
+            ("Annulla l'ultima risposta!", ("undo", {})),
+            ("Cerca online!", ("search", {})),
+            ("Cerca on line", ("search", {})),
+            ("Cerca online (domanda)", ("search", {"scope": "question"})),
+            ("Cerca online risposta.", ("search", {"scope": "answer"})),
+            ("Cerca il testo selezionato", ("search", {"scope": "selection"})),
+            ("Chiedi all'AI", ("ask", {})),
+            ("Chiedi all'IA!", ("ask", {})),
+            ("Chiedi all'LLM.", ("ask", {})),
+            ("Cerca usando LLM", ("ask", {})),
+            ("Cerca con LM", ("ask", {})),
+            ("Cerca con AI", ("ask", {})),
+            ("Cerca usando l'IA!", ("ask", {})),
+            ("Chiedi a ChatGPT", ("ask", {"provider": "ChatGPT"})),
+            # Spanish (es)
+            ("¡Otra vez!", ("rate", {"rating": "again"})),
+            ("Difícil.", ("rate", {"rating": "hard"})),
+            ("facil", ("rate", {"rating": "easy"})),
+            ("Bien!", ("rate", {"rating": "good"})),
+            ("Acierto.", ("rate", {"rating": "pass"})),
+            ("Fallo!", ("rate", {"rating": "fail"})),
+            ("No aprobado", ("rate", {"rating": "fail"})),
+            ("Mostrar", ("show", {})),
+            ("Muestra la respuesta!", ("show", {})),
+            ("Mostrar resultado.", ("show", {})),
+            ("Muestra los resultados!", ("show", {})),
+            ("Deshacer", ("undo", {})),
+            ("Deshaz la última respuesta.", ("undo", {})),
+            ("Busca online!", ("search", {})),
+            ("Buscar en línea (pregunta)", ("search", {"scope": "question"})),
+            ("Busca en internet la respuesta.", ("search", {"scope": "answer"})),
+            ("Pregunta a la IA!", ("ask", {})),
+            ("Pregunta al LLM.", ("ask", {})),
+            ("Busca usando LLM", ("ask", {})),
+            ("Busca con LM", ("ask", {})),
+            ("Busca con IA!", ("ask", {})),
+            ("Buscar usando AI", ("ask", {})),
+            ("Pregunta a Claude", ("ask", {"provider": "Claude"})),
+            # French (fr)
+            ("À revoir!", ("rate", {"rating": "again"})),
+            ("a revoir", ("rate", {"rating": "again"})),
+            ("Difficile.", ("rate", {"rating": "hard"})),
+            ("Correct!", ("rate", {"rating": "good"})),
+            ("C'est facile.", ("rate", {"rating": "easy"})),
+            ("Réussite!", ("rate", {"rating": "pass"})),
+            ("Échec.", ("rate", {"rating": "fail"})),
+            ("Raté!", ("rate", {"rating": "fail"})),
+            ("C'est raté.", ("rate", {"rating": "fail"})),
+            ("Pas réussi", ("rate", {"rating": "fail"})),
+            ("Afficher", ("show", {})),
+            ("Affiche la réponse!", ("show", {})),
+            ("Montre le résultat.", ("show", {})),
+            ("Affiche les résultats!", ("show", {})),
+            ("S'il vous plaît, montre la réponse.", ("show", {})),
+            ("Annuler", ("undo", {})),
+            ("Annule la dernière réponse!", ("undo", {})),
+            ("Chercher en ligne!", ("search", {})),
+            ("Recherche en ligne (question)", ("search", {"scope": "question"})),
+            ("Cherche sur internet la réponse.", ("search", {"scope": "answer"})),
+            ("Demande à l'IA!", ("ask", {})),
+            ("Demande au LLM.", ("ask", {})),
+            ("Cherche en utilisant LLM", ("ask", {})),
+            ("Cherche avec LM", ("ask", {})),
+            ("Recherche avec l'IA!", ("ask", {})),
+            ("Demande à Claude", ("ask", {"provider": "Claude"})),
+            # Portuguese (pt)
+            ("Outra vez!", ("rate", {"rating": "again"})),
+            ("Difícil.", ("rate", {"rating": "hard"})),
+            ("Bom!", ("rate", {"rating": "good"})),
+            ("Fácil,", ("rate", {"rating": "easy"})),
+            ("Acerto!", ("rate", {"rating": "pass"})),
+            ("Erro.", ("rate", {"rating": "fail"})),
+            ("Não passou", ("rate", {"rating": "fail"})),
+            ("Mostrar", ("show", {})),
+            ("Mostra a resposta!", ("show", {})),
+            ("Mostre o resultado.", ("show", {})),
+            ("Mostrar resultados!", ("show", {})),
+            ("Desfazer", ("undo", {})),
+            ("Desfaz a última avaliação.", ("undo", {})),
+            ("Pesquisar online!", ("search", {})),
+            ("Pesquisa online (pergunta)", ("search", {"scope": "question"})),
+            ("Procure na internet a resposta.", ("search", {"scope": "answer"})),
+            ("Pergunte à IA!", ("ask", {})),
+            ("Perguntar ao LLM.", ("ask", {})),
+            ("Pesquise usando LLM", ("ask", {})),
+            ("Pesquisa com LM", ("ask", {})),
+            ("Busque com IA!", ("ask", {})),
+            ("Pesquisar usando AI", ("ask", {})),
+            ("Pergunte ao ChatGPT", ("ask", {"provider": "ChatGPT"})),
+            # German (de)
+            ("Nochmal!", ("rate", {"rating": "again"})),
+            ("Schwer.", ("rate", {"rating": "hard"})),
+            ("Gut!", ("rate", {"rating": "good"})),
+            ("Einfach,", ("rate", {"rating": "easy"})),
+            ("Bestanden!", ("rate", {"rating": "pass"})),
+            ("Nicht bestanden.", ("rate", {"rating": "fail"})),
+            ("Zeigen", ("show", {})),
+            ("Antwort zeigen!", ("show", {})),
+            ("Zeig mir das Ergebnis.", ("show", {})),
+            ("Ergebnisse anzeigen!", ("show", {})),
+            ("Lösung zeigen", ("show", {})),
+            ("Loesung zeigen", ("show", {})),
+            ("Bitte, zeig die Antwort.", ("show", {})),
+            ("Rückgängig!", ("undo", {})),
+            ("Rueckgaengig machen", ("undo", {})),
+            ("Letzte Antwort rückgängig machen.", ("undo", {})),
+            ("Online suchen!", ("search", {})),
+            ("Suche online (Frage)", ("search", {"scope": "question"})),
+            ("Suche im Internet nach der Antwort.", ("search", {"scope": "answer"})),
+            ("Online die Antwort suchen", ("search", {"scope": "answer"})),
+            ("Frag die KI!", ("ask", {})),
+            ("KI fragen", ("ask", {})),
+            ("Frag das LLM.", ("ask", {})),
+            ("Suche mit LLM", ("ask", {})),
+            ("Mit dem LM suchen!", ("ask", {})),
+            ("Suche mit KI", ("ask", {})),
+            ("Mit AI suchen", ("ask", {})),
+            ("Suche mit ChatGPT", ("ask", {"provider": "ChatGPT"})),
+            ("Mit KI nach der Antwort suchen", ("ask", {"scope": "answer"})),
+            # Hungarian (hu)
+            ("Újra!", ("rate", {"rating": "again"})),
+            ("ujra", ("rate", {"rating": "again"})),
+            ("Nehéz.", ("rate", {"rating": "hard"})),
+            ("Jó!", ("rate", {"rating": "good"})),
+            ("Ez jó.", ("rate", {"rating": "good"})),
+            ("Könnyű,", ("rate", {"rating": "easy"})),
+            ("konnyu", ("rate", {"rating": "easy"})),
+            ("Sikerült!", ("rate", {"rating": "pass"})),
+            ("Nem sikerült.", ("rate", {"rating": "fail"})),
+            ("Mutasd", ("show", {})),
+            ("Válasz megjelenítése", ("show", {})),
+            ("Mutasd a választ!", ("show", {})),
+            ("Mutasd az eredményt.", ("show", {})),
+            ("Mutasd az eredményeket!", ("show", {})),
+            ("Kérlek, mutasd a választ.", ("show", {})),
+            ("Visszavonás!", ("undo", {})),
+            ("Vond vissza az utolsó választ.", ("undo", {})),
+            ("Keress online!", ("search", {})),
+            ("Keress online (kérdés)", ("search", {"scope": "question"})),
+            ("Keresd az interneten a választ.", ("search", {"scope": "answer"})),
+            ("Kérdezd az AI-t!", ("ask", {})),
+            ("Kérdezd az A.I.-t!", ("ask", {})),
+            ("Kérdezd meg az LLM-et.", ("ask", {})),
+            ("Kérdezd a MI-t", ("ask", {})),
+            ("Keress LLM-mel", ("ask", {})),
+            ("Keress az L.L.M.-mel", ("ask", {})),
+            ("Keress LM-mel!", ("ask", {})),
+            ("Keress AI-val!", ("ask", {})),
+            ("Keress az AI segítségével.", ("ask", {})),
+            ("Keress a mesterséges intelligenciával", ("ask", {})),
+            ("AI-val keresés", ("ask", {})),
+            ("Kérdezd meg ChatGPT-t", ("ask", {"provider": "ChatGPT"})),
+            # Polish (pl)
+            ("Jeszcze raz!", ("rate", {"rating": "again"})),
+            ("Trudna.", ("rate", {"rating": "hard"})),
+            ("Trudne", ("rate", {"rating": "hard"})),
+            ("Dobra!", ("rate", {"rating": "good"})),
+            ("Dobrze", ("rate", {"rating": "good"})),
+            ("Łatwa,", ("rate", {"rating": "easy"})),
+            ("latwe", ("rate", {"rating": "easy"})),
+            ("Zaliczone!", ("rate", {"rating": "pass"})),
+            ("Niezaliczone.", ("rate", {"rating": "fail"})),
+            ("Nie zdane", ("rate", {"rating": "fail"})),
+            ("Pokaż", ("show", {})),
+            ("Pokaż odpowiedź!", ("show", {})),
+            ("pokaz odpowiedz", ("show", {})),
+            ("Pokaż wynik.", ("show", {})),
+            ("Pokaż wyniki!", ("show", {})),
+            ("Wyświetl wyniki", ("show", {})),
+            ("Proszę, pokaż odpowiedź.", ("show", {})),
+            ("Cofnij!", ("undo", {})),
+            ("Cofnij ostatnią odpowiedź.", ("undo", {})),
+            ("Szukaj online!", ("search", {})),
+            ("Wyszukaj online (pytanie)", ("search", {"scope": "question"})),
+            ("Szukaj w internecie odpowiedź.", ("search", {"scope": "answer"})),
+            ("Zapytaj AI!", ("ask", {})),
+            ("Zapytaj LLM.", ("ask", {})),
+            ("Zapytaj SI", ("ask", {})),
+            ("Szukaj za pomocą LLM", ("ask", {})),
+            ("Szukaj z LM!", ("ask", {})),
+            ("Wyszukaj przy użyciu AI", ("ask", {})),
+            ("Szukaj z AI!", ("ask", {})),
+            ("Szukaj z SI", ("ask", {})),
+            ("Zapytaj ChatGPT", ("ask", {"provider": "ChatGPT"})),
+        ]
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(actions.direct(text, False), expected)
+
+    def test_direct_multilingual_safety_and_deck_menu_precedence(self):
+        # Questions, quotes, negations, and unrelated phrases stay routed to the LLM.
+        for text in (
+            "Good?",
+            '"good"',
+            "Good morning",
+            "rate",
+            "rate it",
+            "Don't show answer",
+            "Show me why this is wrong",
+            "Search online for python decorators",
+            "Ask AI what a pointer is",
+            "Ask SI",
+            "find this",
+            "Search decks",
+            "Ask Claude and ChatGPT",
+            "Non bene",
+            "Nicht gut",
+            "Pas facile",
+            "Nem jó",
+            "Nie łatwa",
+            "Não bom",
+            "No bien",
+            "Cerca online la storia di Roma",
+            "Chiedi all'IA cos'è un puntatore",
+            "Mostrami perché la risposta è questa",
+            "Szukaj online informacji o Polsce",
+            "Pokaż?",
+            '"cofnij"',
+            "Vissza",
+        ):
+            with self.subTest(text=text):
+                self.assertIsNone(actions.direct(text, False))
+
+        # Deck menu confirmations and cancellations keep precedence when choosing=True.
+        for phrase in ("good", "bene", "gut", "dobrze"):
+            self.assertEqual(actions.direct(phrase, True), ("decks", {"query": "yes"}))
+        for phrase in ("annulla", "annuler", "cancelar", "abbrechen"):
+            self.assertEqual(actions.direct(phrase, True), ("decks", {"query": "no"}))
+        # Unambiguous study commands still bypass the LLM while a deck menu is open.
+        self.assertEqual(actions.direct("Search online", True), ("search", {}))
+        self.assertEqual(actions.direct("Ask AI", True), ("ask", {}))
+        self.assertEqual(actions.direct("Show answer", True), ("show", {}))
+        self.assertEqual(actions.direct("Undo", True), ("undo", {}))
+
+    def test_multilingual_direct_execution_for_rate_and_ask_answer(self):
+        mw.state = "review"
+        mw.reviewer.card = types.SimpleNamespace(id=7)
+        mw.reviewer.state = "answer"
+        ev = self.run_action(*actions.direct("Łatwa!", False), "Łatwa!")
+        self.assertEqual(ev["tool"], "rate")
+        self.assertEqual(mw.reviewer._answerCard.call_args.args, (4,))
+
+        self.h._prefs["passFail"] = True
+        ev = self.run_action(*actions.direct("Bestanden!", False), "Bestanden!")
+        self.assertEqual(ev["tool"], "rate")
+        self.assertEqual(mw.reviewer._answerCard.call_args.args, (3,))
+        ev = self.run_action(*actions.direct("Nem sikerült.", False), "Nem sikerült.")
+        self.assertEqual(ev["tool"], "rate")
+        self.assertEqual(mw.reviewer._answerCard.call_args.args, (1,))
+
+        # Explicit multilingual answer request before reveal succeeds without LLM.
+        mw.reviewer.state = "question"
+        for phrase in (
+            "Chiedi all'IA sulla risposta",
+            "Zapytaj AI o odpowiedź",
+            "Frag die KI nach der Antwort",
+        ):
+            with self.subTest(phrase=phrase):
+                self.h.app.lookup.reset_mock()
+                name, args = actions.direct(phrase, False)
+                ev = self.run_action(name, args, phrase)
+                self.assertEqual(ev["status"], "done")
+                self.assertEqual(self.h.app.lookup.call_args.kwargs["scope"], "answer")
+
+        # Explicit search online (answer) fails locally without contacting LLM.
+        self.h.app.lookup.reset_mock()
+        name, args = actions.direct("search online (answer)", False)
+        ev = self.run_action(name, args, "search online (answer)")
+        self.assertEqual(ev["status"], "failed")
+        self.assertIn("Search the question or select visible text.", ev["detail"])
+        self.h.app.lookup.assert_not_called()
+
+    def test_flag_add_remove_toggle_all_colors_and_feedback(self):
+        mw.state = "review"
+        card = mw.reviewer.card = MagicMock()
+        card.id = 99
+        fake_col = FakeUndoCollection(card)
+        mw.col.undo_status.side_effect = fake_col.undo_status
+
+        with patch.object(
+            actions, "CollectionOp", side_effect=lambda parent, op: FakeCollectionOp(fake_col, parent, op)
+        ):
+            for index, color in enumerate(actions.FLAGS[1:], 1):
+                with self.subTest(color=color):
+                    self.assertEqual(actions.direct(f"Flag {color}!", False), ("set_flag", {"color": color}))
+                    self.assertEqual(actions.direct(f"ADD {color.upper()} FLAG.", False), ("set_flag", {"color": color}))
+                    self.assertEqual(
+                        actions.direct(f"Remove {color} flag.", False),
+                        ("set_flag", {"color": "none", "if_flag": color}),
+                    )
+                    self.assertEqual(
+                        actions.direct(f"Toggle {color} flag!", False),
+                        ("set_flag", {"color": color, "mode": "toggle"}),
+                    )
+
+                    # Already has the requested flag color -> no change, message displayed.
+                    fake_col._stack.clear()
+                    fake_col._flag = index
+                    ev = self.run_action(*actions.direct(f"add {color} flag", False), f"add {color} flag")
+                    self.assertEqual(ev["status"], "done")
+                    self.assertIn(f"Already has a {color} flag", ev["detail"])
+                    self.assertFalse(ev.get("canUndo"))
+                    self.assertFalse(fake_col._stack)
+
+                    # Remove when matching -> removed and revertible.
+                    ev = self.run_action(*actions.direct(f"remove {color} flag", False), f"remove {color} flag")
+                    self.assertEqual(ev["status"], "done")
+                    self.assertIn("removed", ev["detail"])
+                    self.assertTrue(ev["canUndo"])
+                    self.assertEqual(fake_col._flag, 0)
+
+                    # Remove when no flag is set -> displays already removed.
+                    fake_col._stack.clear()
+                    fake_col._flag = 0
+                    ev = self.run_action(*actions.direct(f"remove {color} flag", False), f"remove {color} flag")
+                    self.assertEqual(ev["status"], "done")
+                    self.assertIn("already removed", ev["detail"])
+                    self.assertFalse(ev.get("canUndo"))
+                    self.assertFalse(fake_col._stack)
+
+                    # Remove when a different flag color is set -> preserves it and explains.
+                    other = 1 if index != 1 else 4
+                    other_name = actions.FLAGS[other]
+                    fake_col._flag = other
+                    ev = self.run_action(*actions.direct(f"remove {color} flag", False), f"remove {color} flag")
+                    self.assertEqual(ev["status"], "done")
+                    self.assertIn(f"No {color} flag", ev["detail"])
+                    self.assertIn("No change", ev["detail"])
+                    self.assertEqual(fake_col._flag, other)
+                    self.assertFalse(fake_col._stack)
+
+                    # Toggle off when matching, toggle on when absent, switch when different.
+                    fake_col._flag = index
+                    ev = self.run_action(*actions.direct(f"toggle {color} flag", False), f"toggle {color} flag")
+                    self.assertIn("removed", ev["detail"])
+                    self.assertEqual(fake_col._flag, 0)
+                    self.assertTrue(ev["canUndo"])
+
+                    fake_col._flag = 0
+                    ev = self.run_action(*actions.direct(f"toggle {color} flag", False), f"toggle {color} flag")
+                    self.assertEqual(ev["detail"], f"{color.title()} flag.")
+                    self.assertEqual(fake_col._flag, index)
+                    self.assertTrue(ev["canUndo"])
+
+                    fake_col._flag = other
+                    ev = self.run_action(*actions.direct(f"toggle {color} flag", False), f"toggle {color} flag")
+                    self.assertIn(f"replaced {other_name} flag", ev["detail"])
+                    self.assertEqual(fake_col._flag, index)
+                    self.assertTrue(ev["canUndo"])
+
+            # Bare "remove the flag", "remove flags", and "unflag" when already removed display that cleanly.
+            for phrase in ("Remove the flag", "Remove flags", "Unflag"):
+                fake_col._stack.clear()
+                fake_col._flag = 0
+                ev = self.run_action(*actions.direct(phrase, False), phrase)
+                self.assertIn("already removed", ev["detail"])
+                self.assertFalse(fake_col._stack)
+
+    def test_unflag_remove_flags_and_revert_from_popup_and_history(self):
+        import json
+        import sqlite3
+
+        for phrase in (
+            "unflag",
+            "UNFLAG!",
+            "unflag this flashcard",
+            "unflag these flashcards",
+            "remove flag",
+            "remove flags",
+            "Remove the flags!",
+            "remove all flags",
+            "clear flags",
+            "delete flags",
+            "togli bandiera",
+            "rimuovi le bandiere",
+            "quita las banderas",
+            "supprime les drapeaux",
+            "remove as bandeiras",
+            "flagge entfernen",
+            "flaggen entfernen",
+            "töröld a zászlókat",
+            "usuń flagi",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertEqual(actions.direct(phrase, False), ("set_flag", {"color": "none"}))
+
+        mw.state = "review"
+        card = mw.reviewer.card = MagicMock()
+        card.id = 77
+        fake_col = FakeUndoCollection(card)
+        mw.col.undo_status.side_effect = fake_col.undo_status
+
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE events(id INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT, data TEXT)")
+
+        class FakeStore:
+            def __init__(self, conn):
+                self.db = conn
+
+            def log(self, session, event):
+                if "id" not in event:
+                    event["id"] = self.db.execute(
+                        "INSERT INTO events(session,data) VALUES(?, '')", (session,)
+                    ).lastrowid
+                self.db.execute("UPDATE events SET data=? WHERE id=?", (json.dumps(event), event["id"]))
+                self.db.commit()
+
+        store = FakeStore(db)
+        self.h.store = store
+        self.h.session = "s1"
+        self.h.panel.calls = types.SimpleNamespace(entries=[])
+        self.h.panel.trace = types.SimpleNamespace(entries=[])
+        self.h.panel.refresh = MagicMock()
+
+        orig_record = self.h.record
+
+        def persist(event):
+            store.log("s1", event)
+            orig_record(event)
+
+        self.h.record = persist
+        orig_finish = self.h.finish
+
+        def finish_and_persist(entry, detail="", *, failed=False, read=False, display=False):
+            orig_finish(entry, detail, failed=failed, read=read, display=display)
+            store.log("s1", entry)
+
+        self.h.finish = finish_and_persist
+
+        with patch.object(
+            actions, "CollectionOp", side_effect=lambda parent, op: FakeCollectionOp(fake_col, parent, op)
+        ):
+            # 1. Flag red (step 1), then flag blue (step 2).
+            first_ev = self.run_action(*actions.direct("flag red", False), "flag red")
+            store.log("s1", first_ev)
+            self.h.panel.calls.entries.append(first_ev)
+            self.h.panel.trace.entries.append(first_ev)
+            self.assertEqual(fake_col._flag, 1)
+            self.assertTrue(first_ev["canUndo"])
+
+            second_ev = self.run_action(*actions.direct("flag blue", False), "flag blue")
+            store.log("s1", second_ev)
+            self.h.panel.calls.entries.append(second_ev)
+            self.h.panel.trace.entries.append(second_ev)
+            self.assertEqual(fake_col._flag, 4)
+            self.assertTrue(second_ev["canUndo"])
+
+            # 2. Reverting older "red" flag fails with a clear error because "blue" is newer.
+            errors = []
+            self.h.revert_flag_event(first_ev["id"], on_error=errors.append)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("more recent action", errors[0])
+            self.assertEqual(fake_col._flag, 4)
+            self.assertTrue(first_ev["canUndo"])
+
+            # 3. Reverting "blue" flag from History (even with settings open / popup closed) succeeds.
+            self.h.active = False
+            self.h.app.settings_open = True
+            done_events = []
+            self.h.revert_flag_event(second_ev["id"], on_done=done_events.append, on_error=errors.append)
+            self.assertEqual(len(done_events), 1)
+            self.assertEqual(fake_col._flag, 1)
+            self.assertEqual(second_ev["status"], "undone")
+            self.assertFalse(second_ev["canUndo"])
+            self.assertIn("Reverted to red flag", second_ev["detail"])
+            # Persisted in SQLite too.
+            saved_second = json.loads(db.execute("SELECT data FROM events WHERE id=?", (second_ev["id"],)).fetchone()[0])
+            self.assertEqual(saved_second["status"], "undone")
+            self.assertFalse(saved_second["canUndo"])
+
+            # 4. Now reverting "red" flag from the popup succeeds too.
+            self.h.active = True
+            self.h.app.settings_open = False
+            self.h.revert_flag_event(first_ev["id"], live_entry=first_ev)
+            self.assertEqual(fake_col._flag, 0)
+            self.assertEqual(first_ev["status"], "undone")
+            self.assertFalse(first_ev["canUndo"])
+            self.assertIn("Reverted to no flag", first_ev["detail"])
+
+            # 5. Re-reverting an already-reverted flag reports an error cleanly.
+            re_errors = []
+            self.h.revert_flag_event(first_ev["id"], on_error=re_errors.append)
+            self.assertIn("already been reverted", re_errors[0])
+
+            # 6. Disabled undo permission reports an error cleanly.
+            third_ev = self.run_action(*actions.direct("add green flag", False), "add green flag")
+            store.log("s1", third_ev)
+            fake_col.push_other_action()
+            self.h.permissions["undo"] = False
+            perm_errors = []
+            self.h.revert_flag_event(third_ev["id"], on_error=perm_errors.append)
+            self.assertIn("Enable Voice control and undo", perm_errors[0])
+            self.h.permissions["undo"] = True
+
+            # 7. Newer non-flag action blocks reverting green flag and reports error.
+            newer_errors = []
+            self.h.revert_flag_event(third_ev["id"], on_error=newer_errors.append)
+            self.assertIn("more recent action", newer_errors[0])
+
+            # 8. Malformed event IDs fail gracefully.
+            bad_errors = []
+            self.h.revert_flag_event(True, on_error=bad_errors.append)
+            self.h.revert_flag_event("not-an-id", on_error=bad_errors.append)
+            self.assertEqual(len(bad_errors), 2)
+        db.close()
+
+    def test_bury_mark_and_multilingual_flag_commands(self):
+        english_cases = [
+            ("bury flashcard", ("bury_card", {})),
+            ("Bury flashcards!", ("bury_card", {})),
+            ("bury this flashcard", ("bury_card", {})),
+            ("bury this flashcards", ("bury_card", {})),
+            ("bury these flashcards", ("bury_card", {})),
+            ("mark flashcard", ("mark_card", {"action": "mark"})),
+            ("Mark flashcards.", ("mark_card", {"action": "mark"})),
+            ("mark this flashcard", ("mark_card", {"action": "mark"})),
+            ("mark this flashcards", ("mark_card", {"action": "mark"})),
+            ("MARK THESE FLASHCARDS!", ("mark_card", {"action": "mark"})),
+            ("unmark flashcards", ("mark_card", {"action": "unmark"})),
+            ("unmark this flashcards", ("mark_card", {"action": "unmark"})),
+            ("unmark these flashcards", ("mark_card", {"action": "unmark"})),
+            ("Mark it good", ("rate", {"rating": "good"})),
+            ("Show the flag", ("get_flag", {})),
+        ]
+        multilingual_cases = [
+            # Italian (it)
+            ("Metti bandiera rossa!", ("set_flag", {"color": "red"})),
+            ("Aggiungi una bandiera turchese", ("set_flag", {"color": "turquoise"})),
+            ("Bandiera arancione", ("set_flag", {"color": "orange"})),
+            ("Rimuovi la bandiera verde.", ("set_flag", {"color": "none", "if_flag": "green"})),
+            ("Cambia bandiera blu!", ("set_flag", {"color": "blue", "mode": "toggle"})),
+            ("Seppellisci questa carta", ("bury_card", {})),
+            ("Seppellisci queste carte!", ("bury_card", {})),
+            ("Seppellisci questa carte", ("bury_card", {})),
+            ("Segna questa carta", ("mark_card", {"action": "mark"})),
+            ("Contrassegna queste flashcard!", ("mark_card", {"action": "mark"})),
+            ("Smarca la carta", ("mark_card", {"action": "unmark"})),
+            # Spanish (es)
+            ("Pon bandera roja!", ("set_flag", {"color": "red"})),
+            ("Agrega una bandera morada", ("set_flag", {"color": "purple"})),
+            ("Quita la bandera naranja.", ("set_flag", {"color": "none", "if_flag": "orange"})),
+            ("Alterna la bandera rosa!", ("set_flag", {"color": "pink", "mode": "toggle"})),
+            ("Entierra esta tarjeta", ("bury_card", {})),
+            ("Enterrar las tarjetas!", ("bury_card", {})),
+            ("Marca esta tarjetas", ("mark_card", {"action": "mark"})),
+            ("Marca estas tarjetas!", ("mark_card", {"action": "mark"})),
+            ("Desmarca la tarjeta", ("mark_card", {"action": "unmark"})),
+            # French (fr)
+            ("Ajoute un drapeau bleu!", ("set_flag", {"color": "blue"})),
+            ("Mets un drapeau vert", ("set_flag", {"color": "green"})),
+            ("Supprime le drapeau rouge.", ("set_flag", {"color": "none", "if_flag": "red"})),
+            ("Bascule le drapeau violet!", ("set_flag", {"color": "purple", "mode": "toggle"})),
+            ("Enfouis cette carte", ("bury_card", {})),
+            ("Enfouis ces cartes!", ("bury_card", {})),
+            ("Marque cette cartes", ("mark_card", {"action": "mark"})),
+            ("Marque ces cartes!", ("mark_card", {"action": "mark"})),
+            ("Démarque la carte", ("mark_card", {"action": "unmark"})),
+            # Portuguese (pt)
+            ("Adiciona uma bandeira turquesa!", ("set_flag", {"color": "turquoise"})),
+            ("Coloca bandeira rosa", ("set_flag", {"color": "pink"})),
+            ("Remove a bandeira roxa.", ("set_flag", {"color": "none", "if_flag": "purple"})),
+            ("Alterna a bandeira verde!", ("set_flag", {"color": "green", "mode": "toggle"})),
+            ("Enterra este cartão", ("bury_card", {})),
+            ("Enterrar os cartões!", ("bury_card", {})),
+            ("Marca este cartões", ("mark_card", {"action": "mark"})),
+            ("Marque estas cartas!", ("mark_card", {"action": "mark"})),
+            ("Desmarca o cartão", ("mark_card", {"action": "unmark"})),
+            # German (de)
+            ("Füge eine rote Flagge hinzu!", ("set_flag", {"color": "red"})),
+            ("Grüne Flagge setzen", ("set_flag", {"color": "green"})),
+            ("Entferne die blaue Flagge.", ("set_flag", {"color": "none", "if_flag": "blue"})),
+            ("Schalte die türkise Flagge um!", ("set_flag", {"color": "turquoise", "mode": "toggle"})),
+            ("Stelle diese Karte zurück", ("bury_card", {})),
+            ("Karten zurückstellen!", ("bury_card", {})),
+            ("Markiere diese Lernkarte", ("mark_card", {"action": "mark"})),
+            ("Markiere diese Flashcards!", ("mark_card", {"action": "mark"})),
+            ("Entmarkiere die Karte", ("mark_card", {"action": "unmark"})),
+            # Hungarian (hu)
+            ("Adj egy piros zászlót!", ("set_flag", {"color": "red"})),
+            ("Add hozzá a lila zászlót", ("set_flag", {"color": "purple"})),
+            ("Töröld a narancssárga zászlót.", ("set_flag", {"color": "none", "if_flag": "orange"})),
+            ("Kapcsold át a kék zászlót!", ("set_flag", {"color": "blue", "mode": "toggle"})),
+            ("Temesd el ezt a kártyát", ("bury_card", {})),
+            ("Temesd el ezeket a kártyákat!", ("bury_card", {})),
+            ("Jelöld meg ezt a kártyát", ("mark_card", {"action": "mark"})),
+            ("Ezeket a kártyákat jelöld meg!", ("mark_card", {"action": "mark"})),
+            ("Vedd le a jelölést a kártyáról", ("mark_card", {"action": "unmark"})),
+            # Polish (pl)
+            ("Dodaj czerwoną flagę!", ("set_flag", {"color": "red"})),
+            ("Ustaw niebieską flagę", ("set_flag", {"color": "blue"})),
+            ("Usuń różową flagę.", ("set_flag", {"color": "none", "if_flag": "pink"})),
+            ("Przełącz fioletową flagę!", ("set_flag", {"color": "purple", "mode": "toggle"})),
+            ("Zakop tę fiszkę", ("bury_card", {})),
+            ("Zakop te fiszki!", ("bury_card", {})),
+            ("Oznacz tę kartę", ("mark_card", {"action": "mark"})),
+            ("Oznacz ta karty", ("mark_card", {"action": "mark"})),
+            ("Zaznacz te fiszki!", ("mark_card", {"action": "mark"})),
+            ("Odznacz tę fiszkę", ("mark_card", {"action": "unmark"})),
+        ]
+        for text, expected in (*english_cases, *multilingual_cases):
+            with self.subTest(text=text):
+                self.assertEqual(actions.direct(text, False), expected)
+
+        # Safety guards: questions, quotes, negations, and incomplete German verb stay unexecuted.
+        for text in (
+            "Flag red?",
+            '"flag red"',
+            "Don't flag red",
+            "Remove red flag?",
+            '"toggle red flag"',
+            "Don't bury flashcards",
+            "Mark flashcards?",
+            "Stelle diese Karte",
+            "Cerca bandiera rossa",
+        ):
+            with self.subTest(text=text):
+                self.assertIsNone(actions.direct(text, False))
 
 
 if __name__ == "__main__":

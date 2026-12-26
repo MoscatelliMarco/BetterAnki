@@ -1,10 +1,12 @@
 """Protocol and persistence checks, independent of Qt and real accounts."""
 
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import types
 import unittest
 from unittest.mock import patch, MagicMock
@@ -12,7 +14,7 @@ from unittest.mock import patch, MagicMock
 voice = types.ModuleType("voice")
 voice.__path__ = [str(Path(__file__).resolve().parents[1] / "betteranki" / "voice")]
 sys.modules["voice"] = voice
-from voice import providers as api, runtime, store  # noqa: E402
+from voice import providers as api, runtime, store, study_stats  # noqa: E402
 
 
 class Providers(unittest.TestCase):
@@ -33,11 +35,13 @@ class Providers(unittest.TestCase):
                 ("pause_audio", {}),
                 ("get_flag", {}),
                 ("set_flag", {"color": "none", "if_flag": "blue"}),
+                ("set_flag", {"color": "red", "mode": "toggle"}),
                 ("mark_card", {"action": "mark"}),
                 ("bury_card", {"if_flag": "flagged"}),
                 ("get_settings", {"name": "passFail"}),
                 ("update_settings", {"name": "passFail", "value": "true"}),
                 ("stats", {}),
+                ("stats", {"metric": "ratings", "start": "2026-03-01", "end": "2026-03-14", "group_by": "week"}),
                 ("undo", {}),
             ]:
                 with (
@@ -94,6 +98,35 @@ class Providers(unittest.TestCase):
                         [x["content"] for x in payload["messages"] if x["role"] == "user"], ["command"]
                     )
 
+    def test_stats_dates_and_style(self):
+        from datetime import date
+        day = date(2026, 1, 1)
+        for text, first, last in (
+            ("What were my ratings last week?", "2025-12-22", "2025-12-28"),
+            ("My answer ratings for the previous three weeks", "2025-12-08", "2025-12-28"),
+            ("What was my recall over the last 7 days?", "2025-12-26", "2026-01-01"),
+            ("How many reviews on December 4th, 2025?", "2025-12-04", "2025-12-04"),
+            ("How many reviews on 4 December 2025?", "2025-12-04", "2025-12-04"),
+            ("Show my hourly breakdown yesterday", "2025-12-31", "2025-12-31"),
+            ("How many reviews today?", "2026-01-01", "2026-01-01"),
+        ):
+            args = study_stats.spoken_query(text, day)
+            self.assertEqual(tuple(map(str, study_stats.dates(day, args))), (first, last), text)
+        self.assertEqual(study_stats.spoken_query("What are my next reviews?", day)["metric"], "forecast")
+        self.assertIsNone(study_stats.spoken_query("What is the weather forecast?", day))
+        self.assertIsNone(study_stats.spoken_query("Open my review deck", day))
+        for args in ({"start": "2025-02-29"}, {"start": "2026-01-02", "end": "2025-12-01"}):
+            with self.assertRaises(ValueError):
+                study_stats.dates(day, args)
+        state = dict(local_date=str(day), study_day="2025-12-31", stats_result="13 reviews")
+        with patch.object(api, "request", return_value={"choices": [{"message": {"content": "13 reviews."}}]}) as request:
+            api.control("OpenAI", api.CONTROLLERS["OpenAI"], "key", "model", "My reviews?", state, [])
+            payload = request.call_args.kwargs["json"]
+            self.assertNotIn("tools", payload)
+            prompt = payload["messages"][0]["content"]
+            for phrase in ("2026-01-01", "2025-12-31", "13 reviews", "without Markdown", "read aloud"):
+                self.assertIn(phrase, prompt)
+
     def test_models(self):
         for provider, base in api.CONTROLLERS.items():
             if provider == "Local":
@@ -126,6 +159,49 @@ class Providers(unittest.TestCase):
             http.return_value.status_code = 401
             with self.assertRaisesRegex(ValueError, "denied access"):
                 api.speech_models("Deepgram", "", "bad")
+
+    def test_speech_vocabulary_languages(self):
+        removed = {"forget about the deck", "add page", "browse page", "stats page",
+                   "settings page", "overview", "voice assistant"}
+        self.assertTrue(removed.isdisjoint(api.vocabulary()))
+        auto = api.vocabulary()
+        self.assertEqual(auto, api.vocabulary(language="Auto"))
+        self.assertTrue({"good", "bene", "bien", "correct", "bom", "gut", "jó", "dobra"}.issubset(auto))
+        self.assertNotIn("good", api.vocabulary(language="et-EE"))
+        self.assertIn("Bocconi", api.speech_prompt(("Bocconi",)))
+        for language, phrase in [
+            ("en-US", "open the deck"), ("it-IT", "apri il mazzo"), ("fr-CA", "ouvre le paquet"),
+            ("de-DE", "öffne den Stapel"), ("es-ES", "abre el mazo"), ("pt-BR", "abra o baralho"),
+            ("hu-HU", "nyisd meg a paklit"), ("pl-PL", "otwórz talię"),
+        ]:
+            with self.subTest(language=language):
+                hints = api.vocabulary(("Bocconi", "BOCCONI"), language=language)
+                self.assertEqual(len(hints), 52)
+                self.assertIn(phrase, hints)
+                if language != "en-US":
+                    self.assertNotIn("open the deck", hints)
+                prompt = api.speech_prompt(("Bocconi", "x" * 700), language=language)
+                self.assertEqual(prompt, ", ".join(hints) + ".")
+                self.assertLessEqual(len(prompt), 700)
+
+    def test_cloud_speech_language(self):
+        for provider, model in [("Deepgram", "nova-3"), ("Google Cloud", "latest_short"),
+                                ("OpenAI", "whisper-1"), ("Custom", "whisper-1")]:
+            with self.subTest(provider=provider), patch.object(api, "request") as request:
+                result = {"alternatives": [{"transcript": "ciao"}]}
+                request.return_value = {"results": {"channels": [result]}} if provider == "Deepgram" else {
+                    "results": [result], "text": "ciao"
+                }
+                api.transcribe(provider, "https://example.org", "token", model, "it-IT", b"wav")
+                args = request.call_args.kwargs
+                if provider == "Deepgram":
+                    terms = [v for k, v in args["params"] if k == "keyterm"]
+                elif provider == "Google Cloud":
+                    terms = args["json"]["config"]["speechContexts"][0]["phrases"]
+                else:
+                    terms = args["data"]["prompt"]
+                self.assertIn("apri il mazzo", terms)
+                self.assertNotIn("open the deck", terms)
 
     def test_speech(self):
         for provider, model in (
@@ -400,6 +476,22 @@ class Local(unittest.TestCase):
                 a.db.close()
                 b.db.close()
 
+    def test_speech_language(self):
+        with tempfile.TemporaryDirectory() as folder:
+            settings = store.Store(folder)
+            try:
+                for raw, expected in [
+                    ("EN.us.", "en-US"), (" it_IT ", "it-IT"), ("ZH—hANT.tw", "zh-Hant-TW"),
+                    ("FR!", "fr"), ("en / GB", "en-GB"), ("", ""), (" Auto ", ""), ("AUTO", ""),
+                ]:
+                    settings.change("language", raw)
+                    self.assertEqual(settings.config["language"], expected)
+                for invalid in ("...", "english", "e-US", "123"):
+                    with self.assertRaises(ValueError):
+                        settings.change("language", invalid)
+            finally:
+                settings.db.close()
+
     def test_catalog(self):
         with tempfile.TemporaryDirectory() as folder:
             rt = runtime.Runtime(folder)
@@ -435,6 +527,32 @@ class Local(unittest.TestCase):
             self.assertFalse(target.with_suffix(".part").exists())
             with self.assertRaises(ValueError):
                 rt.remove("mac")
+
+    def test_local_transcription_vocabulary(self):
+        terms = ("Bocconi",)
+        with tempfile.TemporaryDirectory() as folder:
+            rt = runtime.Runtime(folder)
+            with patch.object(rt, "available", return_value=True), patch.object(runtime.subprocess, "Popen") as start:
+                worker = start.return_value
+                worker.poll.return_value = None
+                worker.stdout.readline.side_effect = [b"ready\n", b'"hello"\n', b'"again"\n', b"ready\n", b'"hello"\n']
+                phases = []
+                def recognize(model):
+                    return rt.transcribe(model, "pl-PL", b"wav", terms, on_loading=phases.append)
+                self.assertEqual(recognize("base"), "hello")
+                self.assertEqual(recognize("base"), "again")
+                self.assertEqual(phases, [True, False, False])
+                self.assertEqual(start.call_args.args[0][-1], api.speech_prompt(terms, language="pl-PL"))
+                with patch.object(rt, "fluid_command", return_value=["worker"]):
+                    self.assertEqual(recognize("parakeet-ultra"), "hello")
+                    self.assertEqual(phases, [True, False, False, True, False])
+                    payload = json.loads(worker.stdin.write.call_args.args[0])
+                    self.assertIn("otwórz talię", payload["terms"])
+                    self.assertIn("Bocconi", payload["terms"])
+            with patch.object(runtime, "MAC", True), patch.object(runtime, "execute") as run:
+                rt.transcribe("mac", "pl-PL", b"wav", terms)
+                self.assertIn("otwórz talię", run.call_args.args[0])
+                self.assertIn("Bocconi", run.call_args.args[0])
 
     def test_fluid_model_lifecycle(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -480,6 +598,98 @@ class Local(unittest.TestCase):
                 catalog = rt.catalog()
                 for name in expected:
                     self.assertNotIn(name, catalog)
+
+    def test_parallel_whisper_setup_and_stop(self):
+        with tempfile.TemporaryDirectory() as folder:
+            rt = runtime.Runtime(folder)
+            job = runtime.Install()
+            both_downloading = threading.Barrier(2, timeout=5)
+
+            def transfer(item, path, progress, cancelled):
+                path.write_bytes(b"partial")
+                both_downloading.wait()
+                if item is runtime.MODELS["base"]:
+                    job.stop()
+                    # The last chunk arrived before cancellation was noticed.
+                    return
+                path.write_bytes(b"complete")
+
+            with (
+                patch.object(rt, "program", return_value=Path(folder) / "uv"),
+                patch.object(rt, "prepare_whisper") as setup,
+                patch.object(runtime, "download", transfer),
+                ThreadPoolExecutor(2) as pool,
+            ):
+                first = pool.submit(rt.install, "base", lambda _: None, job)
+                second = pool.submit(rt.install, "small", lambda _: None)
+                first.result(timeout=6)
+                second.result(timeout=6)
+            setup.assert_called_once()
+            self.assertFalse(rt.file("base").exists())
+            self.assertFalse(rt.file("base").with_suffix(".part").exists())
+            self.assertEqual(rt.file("small").read_bytes(), b"complete")
+
+    def test_stop_during_shared_setup_and_while_waiting(self):
+        with tempfile.TemporaryDirectory() as folder:
+            rt = runtime.Runtime(folder)
+            part = rt.file("lfm").with_suffix(".part")
+            for waiting in (False, True):
+                job = runtime.Install()
+                part.write_bytes(b"previous")
+                if waiting:
+                    rt.setup_locks["llama"].acquire()
+
+                def stop_setup(item, path, progress, cancelled):
+                    path.write_bytes(b"archive")
+                    job.stop()
+                    runtime.check_download(cancelled)
+
+                with patch.object(runtime, "download", stop_setup), patch.object(runtime, "ARCH", "arm64"):
+                    rt.install("lfm", lambda _: job.stop() if waiting else None, job)
+                self.assertEqual(list(rt.path.iterdir()), [])
+                if waiting:
+                    rt.setup_locks["llama"].release()
+
+    def test_stop_core_ml_reaps_worker_and_removes_only_its_directory(self):
+        with tempfile.TemporaryDirectory() as folder:
+            rt = runtime.Runtime(folder)
+            job = runtime.Install()
+            other = rt.fluid_directory("cohere-2")
+            other.mkdir(parents=True)
+            (other / ".installed").touch()
+            target = rt.fluid_directory("cohere-2-nano")
+
+            def pending(timeout):
+                (target / "weights").mkdir()
+                (target / "weights" / "data").write_bytes(b"partial")
+                job.stop()
+                raise runtime.subprocess.TimeoutExpired("worker", timeout)
+
+            with patch.object(rt, "fluid_command", return_value=["worker"]), patch.object(runtime.subprocess, "Popen") as start:
+                process = start.return_value.__enter__.return_value
+                process.poll.return_value = None
+                process.communicate.side_effect = pending
+                rt.install("cohere-2-nano", lambda _: None, job)
+                process.kill.assert_called_once()
+                start.return_value.__exit__.assert_called_once()
+            self.assertFalse(target.exists())
+            self.assertTrue((other / ".installed").is_file())
+
+    def test_interruption_preserves_partial_until_explicit_stop(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(runtime.requests, "get") as get:
+            rt = runtime.Runtime(folder)
+            part = rt.file("lfm").with_suffix(".part")
+            part.write_bytes(b"previous")
+            get.side_effect = runtime.requests.ConnectionError()
+            with patch.object(rt, "program", return_value=True):
+                with self.assertRaisesRegex(ValueError, "resume"):
+                    rt.install("lfm", lambda _: None)
+                self.assertEqual(part.read_bytes(), b"previous")
+                job = runtime.Install()
+                job.stop()
+                rt.install("lfm", lambda _: None, job)
+            self.assertFalse(part.exists())
+            get.assert_called_once()
 
     def test_resume_and_verify(self):
         item = dict(url="https://example.org", sha=hashlib.sha256(b"abcdef").hexdigest(), size=6)
