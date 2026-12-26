@@ -285,8 +285,10 @@ def toughest_cards(col, cache=None):
     if "toughest" in saved:
         return saved["toughest"]
     # Rank scheduled reviews only. Learning retries are not separate lapses.
+    # Anki recognizes read-only queries by their leading SELECT. Starting
+    # with WITH would clear undo when Native loads the last card overview.
     saved["toughest"] = col.db.list("""
-        with recent as (
+        select cid from (with recent as (
             select cid, ease, row_number() over (partition by cid order by r.id desc) as n
             from revlog r join cards c on c.id=r.cid
             where r.type=1 and r.ease between 1 and 4
@@ -297,7 +299,7 @@ def toughest_cards(col, cache=None):
             select cid, rate, row_number() over (order by rate desc, attempts desc, cid) as pos,
                    count(*) over () as total from scores
         )
-        select cid from ranked where rate>0 and pos <= (total+19)/20
+        select cid from ranked where rate>0 and pos <= (total+19)/20)
     """)
     return saved["toughest"]
 

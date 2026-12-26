@@ -330,6 +330,12 @@ class CollectionTests(unittest.TestCase):
                 first_ids = ids
             self.assertEqual(ids, first_ids)
 
+    def test_overview_preserves_undo(self):
+        self.col.add_custom_undo_entry("Previous review")
+        previous = self.col.undo_status()
+        db.deck_overview(self.col, self.py)
+        self.assertEqual(self.col.undo_status(), previous)
+
     def test_toughest(self):
         a, b, c = [int(card["id"]) for card in self.browse()]
         for cid, grades in [(a, [1] * 10 + [3] * 20), (b, [1, 3]), (c, [3, 3])]:
