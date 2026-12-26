@@ -41,7 +41,8 @@ function toggleMenu(trigger) {
 }
 function repositionMenu() {
   const menu = $(".dropmenu:not([hidden])");
-  if (menu) positionMenu(menu);
+  if (menu?.tagButton) closeMenus();
+  else if (menu) positionMenu(menu);
 }
 window.addEventListener("resize", repositionMenu);
 document.addEventListener("scroll", event => {
@@ -50,6 +51,7 @@ document.addEventListener("scroll", event => {
 function closeMenus() {
   document.querySelectorAll(".dropmenu:not([hidden])").forEach(el => {
     el.hidePopover();
+    if (el.tagButton) return el.remove();
     el.hidden = true;
     el.previousElementSibling.setAttribute("aria-expanded", "false");
   });

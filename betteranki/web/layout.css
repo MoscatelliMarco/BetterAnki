@@ -1212,6 +1212,7 @@ button:disabled {
   height: var(--filter-height);
   min-height: var(--filter-height);
 }
+.browser aside [data-section="tags"] + .sideTree { padding-block: 8px 24px; }
 .browser aside .sideTree { display: grid; gap: 3px; grid-template-columns: minmax(0, 1fr); }
 .browser aside > button {
   padding: 0 13px;
@@ -1590,7 +1591,7 @@ button:disabled {
   height: auto;
   min-height: 28px;
   margin: 16px 0 4px;
-  padding: 4px 13px;
+  padding: 4px 13px 4px 9px;
   border-radius: var(--radius2);
   font-size: 13px;
   font-weight: 500;
@@ -2176,8 +2177,8 @@ body:has(> #swiss.nativeStudy) > [data-ba-pet] { display: none !important; }
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
+#preferences .keyGuide:has(#keyStatus:empty) { display: none; }
 .keyGuide > * { grid-area: 1/1; margin: 0; }
-.keyGuide:has(#keyStatus:not(:empty)) .keyHelp { visibility: hidden; }
 #keyStatus { color: var(--red); max-height: 22vh; overflow-y: auto; }
 #preferences [role=switch] {
   -webkit-appearance: none;

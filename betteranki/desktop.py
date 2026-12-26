@@ -2640,6 +2640,16 @@ class BetterAnki(QObject):
                     fail
                 ).run_in_background()
                 return
+            elif action == "changeTag":
+                def tag_changed(_):
+                    self.dashboard_cache = db.DashboardCache()
+                    self.refresh()
+                    reply()
+
+                CollectionOp(mw, lambda col: db.change_tag(col, p)).success(
+                    tag_changed
+                ).failure(fail).run_in_background(initiator=self)
+                return
             elif action == "write":
                 editing_study = self.study_edit
 

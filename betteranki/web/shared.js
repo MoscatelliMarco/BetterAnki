@@ -219,6 +219,7 @@ const italian = {
   "All decks includes reviews of deleted cards.": "La vista «Tutti i mazzi» include i ripassi delle carte eliminate.",
   "Note type": "Tipo di nota",
   "Remove tag": "Rimuovi etichetta",
+  Tag: "Etichetta",
   Tags: "Etichette",
   "Separate tags with spaces": "Separa le etichette con spazi",
   Close: "Chiudi",
@@ -314,6 +315,11 @@ const italian = {
   Rescheduled: "Ripianificate",
   Overdue: "Scadute",
   "Note Types": "Tipi di nota",
+  "Rename tag": "Rinomina etichetta",
+  "Delete tag": "Elimina etichetta",
+  "Remove “{tag}” and its subtags from all notes? Notes will be kept.": "Rimuovere “{tag}” e le sue sottoetichette da tutte le note? Le note saranno conservate.",
+  "Save or discard your edits first.": "Prima salva o annulla le modifiche.",
+  "Enter a tag without spaces or empty levels.": "Inserisci un’etichetta senza spazi o livelli vuoti.",
   Untagged: "Senza etichetta",
   "Show edit button on study page": "Mostra il pulsante Modifica nella pagina di studio",
   "Show more button on study page": "Mostra il pulsante Altro nella pagina di studio",
@@ -443,8 +449,10 @@ function showDay(event) {
 }
 function tooltipDelay(cell, eventType) {
   // Match the review breadcrumb in review.css, including on the Statistics page.
-  if (cell.dataset.deckTip && eventType === "pointerover") return 550;
-  const baseDelay = cell.dataset.deckTip ? 450 : cell.matches(".infoButton") ? 200 : 100;
+  const sidebarName = cell.matches(".ntRow .name, .tagRow .name");
+  const fullName = cell.dataset.deckTip || sidebarName;
+  if (fullName && eventType === "pointerover") return 550;
+  const baseDelay = fullName ? 450 : cell.matches(".infoButton") ? 200 : 100;
   return cell.matches(".cell[data-date]") || cell.closest(".details") ? baseDelay : baseDelay + 50;
 }
 function showDayTooltip(cell) {

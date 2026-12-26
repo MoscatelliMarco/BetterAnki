@@ -68,6 +68,8 @@ for path in [
             "What does a stack return first? " + str(i),
             "The last item added." + "<p>Example stack operation.</p>" * 45,
         ]
+        if (os.getenv("BA_TEST_TAGS") or os.getenv("BA_TEST_FINDER") or os.getenv("BA_TEST_NATIVE_FINDER")) and i == 0:
+            note.tags = ["Sample::Child"]
         col.add_note(note, did)
 endpoint = None
 if port := os.environ.get("BA_TEST_PORT"):
@@ -3041,6 +3043,43 @@ def check():
     pump(600)
     assert js("document.querySelectorAll('.row.parent').length") == 2, js("document.body.innerText")
     assert js("!!document.querySelector('.brand')", mw.toolbarWeb)
+    if os.getenv("BA_TEST_TAGS"):
+        click("[data-view=Browse]", wait=500)
+        click("[data-section=flags]")
+        assert js("Array.from(document.querySelectorAll('[data-flag]'), b => b.dataset.flag)") == list("01234567")
+        click('[data-flag="1"]')
+        click('[data-flag="1"]')
+        assert not js("""!!document.querySelector('[data-flag][aria-pressed="true"]')""")
+        click("[data-section=flags]")
+        for section in ("today", "notetypes", "tags"):
+            click(f"[data-section={section}]")
+        assert js("document.querySelectorAll('[data-today], [data-notetype]').length > 2")
+        assert not js("!!document.querySelector('[data-today] svg, [data-notetype] svg')")
+        for selector in ("aside [data-deck-tip]", "[data-notetype]", "[data-tag=Sample]"):
+            target = f"document.querySelector('{selector}')"
+            js(f"{target}.dispatchEvent(new PointerEvent('pointerover', {{bubbles:true}}))")
+            pump(350)
+            assert not js("!!document.querySelector('#dayTooltip')"), selector
+            pump(300)
+            assert js("!!document.querySelector('#dayTooltip')"), selector
+            js(f"{target}.dispatchEvent(new PointerEvent('pointerout', {{bubbles:true}}))")
+        click("[data-expand-tag=Sample]")
+        click('[data-tag="Sample::Child"]')
+        js("window.prompt = () => 'Renamed'; window.confirm = () => true")
+        for tag, action in [("Sample", "rename"), ("Renamed", "delete")]:
+            js(f"""document.querySelector('[data-tag={tag}]').dispatchEvent(
+                new MouseEvent('contextmenu', {{bubbles:true, clientX:90, clientY:500}}))""")
+            pump(150)
+            click(f"[data-tag-action={action}]", wait=650)
+            assert not js(f"!!document.querySelector('[data-tag={tag}]')"), js("document.body.innerText")[-500:]
+            if action == "rename":
+                assert js("""document.querySelector('[data-tag="Renamed::Child"]').getAttribute('aria-pressed')""") == "true"
+        assert not mw.col.tags.all()
+        assert mw.col.note_count() == 18
+        print("Browse tags passed")
+        return
+    if os.getenv("BA_TEST_VOICE"):
+        return check_voice(addon)
     if os.getenv("BA_TEST_REVEAL"):
         return check_answer_reveal(addon)
     if os.getenv("BA_TEST_THEMES"):

@@ -200,6 +200,7 @@ def snapshot(col, recent, *, pins=(), show_xp=False, cache=None):
         revision=col.db.scalar("select mod from col"),
         tree=tree,
         recent=recent,
+        tags=sorted(col.tags.all(), key=str.casefold),
         current=str(col.decks.get_current_id()),
         history=saved["history"],
         xp=saved["xp"] if show_xp else None,
@@ -485,6 +486,20 @@ def editor(col, cid):
         filtered=bool(card.odid),
         revision=revision(card, note),
     )
+
+
+def change_tag(col, req):
+    tag = req["tag"]
+    if not tag or any(c.isspace() for c in tag):
+        raise ValueError("Invalid tag")
+    if req["action"] == "delete":
+        return col.tags.remove(tag)
+    if req["action"] != "rename":
+        raise ValueError("Invalid tag action")
+    name = req["name"]
+    if any(c.isspace() for c in name) or not all(name.split("::")):
+        raise ValueError("Enter a tag without spaces or empty levels.")
+    return col.tags.rename(tag, name)
 
 
 def write_note(col, req):

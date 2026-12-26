@@ -277,7 +277,7 @@ function goBack() {
   if (previous?.deck && decks.has(previous.deck)) return openDeck(previous.deck, false, true);
   return navigate(previous?.deck ? "Decks" : previous?.screen || "Decks", true);
 }
-async function editReviewCard(id) {
+async function openBrowseFilter({id, tag = ""}) {
   if (!canLeave()) return;
   filters = {
     ...filters,
@@ -288,13 +288,27 @@ async function editReviewCard(id) {
     flag: "",
     notetype: "",
     template: null,
-    tag: "",
-    query: "cid:" + id,
+    tag,
+    query: id ? "cid:" + id : "",
     page: 0
   };
+  if (tag) {
+    sectionOpen("tags");
+    browseSections.tags = true;
+    const parts = tag.split("::");
+    while (parts.length > 1) {
+      parts.pop();
+      tagOpen.add(parts.join("::"));
+    }
+    mobilePanel = "list";
+  }
   selectAll = false;
   browseCache = null;
   if (screen === "Browse") {
+    if (tag) {
+      showPanel("list");
+      drawSidebar();
+    }
     $(".filterQuery").value = filters.query;
     await search(false);
   } else await navigate("Browse");
@@ -416,6 +430,11 @@ document.addEventListener("change", e => {
 async function click(e) {
   const el = e.target.closest("button"),
     d = el?.dataset;
+  if (d?.tagAction) {
+    const tag = el.closest(".dropmenu").tagButton.dataset.tag;
+    closeMenus();
+    return changeTag(tag, d.tagAction);
+  }
   if (!e.target.closest(".dropdown")) closeMenus();
   if (!el) {
     if (e.target === $("#preferences")) closeSettings();
@@ -647,7 +666,7 @@ document.addEventListener("keydown", e => {
       e.preventDefault();
       e.stopImmediatePropagation();
       if (menu) {
-        menu.previousElementSibling.focus();
+        (menu.tagButton || menu.previousElementSibling).focus({preventScroll: true});
         closeMenus();
       } else $("#popup").close();
     }
@@ -903,7 +922,7 @@ window.BA = {
             return;
           }
         } else {
-          await editReviewCard(target.slice(5));
+          await openBrowseFilter({id: target.slice(5)});
           target = "Browse";
         }
       } else {

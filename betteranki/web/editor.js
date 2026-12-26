@@ -109,10 +109,10 @@ function noteTypeRows(notetypes) {
     const children = hasKids && open
       ? nt.templates.map(tpl => {
           const tplActive = filters.notetype === nt.id && filters.template === tpl.ord;
-          return `<div class="branch ntRow${tplActive ? " chosen" : ""}"><div class="pathCell" style="--depth:1"><span class="twisty"></span><button type="button" class="name" data-notetype="${esc(nt.id)}" data-template="${tpl.ord}" aria-pressed="${tplActive}"><span>${esc(tpl.name)}</span></button></div></div>`;
+          return `<div class="branch ntRow${tplActive ? " chosen" : ""}"><div class="pathCell" style="--depth:1"><span class="twisty"></span><button type="button" class="name" data-notetype="${esc(nt.id)}" data-template="${tpl.ord}" data-info="${esc(tpl.name)}" aria-pressed="${tplActive}"><span>${esc(tpl.name)}</span></button></div></div>`;
         }).join("")
       : "";
-    return `<div class="branch ntRow${ntActive ? " chosen" : ""}"><div class="pathCell" style="--depth:0">${arrow}<button type="button" class="name" data-notetype="${esc(nt.id)}" data-info="${esc(nt.name)}" aria-pressed="${ntActive}">${ic("noteType")}<span>${esc(nt.name)}</span></button></div></div>` + children;
+    return `<div class="branch ntRow${ntActive ? " chosen" : ""}"><div class="pathCell" style="--depth:0">${arrow}<button type="button" class="name" data-notetype="${esc(nt.id)}" data-info="${esc(nt.name)}" aria-pressed="${ntActive}"><span>${esc(nt.name)}</span></button></div></div>` + children;
   }).join("");
 }
 const modelOf = id => data.models.find(m => m.id === id);
@@ -183,17 +183,58 @@ function sidebar(page = result) {
    ["toughest", "Toughest cards", toughestHint]
  ].map(([key, label, tip]) => `<div ${checksOn ? "" : "hidden"} class="qualityFilter"><button data-check="${key}" aria-pressed="${filters.checks.includes(key)}" class="${filters.checks.includes(key) ? "on" : ""}">${t(label)}</button>${infoButton(tip)}</div>`).join("")}
  ${sideHeading("flags", "Flags", filters.flag !== "")}
- ${flagsOn ? `<button type="button" class="sideItem${filters.flag === "any" ? " on" : ""}" data-flag="any" aria-pressed="${filters.flag === "any"}">${flagIcon("any")}<span>${t("Any flag")}</span></button>
- <button type="button" class="sideItem${filters.flag === "0" ? " on" : ""}" data-flag="0" aria-pressed="${filters.flag === "0"}">${flagIcon("0")}<span>${t("No flag")}</span></button>
+ ${flagsOn ? `<button type="button" class="sideItem${filters.flag === "0" ? " on" : ""}" data-flag="0" aria-pressed="${filters.flag === "0"}">${flagIcon("0")}<span>${t("No flag")}</span></button>
  ${flagList.map(f => `<button type="button" class="sideItem sideFlag${filters.flag === f.id ? " on" : ""}" data-flag="${f.id}" aria-pressed="${filters.flag === f.id}">${flagIcon(f.id)}<span>${f.custom ? esc(f.name) : t(f.name)}</span></button>`).join("")}` : ""}
  ${sideHeading("today", "Today", !!filters.today)}
- ${todayOn ? todayItems.map(key => `<button type="button" class="sideItem${filters.today === key ? " on" : ""}" data-today="${esc(key)}" aria-pressed="${filters.today === key}">${ic("clock")}<span>${t(key)}</span></button>`).join("") : ""}
+ ${todayOn ? todayItems.map(key => `<button type="button" class="sideItem${filters.today === key ? " on" : ""}" data-today="${esc(key)}" aria-pressed="${filters.today === key}"><span>${t(key)}</span></button>`).join("") : ""}
  ${sideHeading("notetypes", "Note Types", !!filters.notetype)}
  ${ntOn ? `<div class="sideTree">${noteTypeRows(meta.notetypes)}</div>` : ""}
  ${sideHeading("tags", "Tags", !!filters.tag)}
  ${tagsOn ? `<div class="sideTree"><div class="branch tagRow${filters.tag === "none" ? " chosen" : ""}"><div class="pathCell" style="--depth:0"><span class="twisty"></span><button type="button" class="name" data-tag="none" aria-pressed="${filters.tag === "none"}">${ic("tagOff")}<span>${t("Untagged")}</span></button></div></div>${tagTreeRows(meta.tags, filters.tag)}</div>` : ""}
 `;
 }
+document.addEventListener("contextmenu", event => {
+  const button = event.target.closest(".tagRow")?.querySelector("[data-tag][data-info]");
+  if (!button) return;
+  event.preventDefault();
+  closeMenus();
+  hideDay();
+  const menu = document.createElement("div");
+  menu.className = "dropmenu";
+  menu.popover = "manual";
+  menu.tagButton = button;
+  menu.innerHTML = `<button type="button" data-tag-action="rename">${t("Rename tag")}</button>
+    <button type="button" data-tag-action="delete">${t("Delete tag")}</button>`;
+  $("#swiss").append(menu);
+  menu.showPopover();
+  const {clientX: left, clientY: top} = event;
+  placePopup(menu, {left, top, bottom: top, width: 0}, left, false, 4);
+  menu.querySelector("button").focus({preventScroll: true});
+});
+
+async function changeTag(tag, action) {
+  if (saving || dirty) return toast(t("Save or discard your edits first."), true);
+  let name = "";
+  if (action === "rename") {
+    name = prompt(t("Rename tag"), tag)?.trim();
+    if (!name || name === tag) return;
+  } else if (!confirm(t("Remove “{tag}” and its subtags from all notes? Notes will be kept.").replace("{tag}", () => tag))) return;
+
+  const browser = $(".browser");
+  browser.inert = saving = true;
+  try {
+    await rpc("changeTag", {tag, action, name});
+    browseCache = null;
+    const remap = value => value === tag || value.startsWith(tag + "::")
+      ? name && name + value.slice(tag.length) : value;
+    filters.tag = remap(filters.tag);
+    tagOpen = new Set([...tagOpen].map(remap).filter(Boolean));
+  } finally {
+    browser.inert = saving = false;
+  }
+  if (screen === "Browse") await search();
+}
+
 function drawSidebar() {
   const aside = $("aside");
   const y = aside.scrollTop;
