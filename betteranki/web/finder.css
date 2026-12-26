@@ -76,7 +76,7 @@
 }
 #ba-finder strong { font-weight: 500; }
 #ba-finder small { color: var(--sub); font-size: 13px; }
-#ba-finder mark { background: transparent; color: var(--red); font: inherit; }
+#ba-finder mark { background: transparent; color: var(--red); font: inherit; padding: 0; }
 #ba-finder small mark { color: color-mix(in srgb, var(--red) 60%, var(--sub)); }
 #ba-finder [role=option] svg { visibility: hidden; color: var(--red); }
 #ba-finder [aria-selected=true] { background: color-mix(in srgb, var(--red) 10%, var(--cardbg)); }

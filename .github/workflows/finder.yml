@@ -1,0 +1,28 @@
+name: Deck finder shortcuts
+on: workflow_dispatch
+permissions:
+  contents: read
+
+jobs:
+  finder:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libxkbcommon-x11-0 libxcb-cursor0 libnss3 libasound2t64
+      - run: python -m pip install "aqt[qt6]>=26.5" PyQt6-WebEngine
+      - run: python build.py
+      - run: python -u tests/desktop.py
+        env:
+          BA_TEST_FINDER: '1'
+      - run: python -u tests/desktop.py
+        env:
+          BA_TEST_NATIVE_FINDER: '1'

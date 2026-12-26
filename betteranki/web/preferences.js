@@ -1,6 +1,6 @@
 const keyActions = {
   deck: ["Study this deck", "deck"], home: ["Study from All decks", "home"],
-  back: ["Go back"], find: ["Find a deck"], sync: ["Sync"],
+  back: ["Go back"], find: ["Find a deck or tag"], sync: ["Sync"],
   show: ["Show answer", "question"], again: ["Again", "answer"], hard: ["Hard", "answer"],
   good: ["Good", "answer"], easy: ["Easy", "answer"],
   togglePet: ["Toggle study pet"],

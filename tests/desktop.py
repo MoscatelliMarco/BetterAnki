@@ -1262,10 +1262,11 @@ def check_motion(addon):
 
 
 def check_finder(addon):
-    from aqt.qt import Qt
+    from unittest.mock import patch
+    from aqt.qt import QKeySequence, Qt
     from PyQt6.QtTest import QTest
 
-    def find(web, query, modifier=Qt.KeyboardModifier.ControlModifier):
+    def find(web, query, modifier=Qt.KeyboardModifier.ControlModifier, expected="Python"):
         web.setFocus()
         QTest.keyClick(web.focusProxy(), Qt.Key.Key_D, modifier)
         pump(300)
@@ -1273,6 +1274,71 @@ def check_finder(addon):
         QTest.keyClicks(web.focusProxy(), query)
         pump(200)
         assert js("document.activeElement.value", web) == query
+        assert js("document.querySelector('#ba-matches [aria-selected=true] strong').textContent", web) == expected
+
+    def edit(web, query):
+        def check(value, start, end):
+            pump(100)
+            actual = js("""(() => {
+                const input = document.activeElement;
+                return [input.value, input.selectionStart, input.selectionEnd];
+            })()""", web)
+            assert actual == [value, start, end], actual
+
+        def shortcut(name):
+            sequence = QKeySequence.keyBindings(getattr(QKeySequence.StandardKey, name))[0]
+            QTest.keySequence(web.focusProxy(), sequence)
+            pump(100)
+
+        n = len(query)
+        QTest.keyClick(web.focusProxy(), Qt.Key.Key_Left, Qt.KeyboardModifier.ShiftModifier)
+        check(query, n - 1, n)
+        QTest.keyClick(web.focusProxy(), Qt.Key.Key_Right, Qt.KeyboardModifier.ShiftModifier)
+        check(query, n, n)
+        with patch.dict(mw.pm.profile, betterankiKeys={"togglePet": ["Ctrl+A"]}):
+            for sequence in QKeySequence.keyBindings(QKeySequence.StandardKey.SelectAll):
+                QTest.keyClick(web.focusProxy(), Qt.Key.Key_Right)
+                QTest.keySequence(web.focusProxy(), sequence)
+                check(query, 0, n)
+        shortcut("Copy")
+        assert mw.app.clipboard().text() == query
+        if sys.platform == "darwin":
+            control = Qt.KeyboardModifier.MetaModifier
+            QTest.keyClicks(web.focusProxy(), "abc")
+            QTest.keyClick(web.focusProxy(), Qt.Key.Key_A, control)
+            check("abc", 0, 3)
+            QTest.keyClick(web.focusProxy(), Qt.Key.Key_C, control)
+            pump(100)
+            assert mw.app.clipboard().text() == "abc"
+            mw.app.clipboard().setText(query)
+            QTest.keyClick(web.focusProxy(), Qt.Key.Key_V, control)
+            check(query, n, n)
+            shortcut("SelectAll")
+        QTest.keyClicks(web.focusProxy(), "zzz")
+        check("zzz", 3, 3)
+        shortcut("SelectAll")
+        shortcut("Paste")
+        check(query, n, n)
+        shortcut("SelectAll")
+        shortcut("Cut")
+        check("", 0, 0)
+        shortcut("Undo")
+        check(query, 0, n)
+        shortcut("Redo")
+        check("", 0, 0)
+        selected = "document.activeElement.getAttribute('aria-activedescendant')"
+        first = js(selected, web)
+        QTest.keyClick(web.focusProxy(), Qt.Key.Key_Down, Qt.KeyboardModifier.ShiftModifier)
+        pump(100)
+        assert js(selected, web) == first
+        QTest.keyClick(web.focusProxy(), Qt.Key.Key_Down)
+        pump(100)
+        assert js(selected, web) != first
+        # Include platform alternatives such as Shift+Insert where Qt supports them.
+        for sequence in QKeySequence.keyBindings(QKeySequence.StandardKey.Paste):
+            shortcut("SelectAll")
+            QTest.keySequence(web.focusProxy(), sequence)
+            check(query, n, n)
         assert js("document.querySelector('#ba-matches [aria-selected=true] strong').textContent", web) == "Python"
 
     python_id = str(mw.col.decks.by_name("Knowledge Base::SWE::Python")["id"])
@@ -1281,13 +1347,16 @@ def check_finder(addon):
         addon.appearance()
         pump(300)
         find(view, "pyt")
+        edit(view, "pyt")
         QTest.keyClick(view.focusProxy(), Qt.Key.Key_Escape)
         pump(200)
+        assert not addon.dashboard_finder
         addon.conf.update(design="native", showDeckOverview=True)
         addon.appearance()
         pump(800)
         assert not view.isVisible()
         find(mw.web, "swe pyt")
+        edit(mw.web, "swe pyt")
         assert addon.finding
         assert js("""(() => {
             const dialog = document.querySelector('#ba-finder');
@@ -1322,16 +1391,51 @@ def check_finder(addon):
         assert mw.state == "overview" and mw.web.url().path() == "/congrats"
         find(mw.web, "pyt")
         shot("native-finder-light")
-        assert js("getComputedStyle(document.getElementById('ba-finder')).fontSize === '14px'", mw.web)
+        assert js("""(() => {
+            const dialog = document.getElementById('ba-finder');
+            const mark = getComputedStyle(dialog.querySelector('mark'));
+            return getComputedStyle(dialog).fontSize === '14px' && mark.padding === '0px';
+        })()""", mw.web)
         QTest.keyClick(mw.web.focusProxy(), Qt.Key.Key_Return)
         pump(1400)
         assert not addon.finding and mw.state == "review" and str(mw.reviewer.card.did) == python_id
+        addon.go("Settings")
+        pump(900)
+        find(view, "sample chi", expected="Child")
+        QTest.keyClick(view.focusProxy(), Qt.Key.Key_Return)
+        pump(1250)
+        browser = next(w for w in app.topLevelWidgets() if w.isVisible() and type(w).__name__ == "Browser")
+        assert not addon.pending_page and not view.isVisible()
+        assert browser.table.len() == 6
+        QTest.keyClick(browser, Qt.Key.Key_D, Qt.KeyboardModifier.ControlModifier)
+        pump(550)
+        assert js("document.activeElement.matches('#ba-finder input')", mw.web)
+        QTest.keyClick(mw.web.focusProxy(), Qt.Key.Key_Escape)
+        browser.close()
+        pump(400)
         print("Native finder OK")
         return
     addon.conf.update(theme="light")
     addon.appearance()
     pump(200)
+    for page in ("Decks", "Add", "Browse", "Stats"):
+        addon.go(page)
+        pump(650)
+        find(view, "sample chi", expected="Child")
+        QTest.keyClick(view.focusProxy(), Qt.Key.Key_Escape)
+        pump(180)
+    addon.go("Settings")
+    pump(450)
+    find(view, "sample chi", expected="Child")
+    assert js("document.querySelector('#preferences').open")
+    QTest.keyClick(view.focusProxy(), Qt.Key.Key_Return)
+    pump(900)
+    assert js("""!document.querySelector('#preferences[open], #ba-finder') &&
+        !!document.querySelector('[data-tag="Sample::Child"][aria-pressed=true]')""")
+    addon.go("Decks")
+    pump(500)
     find(view, "swe pyt")
+    edit(view, "swe pyt")
     assert js("""(() => {
         const dialog = document.querySelector('#ba-finder');
         const row = dialog.querySelector('[aria-selected=true]');
@@ -1358,6 +1462,7 @@ def check_finder(addon):
     click(".deckStudy [data-start]", wait=1800)
     assert mw.state == "review"
     find(mw.web, "pyt")
+    edit(mw.web, "pyt")
     check_finder_bars(True)
     shot("review-finder")
     QTest.keyClick(mw.web.focusProxy(), Qt.Key.Key_Escape)

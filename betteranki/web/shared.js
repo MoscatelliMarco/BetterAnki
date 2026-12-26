@@ -170,6 +170,8 @@ const italian = {
   Deck: "Mazzo",
   Cards: "Carte",
   "All decks": "Tutti i mazzi",
+  "Find a deck or tag": "Cerca un mazzo o un’etichetta",
+  "No decks or tags found": "Nessun mazzo o etichetta trovati",
   "Find a deck": "Cerca mazzo",
   "No decks found": "Nessun mazzo trovato",
   "Create deck": "Crea mazzo",

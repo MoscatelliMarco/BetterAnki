@@ -374,10 +374,19 @@ function finderData() {
   const preferred = [...(prefs.showPinned ? prefs.pins : []), ...(prefs.showRecents ? data.recent : [])];
   const items = [...new Set([...preferred, ...decks.keys()])].filter(id => decks.has(id))
     .map(id => ({id, name: decks.get(id).name}));
+  const tags = new Set();
+  for (const tag of data.tags || []) {
+    let path = "";
+    for (const part of tag.split("::")) {
+      path = path ? path + "::" + part : part;
+      tags.add(path);
+    }
+  }
+  for (const name of tags) items.push({id: "tag:" + name, name, kind: t("Tag")});
   const style = getComputedStyle($("#swiss"));
   const colors = Object.fromEntries(["fg", "sub", "cardbg", "rule", "line", "red", "tint"].map(name =>
     [name, style.getPropertyValue("--" + name)]));
-  return {items, colors, label: t("Find a deck"), empty: t("No decks found"), search: ic("search")};
+  return {items, colors, label: t("Find a deck or tag"), empty: t("No decks or tags found"), search: ic("search")};
 }
 function chooseDeck(id) {
   if (!decks.has(id)) return toast(t("Deck not found."), true);
@@ -389,14 +398,21 @@ function chooseDeck(id) {
   return prefs.showDeckOverview ? openDeck(id) : study(id);
 }
 function findDeck(beforeSelect) {
-  if ($("#ba-finder") || $("#popup")?.open || $("#preferences")?.open || recording) return;
+  if ($("#ba-finder") || $("#popup")?.open || $("#studyEditor")?.open || recording) return;
   closeMenus();
   hideDay();
   showFinder(finderData(), id => {
+    rpc("finderOpen", {open: false});
     if (!id) return;
+    const settings = $("#preferences");
     beforeSelect?.();
+    if (!prefs.browser && (settings?.dataset.reviewToken || prefs.design === "native"))
+      return rpc("finderSelect", {id});
+    if (settings?.open) closeSettings();
+    if (id.startsWith("tag:")) return openBrowseFilter({tag: id.slice(4)});
     chooseDeck(id);
   });
+  rpc("finderOpen", {open: true});
 }
 let starting = false;
 async function study(id) {
@@ -650,6 +666,11 @@ document.addEventListener("keydown", e => {
   const key = chord(e);
   const editing = e.target.closest("input,textarea,select,[contenteditable=true]");
   const shortcut = !e.isComposing && !e.defaultPrevented && (e.metaKey || e.ctrlKey || !editing);
+  if (shortcut && prefs.keys.find.includes(key)) {
+    e.preventDefault();
+    if (!e.repeat) navigate("Find");
+    return;
+  }
   if (shortcut && prefs.keys.back.includes(key)) {
     e.preventDefault();
     if (!e.repeat) menu ? closeMenus() : goBack();
@@ -690,11 +711,6 @@ document.addEventListener("keydown", e => {
       e.preventDefault();
       saveNote();
     }
-    return;
-  }
-  if (shortcut && prefs.keys.find.includes(key)) {
-    e.preventDefault();
-    if (!e.repeat) navigate("Find");
     return;
   }
   if (shortcut && prefs.keys.togglePet?.includes(key)) {
@@ -909,6 +925,9 @@ window.BA = {
         $("#swiss").classList.add("nativeStudy");
         if (prefs.design !== "native") category = "Study";
         openSettings({token, petPreview, studying});
+      } else if (target.startsWith("tag:")) {
+        await openBrowseFilter({tag: target.slice(4)});
+        target = "Browse";
       } else if (target.startsWith("overview:")) await chooseDeck(target.slice(9));
       else if (target.startsWith("edit:")) {
         if (studying) {

@@ -47,10 +47,10 @@ function showFinder({items, label, empty, search, colors}, done) {
     }
     append(text.length);
   }
-  const index = items.map(({id, name}) => {
+  const index = items.map(({id, name, kind}) => {
     const parts = name.split("::");
     const title = parts.pop();
-    return {id, title, parent: parts.join(" › "), key: normalize(title), path: normalize(name)};
+    return {id, title, parent: [kind, ...parts].filter(Boolean).join(" › "), key: normalize(title), path: normalize(name)};
   });
   let active;
   function select(row) {
@@ -108,7 +108,7 @@ function showFinder({items, label, empty, search, colors}, done) {
   dialog.oncancel = e => { e.preventDefault(); finish(); };
   dialog.onkeydown = e => {
     e.stopPropagation();
-    if (e.isComposing) return;
+    if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
     if (!["Escape", "Enter", "ArrowUp", "ArrowDown"].includes(e.key)) return;
     e.preventDefault();
     if (e.key === "Escape") return finish();

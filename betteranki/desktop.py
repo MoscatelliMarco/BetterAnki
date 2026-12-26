@@ -10,7 +10,7 @@ from typing import NamedTuple
 from urllib.parse import urlparse
 
 import anki.lang
-from anki.collection import OpChanges
+from anki.collection import OpChanges, SearchNode
 from anki.decks import DeckCollapseScope
 from anki.errors import Interrupted, SyncError, SyncErrorKind
 import aqt
@@ -401,6 +401,7 @@ class BetterAnki(QObject):
         self.finished_request = None
         self.paint_ack = None
         self.loading_deck_views = set()
+        self.dashboard_finder = False
         self.finding = False
         self.pet_menu = False
         self.pending_page = None
@@ -962,6 +963,15 @@ class BetterAnki(QObject):
             key = "Shift+Tab"
         key = normalize_key(key)
         bindings = self.bindings()
+        if (not self.recording and not self.finding and not self.dashboard_finder
+                and (self.settings_open or self.pending_page == "Settings")
+                and key in bindings["find"] and event.modifiers() &
+                (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier)):
+            event.accept()
+            if event.type() == QEvent.Type.KeyPress and not event.isAutoRepeat():
+                self.view.setFocus()
+                self.send("navigate", "Find")
+            return True
         if (self.pet_menu or self.finding or self.pending_page == "Settings"
                 or self.settings_open or (self.pending_page or "").startswith("edit:")):
             if event.type() == QEvent.Type.ShortcutOverride:
@@ -1241,6 +1251,47 @@ class BetterAnki(QObject):
         return accepted
 
     def eventFilter(self, obj, event):
+        if (self.open and not self.recording
+                and event.type() in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress)
+                and isinstance(obj, QWidget) and obj.window() is not mw
+                and voice_window(obj.window())
+                and not mw.app.activeModalWidget() and not mw.app.activePopupWidget()
+                and event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier)
+                and normalize_key(QKeySequence(event.keyCombination()).toString()) in self.bindings()["find"]):
+            event.accept()
+            if event.type() == QEvent.Type.KeyPress and not event.isAutoRepeat():
+                mw.raise_()
+                mw.activateWindow()
+                if self.pending_page == "Settings" or self.settings_open:
+                    self.send("navigate", "Find")
+                elif mw.state == "deckBrowser":
+                    self.go("Find")
+                else:
+                    self.find_deck()
+            return True
+        if (self.open and (self.finding or self.dashboard_finder)
+                and event.type() in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress)
+                and isinstance(obj, QWidget) and not mw.app.activeModalWidget()
+                and not mw.app.activePopupWidget()):
+            web = self.view if self.dashboard_finder else mw.web
+            if obj is web or web.isAncestorOf(obj):
+                # Reserve the whole input sequence before Anki and add-on shortcuts.
+                if event.type() == QEvent.Type.ShortcutOverride:
+                    event.accept()
+                    return True
+                return lookup.browser_edit(web, event, physical_control=sys.platform == "darwin")
+        if (self.open and not self.recording
+                and event.type() in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress)
+                and isinstance(obj, QWidget) and not mw.app.activeModalWidget()
+                and not mw.app.activePopupWidget()
+                and (obj is self.view or self.view.isAncestorOf(obj))
+                and (self.settings_open or (self.pending_page or "").startswith("edit:") or not self.is_native())):
+            if event.type() == QEvent.Type.ShortcutOverride:
+                if lookup.is_edit_key(event, physical_control=sys.platform == "darwin"):
+                    event.accept()
+                    return True
+            elif lookup.browser_edit(self.view, event, physical_control=sys.platform == "darwin"):
+                return True
         if obj is self.study_host and event.type() == QEvent.Type.Resize and self.bar_cover is not None:
             self.drop_bar_cover()
             return False
@@ -2112,6 +2163,7 @@ class BetterAnki(QObject):
             mw.bottomWeb.adjustHeightToFit()
 
     def set_finding(self, active):
+        self.dashboard_finder = False
         if self.finding == active:
             return
         self.finding = active
@@ -2123,6 +2175,21 @@ class BetterAnki(QObject):
                 shade.onclick = () => pycmd("better-dismiss-finder");
                 document.body.append(shade);
             })()""" if active else "document.getElementById('ba-finder-shade')?.remove()")
+
+    def select_finder_result(self, value):
+        if not value:
+            return
+        if self.pending_page == "Settings":
+            mw.web.eval('document.documentElement.removeAttribute("data-ba-settings"); window.baPet?.resumeScene({})')
+            self.resume_study(self.transition)
+        if value.startswith("tag:") and value[4:]:
+            if self.is_native():
+                search = mw.col.build_search_string(SearchNode(tag=value[4:]))
+                self.native(dict(name="browser", search=search))
+            else:
+                self.go(value)
+        elif value.isdecimal():
+            self.go(("overview:" if self.prefs()["showDeckOverview"] else "deck:") + value)
 
     def find_deck(self):
         # Keep the reviewer alive until the user actually chooses a deck.
@@ -2563,6 +2630,10 @@ class BetterAnki(QObject):
                 self.reduce_motion = bool(p["active"])
             elif action == "recording":
                 self.recording = bool(p["active"])
+            elif action == "finderSelect":
+                self.select_finder_result(p["id"])
+            elif action == "finderOpen":
+                self.dashboard_finder = bool(p["open"])
             elif action == "settingsOpen":
                 self.settings_open = bool(p["open"])
                 if not self.settings_open and self.is_native() and not self.pending_page:
@@ -3236,9 +3307,7 @@ class BetterAnki(QObject):
             return True, None
         if self.finding and context in (mw.reviewer, mw.overview, mw.deckBrowser) and msg.startswith("better-found:"):
             self.set_finding(False)
-            did = msg.split(":", 1)[1]
-            if did.isdecimal():
-                self.go(("overview:" if self.prefs()["showDeckOverview"] else "deck:") + did)
+            self.select_finder_result(msg.split(":", 1)[1])
             return True, None
         if (context is mw.overview and msg == f"better-overview:{self.transition}"
                 and (self.pending_study or self.cover is not None)):

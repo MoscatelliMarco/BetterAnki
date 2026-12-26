@@ -247,12 +247,38 @@ def keycaps(menu, bindings, prefs, logos):
     menu.place_lookup_items = place
 
 
-def browser_edit(browser, event):
+_EDIT_KEYS = {
+    Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down,
+    Qt.Key.Key_Home, Qt.Key.Key_End, Qt.Key.Key_Backspace, Qt.Key.Key_Delete,
+}
+
+
+def _edit_action(event, *, physical_control=False):
+    # On macOS Qt calls physical Control "Meta". Keep Command bindings too.
+    alias = None
+    if physical_control and event.modifiers() == Qt.KeyboardModifier.MetaModifier:
+        alias = {Qt.Key.Key_A: "SelectAll", Qt.Key.Key_C: "Copy", Qt.Key.Key_V: "Paste",
+                 Qt.Key.Key_X: "Cut", Qt.Key.Key_Z: "Undo", Qt.Key.Key_Y: "Redo"}.get(event.key())
+    elif physical_control and event.modifiers() == (
+            Qt.KeyboardModifier.MetaModifier | Qt.KeyboardModifier.ShiftModifier
+    ) and event.key() == Qt.Key.Key_Z:
+        alias = "Redo"
     for name in ("SelectAll", "Copy", "Paste", "Cut", "Undo", "Redo"):
-        if event.matches(getattr(QKeySequence.StandardKey, name)):
-            browser.triggerPageAction(getattr(QWebEnginePage.WebAction, name))
-            event.accept()
-            return True
+        if alias == name or event.matches(getattr(QKeySequence.StandardKey, name)):
+            return name
+    return None
+
+
+def is_edit_key(event, *, physical_control=False):
+    return bool(_edit_action(event, physical_control=physical_control) or event.key() in _EDIT_KEYS)
+
+
+def browser_edit(browser, event, *, physical_control=False):
+    name = _edit_action(event, physical_control=physical_control)
+    if name:
+        browser.triggerPageAction(getattr(QWebEnginePage.WebAction, name))
+        event.accept()
+        return True
     return False
 
 

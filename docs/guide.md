@@ -73,7 +73,7 @@ Click the address bar or press **⌘L** on macOS (**Ctrl+L** on Windows and Linu
 
 **Settings → Shortcuts** accepts two bindings per action. Select a slot and press a key combination, Backspace to clear, or Esc to cancel. Choose a deck to bind a shortcut that starts it directly. Use **Tab+Enter** to study from All decks, **⌘S** to sync and **⌘[** to go back. Windows and Linux use Ctrl in place of ⌘.
 
-Press **Ctrl+D** to find a deck in Swiss, Still or Native. On macOS, **⌘D** also works. BetterAnki keeps your custom shortcuts. The finder opens over your current page. Type a deck name or words from its parent path, then click a result or use ↑ and ↓ and press Enter. Esc closes the finder and keeps your place, including during review. If **Show deck overview before studying** is off, choosing a deck starts study immediately.
+Press **Ctrl+D** to find a deck in Swiss, Still or Native. On macOS, **⌘D** also works. BetterAnki keeps your custom shortcuts. The finder opens over your current page. Its search field uses your system’s editing shortcuts. On macOS, Control+A/C/V/X/Z/Y also select all, copy, paste, cut, undo and redo, respectively. Type a deck name or words from its parent path, then click a result or use ↑ and ↓ and press Enter. Esc closes the finder and keeps your place, including during review. If **Show deck overview before studying** is off, choosing a deck starts study immediately.
 
 During review, Space or Enter reveals the answer. Keys 1–4 rate it from Again to Easy, and Space also rates it Good.
 
