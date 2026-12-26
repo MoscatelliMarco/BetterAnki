@@ -236,13 +236,14 @@ function showChallenges() {
   let before, loading = false;
   async function loadPage() {
     if (loading || before === null) return;
+    const requestedBefore = before;
     loading = true;
     status.textContent = t("Loading…");
     try {
-      const page = await rpc("challenges", { before });
+      const page = await rpc("challenges", { before: requestedBefore });
       if (!dialog.open || !list.isConnected) return;
-      status.insertAdjacentHTML("beforebegin", page.days.map(day =>
-        challengeRow(day, dates.format(new Date(day.date + "T12:00:00")), true)
+      status.insertAdjacentHTML("beforebegin", page.days.map((day, index) =>
+        challengeRow(day, dates.format(new Date(day.date + "T12:00:00")), !(!requestedBefore && index === 0))
       ).join(""));
       before = page.before;
       status.textContent = list.firstElementChild === status ? t("No past challenges") : "";

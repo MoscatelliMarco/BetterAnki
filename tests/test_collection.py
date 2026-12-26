@@ -129,15 +129,31 @@ class CollectionTests(unittest.TestCase):
 
         cycle = [xp.challenge(date.fromordinal(800000 + i)) for i in range(16)]
         self.assertEqual(len(set(cycle)), 16)
+        self.assertGreaterEqual(min(xp.TARGETS["practice"]), 15)
+        self.assertGreaterEqual(min(xp.TARGETS["reviews"]), 15)
+        self.assertGreaterEqual(xp.BONUSES["minutes"][0] / xp.TARGETS["minutes"][0], 2)
+        for kind, targets in xp.TARGETS.items():
+            rates = [b / t for t, b in zip(targets, xp.BONUSES[kind])]
+            self.assertEqual(rates, sorted(rates))
+            self.assertEqual(len(set(rates)), len(rates))
         for kind, target, bonus in cycle:
-            rates = (25, 40, 60, 75) if kind == "minutes" else (20, 35, 50, 65)
-            self.assertEqual(bonus, rates[xp.TARGETS[kind].index(target)])
+            self.assertEqual(bonus, xp.BONUSES[kind][xp.TARGETS[kind].index(target)])
         self.assertEqual(xp.summary(self.col)["level"], 0)
         for start in range(0, 16, 4):
             self.assertEqual({row[0] for row in cycle[start:start+4]}, set(xp.TARGETS))
         self.assertIsNone(db.snapshot(self.col, [])["xp"])
         self.assertEqual(xp.summary(self.col)["total"], 0)
-        self.assertEqual(xp.history(self.col), dict(days=[], before=None))
+        today = datetime.fromtimestamp(self.col.sched.day_cutoff).date() - timedelta(days=1)
+        today_kind, today_target, today_bonus = xp.challenge(today)
+        self.assertEqual(
+            xp.history(self.col),
+            dict(
+                days=[dict(date=today.isoformat(), kind=today_kind,
+                           target=today_target, progress=0, bonus=today_bonus)],
+                before=None,
+            ),
+        )
+        self.assertEqual(xp.history(self.col, today.isoformat()), dict(days=[], before=None))
         stamp = (self.col.sched.day_cutoff - 3600) * 1000
         for i, kind in enumerate([0, 0, 1, 2, 3, 4]):
             self.col.db.execute("insert into revlog values (?,?,?,?,?,?,?,?,?)",
@@ -146,7 +162,6 @@ class CollectionTests(unittest.TestCase):
         self.assertEqual(result["points"], dict(new=3, reviews=2, learning=1,
                                                 relearning=1, challenges=0))
         self.assertEqual(result["total"], 7)
-        today = datetime.fromtimestamp(self.col.sched.day_cutoff).date() - timedelta(days=1)
         ago = next(i for i in range(1, 9)
                    if xp.challenge(today - timedelta(days=i))[0] == "reviews")
         day = today - timedelta(days=ago)
@@ -163,12 +178,13 @@ class CollectionTests(unittest.TestCase):
                             previous - 20*86400000, 501, 0, 4, 1, 1, 0, 1000, 1)
         page = xp.history(self.col)
         self.assertEqual(len(page["days"]), 14)
-        self.assertEqual(page["days"][ago-1], dict(date=day.isoformat(), kind="reviews",
-                                                  target=target, progress=target, bonus=bonus))
+        self.assertEqual(page["days"][0]["date"], today.isoformat())
+        self.assertEqual(page["days"][ago], dict(date=day.isoformat(), kind="reviews",
+                                                 target=target, progress=target, bonus=bonus))
         older = xp.history(self.col, page["before"])
         self.assertIsNone(older["before"])
         self.assertEqual([d["date"] for d in page["days"] + older["days"]],
-                         [(today-timedelta(days=i)).isoformat() for i in range(1, ago+21)])
+                         [(today-timedelta(days=i)).isoformat() for i in range(0, ago+21)])
         self.col.db.execute("delete from revlog where id=?", previous)
         self.assertEqual(xp.summary(self.col)["points"]["challenges"], 0)
         self.assertEqual(xp.summary(self.col)["completed"], 0)

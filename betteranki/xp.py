@@ -9,11 +9,15 @@ from math import isqrt
 TARGETS = {
     "new": (10, 15, 20, 25),
     "reviews": (20, 40, 60, 90),
-    "practice": (10, 15, 20, 25),
+    "practice": (15, 20, 25, 30),
     "minutes": (20, 30, 45, 60),
 }
-BONUSES = (20, 35, 50, 65)
-TIME_BONUSES = (25, 40, 60, 75)
+BONUSES = {
+    "new": (20, 35, 50, 65),
+    "reviews": (20, 45, 75, 120),
+    "practice": (30, 45, 60, 75),
+    "minutes": (40, 65, 105, 150),
+}
 POINTS = {"new": 3, "reviews": 2, "learning": 1, "relearning": 1}
 
 
@@ -26,8 +30,7 @@ def challenge(day):
 
     kind = sorted(TARGETS, key=order)[slot]
     difficulty = (round_index + cycle + tuple(TARGETS).index(kind)) % 4
-    bonuses = TIME_BONUSES if kind == "minutes" else BONUSES
-    return kind, TARGETS[kind][difficulty], bonuses[difficulty]
+    return kind, TARGETS[kind][difficulty], BONUSES[kind][difficulty]
 
 
 def _activity(col, cutoff, start=0):
@@ -57,17 +60,22 @@ def _daily(day, counts):
 
 
 def history(col, before=None):
-    """Return up to two weeks, newest first, including days without answers."""
+    """Return up to two weeks, newest first, including today and missed days."""
     cutoff = datetime.fromtimestamp(col.sched.day_cutoff)
     today = cutoff.date() - timedelta(days=1)
-    end = min(date.fromisoformat(before), today) if before else today
+    tomorrow = cutoff.date()
+    end = min(date.fromisoformat(before), tomorrow) if before else tomorrow
     first = col.db.scalar("""
         select date(id/1000, 'unixepoch', 'localtime', ?) from revlog
         where type in (0,1,2) and ease between 1 and 4 order by id limit 1
         """, f"-{cutoff.hour} hours")
-    if not first or end.isoformat() <= first:
-        return dict(days=[], before=None)
+    if not first:
+        days = [] if before else [dict(date=today.isoformat(), **_daily(today, {}))]
+        return dict(days=days, before=None)
     oldest = date.fromisoformat(first)
+    if before and end <= oldest:
+        return dict(days=[], before=None)
+    oldest = min(oldest, today)
     start = max(oldest, end - timedelta(days=14))
     # Convert local boundaries separately so DST changes preserve study days.
     lower = datetime.combine(start, cutoff.time())

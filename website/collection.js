@@ -219,7 +219,7 @@ function browserXP() {
     if (!tasks.has(date)) {
       const index = Math.floor(Date.parse(date) / dayMs) % 4;
       const kind = ["new", "reviews", "practice", "minutes"][index];
-      tasks.set(date, { date, kind, target: [10, 20, 10, 20][index], progress: 0, bonus: kind === "minutes" ? 25 : 20 });
+      tasks.set(date, { date, kind, target: [10, 20, 15, 20][index], progress: 0, bonus: [20, 20, 30, 40][index] });
     }
     return tasks.get(date);
   }
@@ -240,7 +240,7 @@ function browserXP() {
   const daily = task(localDay());
   for (const entry of tasks.values()) entry.progress = Math.floor(entry.progress);
   return { total, points, rates, level, floor: 100 * level ** 2, next: 100 * (level+1) ** 2,
-    daily, completed, days: [...tasks.values()].reverse().slice(1) };
+    daily, completed, days: [...tasks.values()].sort((a, b) => b.date.localeCompare(a.date)) };
 }
 function snapshot() {
   const tree = collection.tree.map(deck => {

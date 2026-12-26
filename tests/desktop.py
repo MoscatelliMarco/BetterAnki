@@ -3151,7 +3151,8 @@ def check():
     mw.resize(1280, 860)
     pump(200)
     click("[data-challenges]")
-    assert js("document.querySelector('.challengeList').textContent.trim()") == "No past challenges"
+    assert js("document.querySelectorAll('.challengeList progress').length") == 1
+    assert js("document.querySelector('.challengeList .xpDaily b').textContent").startswith("+")
     click("#popup [data-dismiss]")
     old = (mw.col.sched.day_cutoff - 30 * 86400 - 3600) * 1000
     mw.col.db.execute("insert into revlog values (?,?,?,?,?,?,?,?,?)",
