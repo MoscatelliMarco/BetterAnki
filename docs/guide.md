@@ -93,6 +93,44 @@ Hover over **Show answer** or the space above it to see the remaining counts. Th
 
 ![Web demo showing a revealed card alongside the AI prompt preview](images/review.png)
 
+## Voice control
+
+Open **Settings → Voice → Models**. Select one controller and one transcriber. Switch on **Voice control** and grant Anki microphone access when prompted. Whisper and online transcribers are available across platforms. Apple Speech requires macOS 26 or newer. Parakeet Ultra, Cohere Transcribe 2 and Cohere Transcribe 2 Nano run locally on Apple silicon with macOS 15 or newer in packages that include the FluidAudio worker.
+
+For a local model, choose **Download**, wait for verification, then **Use model**. Expand the two-letter language badges for more languages. The controller badges highlight supported languages, with English recommended for BotPsy. Model sizes exclude runtime files, working memory and optional Apple speech assets. Retrying an interrupted model download resumes it when the server supports ranges. Local controllers run through a private llama.cpp process. Whisper uses a separate Python environment managed by uv. On Apple silicon with macOS 15 or newer, Parakeet Ultra and Cohere Transcribe 2 / 2 Nano run locally through FluidAudio. You need internet access during setup.
+
+For a hosted controller or transcriber, save the provider key. BetterAnki loads the model list automatically. Open the picker and type to filter models, or use the refresh button to reload the list. Pick a controller with tool calling. Saved keys stay masked and locked until you select **Edit**. Press Esc to cancel an edit. Ollama expects an API address ending in `/api`. Custom endpoints use OpenAI-compatible requests. BetterAnki remembers each provider's model and credentials separately. Changing a custom endpoint clears its saved credentials.
+
+The controller interprets commands. Choose OpenAI, Claude, Gemini, Kimi, DeepSeek, OpenRouter, Ollama or a custom endpoint as alternatives to the four downloads. For cloud transcription, choose OpenAI, Deepgram, Google Cloud or a custom endpoint. The **Default Ask AI** website is independent of both choices.
+
+| Action | Windows and Linux | macOS |
+| --- | --- | --- |
+| Open or close voice control | Ctrl+Shift+J | ⌘⇧J |
+| Toggle wake detection | Ctrl+Alt+J | ⌘⌥J |
+
+Edit either binding under **Voice → Behavior** or **Shortcuts**. Wake detection runs only with a local transcriber selected. When the panel is closed and wake detection is inactive, BetterAnki releases the microphone. Set an idle timeout or say “Close voice assistant” to end a session.
+
+The same voice panel follows you across Decks, Add, Browse, Stats, Settings, deck overview and review, including separate Native windows. Apple Speech and local models show partial text as you speak. Cloud transcription shows “Transcribing…” until the service returns the final text. If a command requires an active card, the panel explains why it cannot run outside review.
+
+The panel opens at the bottom left at 364 px wide. Drag it to move it or drag either side to adjust its width. In **Speech**, choose a system voice and control spoken replies and tool results. Card audio plays first. The microphone waits for 1.1 seconds of silence after normal speech. The trace shows replies as the controller streams them. Start speaking again to interrupt a pending response, or click **Stop** to interrupt transcription, generation or speech while keeping the session open.
+
+- Say “Find my biology deck” or describe what you want to study. Up to five matches appear above **Show tool calls**. Say a number or a unique deck name, or click a row. For one match, say or click **Yes** to study or **No** to dismiss it and try another search. On a deck overview, say “Start studying” to study the displayed deck.
+- Say “Show answer” before “Again”, “Hard”, “Good” or “Easy”. Pass/Fail mode accepts “Pass” and “Fail”. “Undo my last answer” restores the previous question if that review is still the latest undoable operation.
+- “Replay audio”, “Pause audio” and “Resume audio” control Anki’s card player. During playback, BetterAnki listens for “Pause audio” and ignores other commands to keep recorded speech from triggering card changes. Use headphones to keep the microphone from picking up the recording.
+- “What’s the current flag?” reads the color. Say “Flag this card blue” or “Remove the flag” to change it. You can also say “If it’s blue, change it to red” or “Bury this card if it has no flag”.
+- “Bury this card” hides it until the next study day. “Mark this card” and “Unmark this card” change Anki’s **marked** tag on the note, which affects every card made from that note.
+- “How am I doing?” reports today's activity. “Scroll down” moves the card. During review, “Open browser” opens the side browser. “Scroll browser up” moves it. “Close browser” dismisses it.
+- “Search” uses your Study search engine with the selected text or just the question. “Search selected text” prompts for a phrase if nothing is highlighted.
+- “Ask AI” drafts a message on the default enabled chat site. “Ask Claude” overrides it once. The draft includes the question before reveal and both sides afterward. You can explicitly request either side or both. Asking about a hidden answer leaves grading locked. A website requiring login needs manual sign-in.
+
+Manage each permission in **Tools**. Changes to General and Study settings and control of the MCP server start disabled. Shortcuts stay under manual control. Open **Show tool calls** to inspect results, undo an eligible rating or dismiss an entry. Dismissing an entry leaves **History** intact.
+
+### Privacy and storage
+
+Voice settings, downloaded models and history live in `.betteranki-voice` inside the current Anki profile. Saved API keys are stored in the local settings file in plain text. Protect profile access and backups. History contains transcripts, responses, processing durations and tool results. Delete a conversation or clear the history while the assistant is closed.
+
+A cloud transcriber receives microphone recordings only during an open session, including any card audio the microphone picks up while listening for a pause command. Local recognition stays on the device. Standard commands such as “Good” run directly. Other requests send the utterance and relevant state, including candidate deck names for deck searches, visible choices and settings when permitted, to the selected controller. Lookups send card text to the selected search or chat site. No microphone audio is attached to lookups. Each command uses the current screen independently of chat history.
+
 ## Browse
 
 Search by text or tag, filter by deck or card state, and edit a note alongside the results.
@@ -152,10 +190,13 @@ Programs with access to the profile token can use the enabled tools. Turn off th
 
 ## Development
 
-Use a Python environment with Anki and aqt installed. Build the archive before running the tests.
+Use a Python environment with Anki and aqt installed. Build the archive before running the tests. On Apple silicon, `python3 build.py` also builds the FluidAudio worker with Swift 6.2 or newer. The first build needs internet access to fetch the pinned dependency.
 
 ```sh
 python3 tests/test_collection.py
+python3 tests/test_voice.py
+python3 tests/test_voice_actions.py
+BA_TEST_VOICE=1 python3 tests/desktop.py
 python3 tests/desktop.py
 python3 tests/local_sync.py
 ```
@@ -182,3 +223,7 @@ Replace `BA_TEST_STUDY_CLICK=1` with `BA_TEST_STUDY_SPEED=1` to time five openin
 BetterAnki prepares an empty reviewer only when no other add-ons or custom reviewer scripts are active. With a pet on all pages it also prepares the empty answer bar. Anki selects the card, starts the timer and supplies the controls on demand. A change to either generated document forces a regular load of that document. Completion screens with scheduling details, deck descriptions or filtered deck actions use Anki's full page.
 
 For focused offscreen runs, set one of `BA_TEST_THEMES=1`, `BA_TEST_STUDY_KEYS=1`, `BA_TEST_FINISHED_BACK=1`, `BA_TEST_FINDER=1`, `BA_TEST_NATIVE_FINDER=1`, `BA_TEST_MOTION=1` or `BA_TEST_PETS=1` when running `tests/desktop.py`. Set `BETTERANKI_SHOTS` to an existing directory to save screenshots.
+
+For voice checks, set `BA_TEST_VOICE=1` and `BA_VOICE_DESIGN=swiss`, `still` or `native`. The default run uses a temporary collection and simulated services. Set `BA_VOICE_LIVE_SITES=1` for a separate signed-out test that opens the synthetic question in seven search engines and attempts unsent drafts on eight chat sites. Sites can receive draft text before submission.
+
+Run `python3 tests/voice_models.py Local q4 --directory /path/to/models` to exercise six synthetic requests with a downloaded controller. The other local IDs are `bot`, `lfm` and `q9`. For an API controller, pass the provider and model ID and set `VOICE_TEST_API_KEY` in the environment. These checks use no collection data.

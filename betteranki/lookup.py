@@ -164,13 +164,21 @@ def plain(html):
     return unescape(strip_html(re.sub(r"(?i)<(?:br|/p|/div|hr)\b[^>]*>", "\n", html))).strip()
 
 
-def request(provider, selection, card, *, revealed=False):
+def request(provider, selection, card, *, revealed=False, scope="auto", text_only=False):
     if provider in ENGINES:
         query = selection or plain(card.question())
         return ENGINES[provider] + quote_plus(query), "", []
     front = card.question()
     images = Images(mw.col.media.dir())
-    question = images.render(front)
+    render = plain if text_only else images.render
+    if scope in ("answer", "both", "question"):
+        revealed = scope != "question"
+    question = render(front)
+    if scope == "answer":
+        answer = plain(card.answer()).removeprefix(question).strip()
+        if not answer:
+            raise ValueError("No answer text is available.")
+        return CHATS[provider], "Explain why the answer is correct.\n\n**Answer:**\n" + answer, []
     back = card.answer() if revealed else ""
     prompt = "Explain what the question is asking"
     prompt += " and why the answer is correct." if revealed else " without giving away the answer."
@@ -178,7 +186,7 @@ def request(provider, selection, card, *, revealed=False):
         prompt += f" Focus on the selected text and explain how it fits.\n\n**Selected text:**\n{selection}"
     prompt += f"\n\n**Question:**\n{question}"
     if revealed:
-        answer = images.render(back)
+        answer = render(back)
         if question and answer.startswith(question) and answer != question:
             answer = answer[len(question):].strip()
         prompt += f"\n\n**Answer:**\n{answer}"
@@ -451,6 +459,8 @@ class Panel(QWidget):
         self.preferred = 490
         self.script = script
         self.serial = 0
+        self.request_id = 0
+        self.draft_error = ""
         self.prompt_inserted = False
         self.origin = ""
         self.engine = None
@@ -631,6 +641,7 @@ class Panel(QWidget):
         self.grip.raise_()
 
     def dismiss(self):
+        self.request_id += 1
         self.hide()
         self.timer.stop()
         self.resize_check.stop()
@@ -656,6 +667,8 @@ class Panel(QWidget):
             self.timer.stop()
 
     def open_request(self, url, prompt, images):
+        self.request_id += 1
+        self.draft_error = ""
         self.serial += 1
         self.timer.stop()
         self.resize_check.stop()
@@ -684,6 +697,8 @@ class Panel(QWidget):
         self.browser.setUrl(self.destination)
 
     def loaded(self, ok):
+        if self.prompt and not self.isHidden():
+            self.draft_error = "" if ok else "The chat site could not load. Check the connection and try again."
         if ok and not self.prompt_inserted and self.prompt and not self.isHidden():
             self.start_fill()
 
@@ -709,6 +724,7 @@ class Panel(QWidget):
                 self.resize_check.stop()
                 return
             if result == "occupied":
+                self.draft_error = "Existing draft preserved. Open an empty chat and try again."
                 self.site.setAccessibleDescription("Draft preserved. Open an empty chat or right-click here to copy the prompt.")
             elif result in ("inserted", "matched"):
                 self.checking = True

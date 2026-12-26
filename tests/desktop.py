@@ -1528,7 +1528,256 @@ def check_finder(addon):
     click(".brand")
     shot("decks-settings")
     assert js("getComputedStyle(document.querySelector('.home')).visibility === 'visible'")
+    find(view, "pyt")
+    QTest.keyClick(view.focusProxy(), Qt.Key.Key_Escape)
+    pump(250)
+    assert js("document.querySelector('#preferences').open")
+    find(view, "pyt")
+    QTest.keyClick(view.focusProxy(), Qt.Key.Key_Return)
+    pump(1800)
+    assert mw.state == "review" and not addon.settings_open
+    addon.go("Settings")
+    pump(900)
+    find(view, "sample chi", expected="Child")
+    QTest.keyClick(view.focusProxy(), Qt.Key.Key_Return)
+    pump(1600)
+    assert mw.state == "deckBrowser" and not addon.pending_page
+    assert js("""!document.querySelector('#preferences[open], #ba-finder') &&
+        !!document.querySelector('[data-tag="Sample::Child"][aria-pressed=true]')""")
     print("Finder OK")
+
+
+def check_voice_pages(addon):
+    import wave
+    from unittest.mock import patch, Mock
+    from PyQt6.QtMultimedia import QAudioFormat
+    from aqt.qt import QLabel, QKeySequence, QEvent, QKeyEvent
+
+    voice = addon.voice
+    panel = voice.panel
+    audio = voice.audio
+    voice.config.update(enabled=True, controller="Ollama", speech="Local", language="en-US",
+                        timeout=0, replies=False, feedback=False, wake=False)
+    voice.store.profile("controller")["model"] = "test"
+    voice.store.profile("speech")["model"] = "mac"
+    with wave.open(os.environ["BA_VOICE_AUDIO"]) as clip:
+        assert clip.getparams()[:3] == (1, 2, 16000)
+        speech = clip.readframes(clip.getnframes())
+    audio.fmt = QAudioFormat()
+    audio.fmt.setChannelCount(1)
+    audio.fmt.setSampleRate(16000)
+    audio.fmt.setSampleFormat(QAudioFormat.SampleFormat.Int16)
+    device = audio.device = Mock()
+    def feed(raw):
+        device.readAll.return_value = raw
+        audio.read()
+    def wait_for(predicate):
+        for _ in range(250):
+            pump(40)
+            if predicate():
+                return
+        raise AssertionError((page, panel.state.text(), panel.transcript.text(), panel.trace.entries[-2:]))
+    def shortcut(host):
+        binding = QKeySequence(addon.bindings()["voiceSession"][0])[0]
+        target = host.focusWidget() or host
+        app.sendEvent(target, QKeyEvent(QEvent.Type.KeyPress, binding.key(), binding.keyboardModifiers()))
+        pump(200)
+        assert voice.active, (page, target)
+    def visible(widget, host):
+        assert widget.isVisibleTo(host) and widget.isVisible(), (page, widget)
+        center = widget.mapTo(host, widget.rect().center())
+        hit = host.childAt(center)
+        assert hit is panel or panel.isAncestorOf(hit), (page, center, hit, widget.text())
+    def capture(host, name):
+        folder = os.getenv("BETTERANKI_SHOTS")
+        if not folder:
+            return
+        path = str(Path(folder) / (design + "-" + name + ".png"))
+        if app.platformName() != "cocoa":
+            host.grab().save(path)
+            return
+        # QWidget.grab includes children even when WebEngine covers them on macOS.
+        # Capture only the test profile's NSWindow, including the compositor layers.
+        import ctypes as c
+        import subprocess
+        lib = c.CDLL("/usr/lib/libobjc.A.dylib")
+        sel = c.CFUNCTYPE(c.c_void_p, c.c_char_p)(("sel_registerName", lib))
+        send = c.CFUNCTYPE(c.c_void_p, c.c_void_p, c.c_void_p)(("objc_msgSend", lib))
+        win = send(int(host.winId()), sel(b"window"))
+        number = send(win, sel(b"windowNumber"))
+        subprocess.run(["/usr/sbin/screencapture", "-x", "-o", "-l", str(number), path], check=True)
+        if name.startswith("live-"):
+            # Compare the glyphs inside the actual window with Qt's rendering.
+            # Anchor to the bottom to exclude the native title bar.
+            from aqt.qt import QImage, QPoint
+            window = QImage(path)
+            label = panel.transcript
+            origin = label.mapTo(host, QPoint())
+            scale = window.width() / host.width()
+            expected = label.grab().toImage()
+            actual = window.copy(round(origin.x() * scale),
+                                 window.height() - round((host.height() - origin.y()) * scale),
+                                 expected.width(), expected.height())
+            def ink(image):
+                base = image.pixelColor(0, 0).lightness()
+                return {(x, y) for y in range(image.height()) for x in range(image.width())
+                        if abs(image.pixelColor(x, y).lightness() - base) > 40}
+            letters = ink(expected)
+            overlap = len(letters & ink(actual)) / max(1, len(letters))
+            assert overlap > .75, (page, overlap, path)
+
+    def check(host=mw):
+        print("Checking transcript on", page, type(host))
+        if not voice.active:
+            shortcut(host)
+        visible(panel.state, host)
+        assert panel.parentWidget() is host
+        expected = {"Review": "review", "Overview": "Deck"}.get(page, page)
+        if design == "native":
+            expected = {"Decks": "deckBrowser", "Overview": "overview"}.get(page, expected)
+        if host is not mw:
+            expected = type(host).__name__
+        assert voice.context()["page"] == expected, (voice.context()["page"], expected)
+        feed(speech)
+        assert "Transcribing" in panel.state.text()
+        wait_for(lambda: bool(panel.transcript.text()))
+        pump(240)
+        visible(panel.transcript, host)
+        capture(host, "live-" + page)
+        if page == "Browse":
+            voice.store.change("panelStyle", "transparent")
+            addon.style_voice_panel()
+            pump(250)
+            capture(host, "transparent-" + page)
+            voice.store.change("panelStyle", "solid")
+            addon.style_voice_panel()
+        feed(bytes(16000))
+        assert not voice.processing and audio.loud
+        feed(bytes(20800))
+        assert panel.transcript.text()
+        assert "Transcribing" in panel.state.text()
+        visible(panel.state, host)
+        wait_for(lambda: not voice.processing and not voice.pending)
+        pump(300)
+        labels = panel.trace.scroll.findChildren(QLabel, "userText")
+        assert "show" in labels[-1].text().lower(), labels[-1].text()
+        visible(labels[-1], host)
+        capture(host, "done-" + page)
+        if page != "Review":
+            assert panel.calls.entries[0]["status"] == "failed"
+        else:
+            assert mw.reviewer.state == "answer"
+    with patch.object(audio, "start"), patch.object(audio, "say"):
+        for design in os.getenv("BA_PAGE_THEMES", "swiss still native").split():
+            addon.conf.update(design=design, showPet=True, petPages="all", pet="cat")
+            addon.appearance()
+            pump(800)
+            page = "Decks"
+            check()
+            for page in ("Add", "Browse", "Stats"):
+                addon.go(page)
+                pump(950)
+                if design == "native":
+                    host = next(w for w in app.topLevelWidgets() if w.isVisible()
+                                and type(w).__name__ in ("AddCards", "NewAddCards", "Browser", "NewDeckStats", "DeckStats"))
+                    host.activateWindow()
+                    pump(200)
+                    check(host)
+                    host.close()
+                    pump(450)
+                    assert panel.parentWidget() is mw
+                else:
+                    check()
+            addon.go("Decks")
+            pump(550)
+            page = "Settings"
+            addon.go(page)
+            pump(500)
+            check()
+            click("[data-close-settings]")
+            page = "Overview"
+            if design == "native":
+                addon.go("overview:" + str(mw.col.decks.id("Knowledge Base::SWE::Python")))
+                pump(850)
+            else:
+                click(".row .name", wait=500)
+            check()
+            page = "Review"
+            if design == "native":
+                click("#study", mw.web, wait=1200)
+            else:
+                target = int(js("document.querySelector('.deckStudy [data-start]').dataset.start"))
+                voice.command("Start studying")
+                wait_for(lambda: mw.state == "review" and not voice.pending)
+                pump(950)
+                assert mw.col.decks.get_current_id() == target
+            check()
+            voice.close()
+            addon.go("Decks")
+            pump(950)
+    print("Voice page tests passed")
+
+
+def check_pet_stacking(addon):
+    from aqt.qt import QPoint
+
+    # Put the panel and pet at the same point and hit-test the real Qt window.
+    # No microphone or model is needed for this layout check.
+    voice = addon.voice
+    voice.timer.stop()
+    voice.active = True
+    panel = voice.panel
+    panel.pos_saved = QPoint(0, mw.height())
+    panel.bottom_pinned = True
+    panel.update_text("Listening")
+
+    def check_overlap(page, web):
+        assert web.isVisible() and panel.isVisible(), (design, page)
+        pos = js("""(() => {
+            const restore = window.baPet?.restore || window.BA.restorePet;
+            restore({kind:'cat',fraction:.12});
+            const pets = document.querySelectorAll('#ba-pet');
+            if (pets.length !== 1 || getComputedStyle(pets[0]).visibility !== 'visible') return;
+            const r = pets[0].getBoundingClientRect();
+            return [r.x+r.width/2, r.y+r.height/2];
+        })()""", web)
+        assert pos, (design, page)
+        point = web.mapTo(mw, QPoint(*(round(x*web.zoomFactor()) for x in pos)))
+        hit = mw.childAt(point)
+        assert hit is panel or panel.isAncestorOf(hit), (design, page, hit, point, panel.geometry())
+        shot(f"pet-voice-{design}-{page}")
+
+    did = mw.col.decks.id("Knowledge Base::SWE::Python")
+    for design in ("swiss", "still", "native"):
+        addon.conf.update(design=design, showPet=True, petPages="all", pet="cat", petSize="small")
+        addon.appearance()
+        pump(650)
+        if design == "native":
+            check_overlap("Decks", mw.web)
+        else:
+            for page in ("Add", "Browse", "Stats", "Decks"):
+                click(f".tabs [data-view={page}]", wait=400)
+                check_overlap(page, view)
+        addon.go("Settings")
+        pump(450)
+        click("[data-category=Study]")
+        check_overlap("Settings", view)
+        click("[data-close-settings]", wait=450)
+        if design == "native":
+            addon.go("overview:" + str(did))
+            pump(800)
+            check_overlap("Overview", mw.web)
+            click("#study", mw.web, wait=900)
+        else:
+            click(".row .name", wait=500)
+            check_overlap("Overview", view)
+            click(".deckStudy [data-start]", wait=900)
+        assert mw.state == "review"
+        check_overlap("Review", mw.web)
+        addon.go("Decks")
+        pump(900)
+    voice.close()
+    print("Pet and voice panel stacking passed")
 
 
 def check_pets(addon):
@@ -3132,6 +3381,901 @@ def check_native_theme(addon):
     print("Native theme checks passed")
 
 
+def check_voice_sites(addon, voice, lookup):
+    """Optional live check in this test's signed-out profile. Never submit chat drafts."""
+    from aqt.qt import QEvent
+
+    sites = os.environ["BA_VOICE_LIVE_SITES"]
+    if sites != "1":
+        assert sites in lookup.CHATS
+    for engine in lookup.ENGINES if sites == "1" else ():
+        addon.conf["engine"] = engine
+        voice.command("Search")
+        panel = addon.lookup_panel
+        pump(300)
+        for _ in range(40):
+            if not panel.browser.page().isLoading():
+                break
+            pump(200)
+        pump(500)
+        print(
+            "Web search",
+            engine,
+            panel.browser.url().host(),
+            panel.browser.title()[:80],
+            js("document.querySelectorAll('a[href^=https]').length", panel.browser),
+        )
+        shot("search-" + engine)
+        panel.dismiss()
+    for site in lookup.CHATS:
+        if sites not in ("1", site):
+            continue
+        addon.conf["also" + site] = True
+        voice.command("Ask " + site)
+        panel = addon.lookup_panel
+        event = voice.panel.calls.entries[0]
+        for _ in range(70):
+            pump(200)
+            if panel.prompt_inserted or event["status"] == "failed":
+                break
+        print(
+            "Chat site",
+            site,
+            panel.browser.url().host(),
+            "Draft inserted" if panel.prompt_inserted else event.get("detail", "Timed out"),
+        )
+        shot("chat-" + site)
+        panel.dismiss()
+        addon.conf["also" + site] = site == "ChatGPT"
+    voice.close()
+    addon.close_lookup()
+    app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    pump(800)
+
+
+def check_voice(addon):
+    from unittest.mock import patch
+    from urllib.parse import quote_plus
+    from betteranki import lookup
+    from betteranki.voice.audio import remove_echo
+
+    voice = addon.voice
+    assert not remove_echo("Show answer", "The command is show answer.")
+    assert remove_echo("item added. Stop, show answer.", "The last item added.") == "Stop, show answer."
+    click(".brand")
+    # Verify Voice sits directly under Study and above Shortcuts.
+    assert js(
+        "Array.from(document.querySelectorAll('.prefNav button')).map(b=>b.dataset.category)"
+    ) == ["General", "Study", "Voice", "Shortcuts", "MCP server"]
+    click("[data-category=Voice]")
+    assert js("document.querySelectorAll('.vModel').length") >= 4
+    assert js("document.querySelectorAll('.vRoot select').length") == 0
+    assert not js("document.body.innerText.includes('Choose a controller model.')")
+    click("[data-voice=enabled]")
+    assert voice.config["enabled"] and js("!!document.querySelector('.vNotice')")
+    click("[data-voice=enabled]")
+    assert not voice.config["enabled"]
+    # Verify invalid field errors appear directly under the offending field.
+    js("document.getElementById('v-language').value='!!!';document.querySelector('[data-vsave=language]').click()")
+    pump(200)
+    assert js("!!document.querySelector('.vFieldError')")
+    assert js("document.querySelector('.vFieldError').previousElementSibling.contains(document.getElementById('v-language'))")
+    js("document.querySelector('.vFieldError').scrollIntoView()")
+    pump(100)
+    shot("voice-error-inline")
+    js("document.getElementById('v-language').value='';document.querySelector('[data-vsave=language]').click()")
+    pump(150)
+    for theme in ("swiss", "still", "native"):
+        addon.conf["design"] = theme
+        addon.conf["theme"] = "dark"
+        addon.appearance()
+        pump(200)
+        shot("voice-dark-" + theme)
+        addon.conf["theme"] = "light"
+        addon.appearance()
+        pump(350)
+        shot("voice-" + theme)
+        assert js(
+            "document.querySelector('.vRoot').scrollWidth<=document.querySelector('.settings').clientWidth"
+        )
+        addon.conf["theme"] = "system"
+        addon.appearance()
+        mw.resize(560, 660)
+        pump(200)
+        assert js(
+            "document.querySelector('.vRoot').scrollWidth<=document.querySelector('.settings').clientWidth"
+        )
+        mw.resize(1280, 860)
+        pump(200)
+    addon.conf["design"] = os.getenv("BA_VOICE_DESIGN", "swiss")
+    addon.appearance()
+    pump(350)
+    assert js("getComputedStyle(document.querySelector('.vRoot nav button[aria-pressed=true]')).borderRadius") == "0px"
+    # Verify Apple Speech is FIRST inside Local on macOS and has no separate provider option.
+    click('[data-drop="voice:speech"]')
+    pump(150)
+    assert not js(
+        "Array.from(document.querySelectorAll('.dropmenu:not([hidden]) button')).some(b => b.textContent === 'Apple Speech')"
+    )
+    js("document.querySelector('.dropmenu:not([hidden]) [data-value=Local]').click()")
+    pump(250)
+    assert js("document.querySelectorAll('.vModel').length") >= 7
+    if sys.platform == "darwin":
+        assert js(
+            "document.querySelectorAll('.vGroup')[1].querySelector('.vModel').dataset.model === 'mac'"
+        )
+    addon_runtime = sys.modules[type(voice.runtime).__module__]
+    if addon_runtime.FLUID_SUPPORTED:
+        assert addon_runtime.FLUID_WORKER.is_file()
+        for key, label in (
+            ("parakeet-ultra", "~632 MB"),
+            ("cohere-2", "~4.26 GB"),
+            ("cohere-2-nano", "~456 MB"),
+        ):
+            assert js(f"!!document.querySelector('[data-model={key}] [data-vinstall={key}]')")
+            assert js(f"document.querySelector('[data-model={key}] .vModelSize').textContent") == label
+    assert js("document.querySelectorAll('[data-vreveal]').length") == 2
+    assert not js("document.querySelector('.vRoot').textContent.includes('Language highlights')")
+    js("document.querySelector('[data-model=base] .vCodesMore').click()")
+    pump(150)
+    codes_info = js(
+        "(()=>{const codes=document.querySelector('[data-model=base] .vCodes');const chips=codes.querySelectorAll('span');const last=chips[chips.length-1].getBoundingClientRect();const btn=codes.querySelector('.vCodesMore').getBoundingClientRect();return {text:codes.querySelector('.vCodesMore').textContent,last:{l:last.left,r:last.right,t:last.top,b:last.bottom},btn:{l:btn.left,r:btn.right,t:btn.top,b:btn.bottom}};})()"
+    )
+    assert (
+        codes_info["text"] == "−"
+        and codes_info["btn"]["l"] >= codes_info["last"]["r"] - 1
+        and abs(codes_info["btn"]["t"] - codes_info["last"]["t"]) < 6
+    ), codes_info
+    # Simulate an inline install progress bar inside BotPsy.
+    js("document.querySelector('[data-model=bot]').insertAdjacentHTML('beforeend', `<div class=\"vModelProgress\" role=\"status\"><div class=\"vProgressBar\"><div class=\"vProgressFill\" style=\"width:42%\"></div></div><span class=\"vProgressText\">Model · 42%</span></div>`)")
+    js("document.querySelector('[data-model=bot]').scrollIntoView()")
+    pump(150)
+    shot("voice-progress-inline")
+    js("document.querySelector('.vModelProgress')?.remove()")
+    js("document.querySelector('[data-model=base]').scrollIntoView()")
+    pump(150)
+    assert js(
+        "(()=>{const h=document.querySelector('.vHeader');const s=document.querySelector('#preferences .settings');s.scrollTop=160;const hr=h.getBoundingClientRect(),sr=s.getBoundingClientRect(),wt=getComputedStyle(h.querySelector('.prefToggle'));return Math.abs(hr.top-sr.top)<=2 && wt.fontWeight==='500';})()"
+    )
+    assert js(
+        "(()=>{const b=document.querySelector('.vRevealBtn');const cs=getComputedStyle(b);return cs.fontWeight==='400' && cs.paddingRight==='2px' && !!b.querySelector('svg');})()"
+    )
+    shot("voice-transcribers")
+    assert js(
+        "Array.from(document.querySelectorAll('.vCodes span[data-info]')).every(el=>/^[A-Z]{2}$/.test(el.textContent) && !el.hasAttribute('title'))"
+    )
+    # Check custom dropdown on Controller
+    click('[data-drop="voice:controller"]')
+    pump(150)
+    assert js("!!document.querySelector('.dropmenu:not([hidden])')")
+    shot("voice-dropdown")
+    # Verify OpenAI provider shows locked key Edit flow, auto-loaded searchable model picker,
+    # refresh spinner, and linked invalid-API-key errors (no Model ID or Remove saved key).
+    with patch("betteranki.voice.providers.list_models", side_effect=ValueError("OpenAI denied access. Check the saved key and model access.")):
+        js("document.querySelector('[data-vchoice=controller][data-value=OpenAI]').click()")
+        pump(150)
+        assert not js("document.querySelector('.vRoot').textContent.includes('Remove saved key')")
+        assert not js("document.querySelector('.vRoot').textContent.includes('Model ID')")
+        assert not js("document.querySelector('.vRoot').textContent.includes('Load available models')")
+        js("document.getElementById('v-controller/OpenAI/key').value = 'sk-bad'")
+        js("document.querySelector('[data-vsave=\"controller/OpenAI/key\"]').click()")
+        pump(350)
+        assert js("document.getElementById('v-controller/OpenAI/key').disabled")
+        assert js("getComputedStyle(document.getElementById('v-controller/OpenAI/key')).cursor") == "not-allowed"
+        assert js("document.querySelector('[data-vedit=\"controller/OpenAI/key\"]').getAttribute('aria-label')") == "Edit API key"
+        assert js("document.querySelector('[data-drop=\"voice:controller/OpenAI/model\"]').textContent.includes('Cannot select a model')")
+        assert js("document.querySelector('[data-drop=\"voice:controller/OpenAI/model\"]').disabled")
+        assert js("Array.from(document.querySelectorAll('.vFieldError')).map(e=>e.textContent).some(t=>t.includes('denied access'))")
+        assert js("Array.from(document.querySelectorAll('.vFieldError')).map(e=>e.textContent).some(t=>t.includes('API key is invalid'))")
+        js("document.querySelector('#preferences .settings').scrollTop = 0")
+        pump(100)
+        shot("voice-api-error")
+        # Clicking Edit unlocks the key input and Escape cancels back to locked state.
+        js("document.querySelector('[data-vedit=\"controller/OpenAI/key\"]').click()")
+        pump(100)
+        assert not js("document.getElementById('v-controller/OpenAI/key').disabled")
+        js("document.getElementById('v-controller/OpenAI/key').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))")
+        pump(100)
+        assert js("document.getElementById('v-controller/OpenAI/key').disabled")
+    with patch("betteranki.voice.providers.list_models", return_value=["gpt-4o", "gpt-4.1-mini", "o4-mini"]):
+        assert js("""(() => {
+            const button = document.querySelector('[data-vrefresh=controller]');
+            button.click();
+            const model = document.querySelector('[data-drop="voice:controller/OpenAI/model"]');
+            return button.disabled && button.classList.contains('spinning') &&
+                   model.disabled && model.textContent.includes('Loading models');
+        })()""")
+        pump(350)
+        assert not js("document.querySelector('[data-drop=\"voice:controller/OpenAI/model\"]').disabled")
+        click('[data-drop="voice:controller/OpenAI/model"]')
+        pump(150)
+        js("(()=>{const s=document.querySelector('.vDropSearch');s.value='4.1';s.dispatchEvent(new Event('input',{bubbles:true}));})()")
+        pump(100)
+        assert js("document.querySelectorAll('.vDropList button').length") == 1
+        assert js("document.querySelector('.vDropList button').textContent") == "gpt-4.1-mini"
+        shot("voice-model-search")
+        js("document.querySelector('.vDropList button').click()")
+        pump(150)
+        assert voice.store.profile("controller", "OpenAI")["model"] == "gpt-4.1-mini"
+    # Return to Local controller for the remaining checks.
+    click('[data-drop="voice:controller"]')
+    pump(120)
+    js("document.querySelector('[data-vchoice=controller][data-value=Local]').click()")
+    pump(150)
+    # Check Speech tab: no Read questions/answers, custom dropdown + sample playback
+    click("[data-vtab=Speech]")
+    pump(200)
+    assert not js("document.querySelector('.vRoot').textContent.includes('Read questions')")
+    assert not js("document.querySelector('.vRoot').textContent.includes('Read answers')")
+    click('[data-drop="voice:speaker"]')
+    pump(150)
+    assert js("document.querySelectorAll('.dropmenu:not([hidden]) button').length") >= 1
+    shot("voice-speech")
+    with patch.object(voice.audio, "preview_voice") as prev_voice:
+        js("document.querySelector('.dropmenu:not([hidden]) button').click()")
+        pump(200)
+        prev_voice.assert_called_once()
+    # Check Behavior tab: Default Ask AI buttons, expandable wake phrase, compact choices
+    click("[data-vtab=Behavior]")
+    pump(200)
+    assert js("document.querySelectorAll('.vSiteChoices button').length") >= 1
+    assert not js("document.querySelector('.vRoot').textContent.includes('Solid is the default')")
+    assert js("document.querySelector('[data-vopt=panelStyle][data-value=solid]').getAttribute('aria-pressed')") == "true"
+    click("[data-vopt=panelStyle][data-value=transparent]")
+    pump(150)
+    assert voice.config["panelStyle"] == "transparent"
+    assert voice.panel.property("panelStyle") == "transparent"
+    click("[data-vopt=panelStyle][data-value=solid]")
+    pump(150)
+    assert voice.config["panelStyle"] == "solid"
+    assert voice.panel.property("panelStyle") == "solid"
+    # Verify shortcut hint text is removed on Behavior and Shortcuts.
+    assert not js("document.querySelector('.keyHelp')")
+    assert js("getComputedStyle(document.querySelector('.keyGuide')).display") == "none"
+    # Verify horizontal edge consistency across Behavior rows.
+    align = js(
+        "(()=>{const b=document.querySelector('.vBody > .binding').getBoundingClientRect();const w=document.querySelector('#v-wake').closest('.prefToggle').getBoundingClientRect();const c=document.querySelector('.vChoiceRow').getBoundingClientRect();return {bl:b.left,wl:w.left,cl:c.left,br:b.right,wr:w.right,cr:c.right};})()"
+    )
+    assert max(align["bl"], align["wl"], align["cl"]) - min(align["bl"], align["wl"], align["cl"]) <= 1, align
+    assert max(align["br"], align["wr"], align["cr"]) - min(align["br"], align["wr"], align["cr"]) <= 1, align
+    # Verify Wake phrase opens inline menu when toggled on and collapses cleanly to 0px.
+    click("#v-wake")
+    pump(250)
+    assert voice.config["wake"] and js("!!document.querySelector('#wakeList:not([inert])')")
+    assert js("document.querySelector('#v-phrase').disabled && !!document.querySelector('[data-vedit=phrase] svg')")
+    click("[data-vedit=phrase]")
+    assert js("document.activeElement.id === 'v-phrase' && !!document.querySelector('[data-vsave=phrase] svg')")
+    js("document.querySelector('#v-phrase').value='Hello Anki'")
+    click("[data-vsave=phrase]")
+    assert voice.config["phrase"] == "Hello Anki" and js("document.querySelector('#v-phrase').disabled")
+    click("[data-vedit=phrase]")
+    js("""const phraseInput = document.querySelector('#v-phrase');
+          phraseInput.value = 'Hey Anki';
+          phraseInput.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}))""")
+    pump(200)
+    assert voice.config["phrase"] == "Hey Anki" and js("document.querySelector('#v-phrase').disabled")
+    shot("voice-behavior")
+    js("document.querySelector('[data-vexpand=wake]').click()")
+    pump(280)
+    assert js("document.querySelector('#wakeList[inert]').getBoundingClientRect().height") < 1
+    shot("voice-behavior-closed")
+    assert js("document.querySelectorAll('.vRoot [data-record]').length") == 4
+    click("[data-record=voiceSession]")
+    js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'F8',bubbles:true}))")
+    pump(150)
+    assert addon.bindings()["voiceSession"] == ["F8"]
+    click("[data-category=Shortcuts]")
+    assert not js("document.querySelector('.keyHelp')")
+    assert js("document.querySelector('[data-record=voiceSession]').textContent") == "F8"
+    click("[data-record=voiceWake]")
+    js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'F9',bubbles:true}))")
+    pump(150)
+    click("[data-category=Voice]")
+    assert js("document.querySelector('[data-record=voiceWake]').textContent") == "F9"
+    click("#v-wake")
+    pump(150)
+    click("[data-vtab=Tools]")
+    pump(200)
+    assert js("document.querySelectorAll('.vRoot input').length") == 1 + len(voice.store.permissions)
+    assert js("document.querySelectorAll('.vTools .mcpTool .access').length") == len(voice.store.permissions)
+    assert js("document.querySelectorAll('.vToolGroup').length") == 6
+    assert js("Array.from(document.querySelectorAll('.vTools .mcpTool b')).map(b=>b.textContent)") == [
+        "show", "rate", "undo", "replay_audio", "pause_audio",
+        "get_flag", "set_flag", "mark_card", "bury_card", "find_deck", "decks", "start", "search", "ask",
+        "scroll", "browser_open", "browser_scroll", "browser_close", "stats", "get_settings", "update_settings", "close",
+    ]
+    group_css = js(
+        "(()=>{const g=document.querySelectorAll('.vToolGroup')[1];const h=g.querySelector('h3');const gs=getComputedStyle(g),hs=getComputedStyle(h),gr=g.getBoundingClientRect(),hr=h.getBoundingClientRect();return {gbt:gs.borderTopWidth,hbt:hs.borderTopWidth,hbb:hs.borderBottomWidth,htt:hs.textTransform,hfs:hs.fontSize,leftGap:hr.left-gr.left};})()"
+    )
+    assert (
+        group_css["gbt"] == "0px"
+        and group_css["hbt"] == "0px"
+        and group_css["hbb"] == "0px"
+        and group_css["htt"] == "none"
+        and group_css["hfs"] == "13px"
+        and group_css["leftGap"] < 12
+    ), group_css
+    shot("voice-tools")
+    click("[data-vtab=History]")
+    click("[data-close-settings]")
+    voice.config.update(enabled=True, controller="Ollama", speech="Local", replies=False)
+    voice.store.profile("controller")["model"] = "test"
+    voice.store.profile("speech")["model"] = "base"
+
+    def action(tool, **args):
+        voice.execute(tool, args, args.get("rating", ""))
+        for _ in range(60):
+            pump(60)
+            if not voice.pending:
+                break
+        assert voice.panel.calls.entries[0]["status"] == "done", voice.panel.calls.entries[0]
+
+    with (
+        patch.object(voice.runtime, "available", return_value=True),
+        patch.object(voice.audio, "start"),
+        patch.object(voice.audio, "say"),
+    ):
+        from aqt.qt import QEvent, QKeyEvent, Qt
+
+        def shortcut(key):
+            event = QKeyEvent(QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier)
+            assert addon.eventFilter(mw, event)
+
+        shortcut(Qt.Key.Key_F9)
+        assert voice.config["wake"]
+        shortcut(Qt.Key.Key_F9)
+        assert not voice.config["wake"]
+        shortcut(Qt.Key.Key_F8)
+        assert voice.active
+        # Verify voice panel stays raised above non-study pages (Decks) and shows study-only errors.
+        assert mw.state == "deckBrowser"
+        assert voice.panel.isVisible()
+        hit = mw.childAt(voice.panel.geometry().center())
+        assert hit is voice.panel or voice.panel.isAncestorOf(hit), (hit, voice.panel.geometry(), addon.view.parentWidget())
+        voice.execute("show", {}, "Show answer")
+        pump(200)
+        assert voice.panel.calls.entries[0]["status"] == "failed"
+        assert voice.panel.calls.entries[0]["detail"] == "Open a card in Study first."
+        voice.command("Open the browser")
+        assert voice.panel.calls.entries[0]["detail"] == "Open a card in Study first."
+        assert not addon.lookup_panel
+        shot("voice-decks-panel")
+        # Also confirm Settings keeps voice panel above self.view.
+        addon.go("Settings")
+        pump(350)
+        assert voice.panel.isVisible()
+        hit = mw.childAt(voice.panel.geometry().center())
+        assert hit is voice.panel or voice.panel.isAncestorOf(hit), (hit, voice.panel.geometry())
+        click("[data-close-settings]")
+        pump(200)
+        # Verify empty drawer hugs "No tool calls yet." without extra min-height spacing.
+        voice.panel.reset()
+        voice.panel.update_text("Listening")
+        voice.panel.toggle.click()
+        pump(260)
+        assert voice.panel.calls.scroll.height() <= 26, voice.panel.calls.scroll.height()
+        # Verify panel width is clamped between MIN_WIDTH and MAX_WIDTH.
+        voice.panel.custom_width = 100
+        assert voice.panel.target_width() == voice.panel.MIN_WIDTH
+        voice.panel.custom_width = 999
+        assert voice.panel.target_width() == voice.panel.MAX_WIDTH
+        voice.panel.custom_width = voice.panel.DEFAULT_WIDTH
+        voice.panel.toggle.click()
+        pump(260)
+        action("stats")
+        voice.respond("This is an example of a longer reply. " * 20)
+        pump(200)
+        assert voice.panel.trace.scroll.verticalScrollBar().maximum() > 0
+        assert voice.panel.resize_trace.isVisible()
+        voice.panel.resize_trace.click()
+        pump(260)
+        assert voice.panel.trace.scroll.height() > 152
+        voice.panel.resize_trace.click()
+        pump(260)
+        voice.command("Stop")
+        voice.error("Context window exceeded in test.")
+        pump(100)
+        assert any(e["kind"] == "error" for e in voice.panel.trace.entries)
+        voice.respond("Short reply")
+        pump(100)
+        voice.config["timeout"] = 30
+        voice.last -= 31
+        with patch.object(voice.audio, "card_audio", return_value=True):
+            voice.tick()
+        assert voice.active and time.monotonic() - voice.last < 1
+        voice.config["timeout"] = 0
+        with patch.object(voice, "work") as job, patch("betteranki.voice.providers.control") as controller:
+            voice.command("Can you tell me a fact?")
+            run, done, _ = job.call_args.args
+            voice.close()
+            voice.open()
+            run()
+            controller.assert_not_called()
+            done(("show", {}))
+            assert voice.store.history()[0]["cancelled"]
+        with patch.object(voice, "work") as job, patch("betteranki.voice.providers.control") as controller:
+            voice.command("Can you answer me?")
+            run, done, _ = job.call_args.args
+            run()
+            stream = controller.call_args.kwargs["progress"]
+            stream("Yes, I can", "")
+            pump(120)
+            assert voice.thinking["preview"] == "Yes, I can"
+            assert voice.panel.stop_reply.isVisible()
+            voice.panel.stop_reply.click()
+            assert not voice.processing and voice.active
+            assert stream("Stale reply", "") is False
+            done(("show", {}))
+            assert voice.store.history()[0]["cancelled"]
+        voice.store.permissions["update_settings"] = True
+        addon.mcp.port = 0
+        action("update_settings", name="mcpEnabled", value="true")
+        assert addon.mcp.listener
+        action("update_settings", name="mcpEnabled", value="false")
+        assert not addon.mcp.listener
+        voice.store.permissions["update_settings"] = False
+        voice.execute("decks", {"query": "no match 456"})
+        assert not voice.decks and voice.panel.calls.entries[0]["status"] == "failed"
+        if folder := os.getenv("BA_VOICE_MODELS"):
+            from betteranki.voice.runtime import Runtime
+
+            runtime = Runtime(folder)
+            voice.config.update(controller="Local", language="en")
+            voice.store.profile("controller")["model"] = "q4"
+            try:
+                with patch.object(voice, "runtime", runtime):
+                    voice.utterance(
+                        Path(os.environ["BA_VOICE_DECK_AUDIO"]).read_bytes(), "", voice.snapshot()
+                    )
+                    for _ in range(1200):
+                        pump(100)
+                        if not voice.processing and not voice.pending:
+                            break
+                    print("Spoken deck result", voice.store.history()[:3])
+                    assert any(e["kind"] == "thinking" for e in voice.store.history()[:3])
+            finally:
+                runtime.stop()
+                voice.config["controller"] = "Ollama"
+        else:
+            action("decks", query="Languages")
+        assert len(voice.decks) == 3
+        pump(300)
+        assert voice.panel.rows.count() == 3 and voice.panel.scroll.isVisible()
+        assert voice.panel.scroll.geometry().bottom() < voice.panel.toggle.y()
+        shot("voice-decks")
+        action("decks", query="Italian")
+        pump(300)
+        assert voice.panel.rows.count() == 2
+        assert voice.panel.scroll.verticalScrollBar().maximum() == 0
+        shot("voice-confirm-deck")
+        voice.command("No")
+        assert not voice.decks and voice.panel.choice_buttons["no"].isChecked()
+        pump(550)
+        assert voice.panel.scroll.isHidden() and mw.state == "deckBrowser"
+        voice.command("Show all decks")
+        pump(350)
+        assert len(voice.decks) == voice.panel.rows.count() == 5
+        shot("voice-five-decks")
+        voice.command("Six")
+        assert voice.panel.calls.entries[0]["status"] == "failed" and len(voice.decks) == 5
+        voice.command("No")
+        pump(500)
+        action("decks", query="Italian")
+        assert len(voice.decks) == 1 and mw.state == "deckBrowser"
+        action("decks", query="yes")
+        pump(1000)
+        assert mw.state == "review"
+        card = mw.reviewer.card
+        if os.getenv("BA_VOICE_LIVE_SITES"):
+            return check_voice_sites(addon, voice, lookup)
+        action("find_deck")
+        assert addon.finding
+        addon.set_finding(False)
+        mw.web.eval("document.querySelector('#ba-finder')?.remove()")
+        pump(150)
+        with patch.object(addon, "lookup") as look:
+            for site in lookup.CHATS:
+                addon.conf["also" + site] = True
+                voice.command("Ask " + site)
+                assert look.call_args.args[0] == site
+                for scope in ("auto", "question", "answer", "both"):
+                    action("ask", scope=scope, provider=site)
+                    url, draft, images = lookup.request(
+                        site, "", card, revealed=False, scope=scope, text_only=True
+                    )
+                    assert url == lookup.CHATS[site] and not images
+                    assert ("last item" in draft) == (scope in ("both", "answer"))
+                    assert ("What does" in draft) == (scope != "answer")
+                addon.conf["also" + site] = False
+            voice.command("Ask AI")
+            assert voice.panel.calls.entries[0]["status"] == "failed"
+            addon.conf["alsoChatGPT"] = True
+            voice.command("Ask AI")
+            assert look.call_args.args[0] == "ChatGPT"
+            voice.command("Search selected text")
+            assert voice.selection_request
+            voice.command("stack")
+            pump(400)
+            assert look.call_args.args[1].lower() == "stack", look.call_args
+            look.reset_mock()
+            action("search", selection="stack")
+            assert look.call_args.args[1].lower() == "stack", look.call_args
+            voice.command("Ask AI about the answer only")
+            assert look.call_args.kwargs["scope"] == "answer"
+            assert mw.reviewer.state == "question"
+        with patch.object(lookup, "request") as request:
+            voice.command("Open the side browser")
+            pump(250)
+            assert addon.lookup_panel.isVisible() and not addon.lookup_panel.prompt
+            request.assert_not_called()
+            action("browser_close")
+        with patch.object(lookup, "request", return_value=("about:blank", "", [])):
+            action("search", scope="question")
+        panel = addon.lookup_panel
+        panel.browser.setHtml("<div style='height:5000px'></div><input type=password>")
+        pump(300)
+        action("browser_scroll", direction="down")
+        assert js("window.scrollY", panel.browser) > 0
+        action("browser_scroll", direction="up")
+        action("browser_close")
+        assert panel.isHidden() and mw.reviewer.card.id == card.id
+        with patch.object(lookup, "request", return_value=("about:blank", "Test draft", [])):
+            action("ask")
+        panel.browser.setHtml("<input type=password>")
+        pump(1200)
+        assert "Sign in manually" in voice.panel.calls.entries[0]["detail"], voice.panel.calls.entries[0]
+        action("browser_close")
+        with patch.object(lookup, "request", return_value=("about:blank", "Test draft", [])):
+            action("ask")
+        panel.browser.setHtml("<button>Manage cookies</button>")
+        pump(1100)
+        assert "cookie preferences" in voice.panel.calls.entries[0]["detail"]
+        action("browser_close")
+        voice.store.permissions["show"] = False
+        voice.command("Show answer")
+        assert voice.panel.calls.entries[0]["status"] == "failed"
+        voice.store.permissions["show"] = True
+
+        def verify_searches(revealed):
+            assert (mw.reviewer.state == "answer") == revealed
+            for engine, prefix in lookup.ENGINES.items():
+                addon.conf["engine"] = engine
+                for selected in ("", "stack"):
+                    with (
+                        patch.object(mw.web, "selectedText", return_value=selected),
+                        patch.object(panel, "open_request") as opened,
+                    ):
+                        voice.command("Search")
+                        query = selected or lookup.plain(card.question())
+                        opened.assert_called_once_with(prefix + quote_plus(query), "", [])
+                        scope = "Selected text" if selected else "Question"
+                        assert voice.panel.calls.entries[0]["detail"] == engine + " · " + scope
+
+        verify_searches(False)
+        voice.command("Easy")
+        voice.audio.say.assert_called_with("Unavailable — show the answer first.")
+        assert voice.panel.calls.entries[0]["status"] == "failed" and mw.reviewer.state == "question"
+        if clip := os.getenv("BA_VOICE_AUDIO"):
+            voice.config.update(speech="Local", language="en-US")
+            voice.store.profile("speech", "Local")["model"] = "mac"
+            voice.utterance(Path(clip).read_bytes(), "", voice.snapshot())
+            for _ in range(160):
+                pump(100)
+                if mw.reviewer.state == "answer" and not voice.pending:
+                    break
+            assert mw.reviewer.state == "answer", voice.store.history()[:3]
+            voice.store.profile("speech", "Local")["model"] = "base"
+        else:
+            action("show")
+        pump(350)
+        verify_searches(True)
+        panel = voice.panel
+        assert not panel.calls.scroll.isVisible()
+        pump(260)
+        shot("voice-panel")
+        original = panel.geometry()
+        panel.toggle.click()
+        pump(260)
+        assert panel.calls.rows.itemAt(0).widget().isVisible()
+        assert panel.y() < original.y() and panel.geometry().bottom() == original.bottom(), (
+            panel.geometry(),
+            original,
+        )
+        assert panel.calls.scroll.verticalScrollBar().maximum() > 0
+        # Expand a tool in the drawer and verify parameters + error detail appear.
+        from PyQt6.QtWidgets import QPushButton, QLabel
+        failed_heads = [w for w in panel.calls.scroll.findChildren(QPushButton, "toolHeadFailed") if w.isVisible()]
+        assert failed_heads
+        failed_tool = failed_heads[0].parentWidget()
+        collapsed_h = failed_tool.height()
+        failed_heads[0].click()
+        pump(260)
+        expanded_heads = [w for w in panel.calls.scroll.findChildren(QPushButton, "toolHeadFailed") if w.isVisible()]
+        expanded_tool = expanded_heads[0].parentWidget()
+        assert panel.calls.expanded_ids, "Drawer click did not toggle expansion"
+        assert expanded_tool.height() > collapsed_h, (expanded_tool.height(), collapsed_h, panel.calls.expanded_ids)
+        assert any(w.text() == "Parameters" for w in expanded_tool.findChildren(QLabel))
+        assert any("rating: easy" in w.text() for w in expanded_tool.findChildren(QLabel))
+        # Also verify clicking a succeeded tool with no parameters expands cleanly.
+        done_heads = [w for w in panel.calls.scroll.findChildren(QPushButton, "toolHead") if w.isVisible()]
+        done_heads[0].click()
+        pump(200)
+        assert any("No parameters" in w.text() for w in panel.calls.scroll.findChildren(QLabel) if w.isVisible())
+        [w for w in panel.calls.scroll.findChildren(QPushButton, "toolHead") if w.isVisible()][0].click()
+        pump(200)
+        # Expand a tool in the trace and verify parameters appear there too.
+        trace_failed = [w for w in panel.trace.scroll.findChildren(QPushButton, "toolHeadFailed") if w.isVisible()]
+        assert trace_failed
+        trace_failed[-1].click()
+        pump(260)
+        assert any(
+            "rating: easy" in w.text() for w in panel.trace.scroll.findChildren(QLabel) if w.isVisible()
+        )
+        shot("voice-expanded")
+        from aqt.qt import QPoint
+        # Place panel over card text to confirm real translucency over the webview.
+        panel.bottom_pinned = False
+        panel.pos_saved = QPoint((mw.width() - panel.width()) // 2, 220)
+        panel.place(animate=False)
+        voice.store.change("panelStyle", "transparent")
+        addon.style_voice_panel()
+        pump(150)
+        assert panel.property("panelStyle") == "transparent"
+        shot("voice-transparent")
+        addon.conf["theme"] = "dark"
+        addon.appearance()
+        pump(200)
+        shot("voice-dark-panel")
+        addon.conf["theme"] = "system"
+        voice.store.change("panelStyle", "solid")
+        panel.pos_saved = None
+        panel.bottom_pinned = False
+        addon.appearance()
+        pump(150)
+        trace_failed = [w for w in panel.trace.scroll.findChildren(QPushButton, "toolHeadFailed") if w.isVisible()]
+        trace_failed[-1].click()
+        pump(260)
+        panel.toggle.click()
+        pump(260)
+        assert panel.geometry() == original, (panel.geometry(), original)
+        # Near top edge: expands downward
+        panel.bottom_pinned = False
+        panel.pos_saved = QPoint(30, 70)
+        panel.place(animate=False)
+        top_orig = panel.geometry()
+        panel.toggle.click()
+        pump(260)
+        assert panel.y() == 70 and panel.height() > top_orig.height()
+        assert mw.rect().contains(panel.geometry())
+        panel.toggle.click()
+        pump(260)
+        # Near right/bottom edge: stays clamped inside viewport and grows upward
+        panel.bottom_pinned = True
+        panel.pos_saved = QPoint(mw.width() - 10, mw.height() - 10)
+        panel.place(animate=False)
+        rb_orig = panel.geometry()
+        panel.toggle.click()
+        pump(260)
+        assert panel.geometry().bottom() == rb_orig.bottom()
+        assert mw.rect().contains(panel.geometry())
+        panel.toggle.click()
+        pump(260)
+        # Middle-bottom without pin: clamps cleanly inside bottom edge instead of clipping offscreen
+        panel.bottom_pinned = False
+        panel.pos_saved = QPoint(mw.width() // 2, mw.height() - top_orig.height() - 40)
+        panel.place(animate=False)
+        panel.toggle.click()
+        pump(260)
+        assert mw.rect().contains(panel.geometry())
+        panel.toggle.click()
+        pump(260)
+        panel.pos_saved = None
+        panel.bottom_pinned = False
+        panel.place(animate=False)
+        action("scroll", direction="down")
+        voice.execute("rate", {"rating": "easy"}, "Don't mark it easy")
+        assert voice.panel.calls.entries[0]["status"] == "failed"
+        for rating in ("hard", "again", "easy"):
+            action("rate", rating=rating)
+            pump(500)
+            action("undo")
+            assert mw.reviewer.card.id == card.id
+            action("show")
+        voice.command("This was good")
+        pump(800)
+        assert voice.last_grade and mw.reviewer.card.id != card.id
+        action("undo")
+        assert mw.reviewer.card.id == card.id and mw.reviewer.state == "question"
+        action("show")
+        voice.store.permissions["update_settings"] = True
+        voice.store.permissions["get_settings"] = True
+        voice.command("Turn on pass fail mode")
+        assert addon.prefs()["passFail"]
+        voice.command("Good")
+        assert voice.panel.calls.entries[0]["status"] == "failed"
+        action("rate", rating="fail")
+        pump(400)
+        action("undo")
+        action("show")
+        action("rate", rating="pass")
+        pump(400)
+        action("undo")
+        voice.execute("undo", {})
+        assert voice.panel.calls.entries[0]["status"] == "failed"
+        voice.execute("update_settings", {"name": "voiceSession", "value": "Q"})
+        assert voice.panel.calls.entries[0]["status"] == "failed"
+        action("get_settings", name="passFail")
+        action("update_settings", name="showFacts", value="true")
+        assert addon.prefs()["showFacts"]
+        action("update_settings", name="passFail", value="false")
+        for _ in range(3):
+            action("show")
+            action("rate", rating="easy")
+            pump(800)
+        assert mw.state == "overview"
+        action("undo")
+        assert mw.state == "review" and mw.reviewer.state == "question"
+        pump(1100)
+        assert not addon.pending_page
+        voice.command("Close voice assistant")
+        assert not voice.active and len(voice.store.history()) >= 16
+        voice.open()
+        voice.config["timeout"] = 30
+        voice.last -= 31
+        voice.tick()
+        assert not voice.active
+        voice.open()
+        with patch.object(voice, "work") as job:
+            voice.utterance(b"demo", "")
+            callback = job.call_args.args[1]
+            voice.close()
+            voice.open()
+            callback("show answer")
+            assert mw.reviewer.state == "question"
+        action("decks", query="Languages")
+        pos = next(i for i, (_, name) in enumerate(voice.decks, 1) if name.endswith("Portuguese"))
+        voice.command("number " + str(pos))
+        pump(1250)
+        assert mw.state == "review" and mw.col.decks.name(mw.reviewer.card.did).endswith("Portuguese")
+        # Run card commands through the live reviewer and temporary collection.
+        from aqt.sound import av_player
+
+        with patch.object(mw.reviewer, "replayAudio") as replay:
+            voice.command("Replay audio")
+            replay.assert_called_once_with()
+        with patch.object(av_player, "current_player") as player:
+            with patch.object(voice, "work") as job:
+                voice.utterance(b"card audio", "", voice.snapshot(), playback=True)
+                job.call_args.args[1]("Bury this card")
+                assert not voice.pending and voice.panel.calls.entries[0]["tool"] == "replay_audio"
+                voice.utterance(b"interrupt", "", voice.snapshot(), playback=True)
+                job.call_args.args[1]("Pause audio")
+            player.toggle_pause.assert_called_once_with()
+            assert voice.audio.paused
+            voice.command("Resume audio")
+            assert player.toggle_pause.call_count == 2 and not voice.audio.paused
+        cid = mw.reviewer.card.id
+        voice.command("Flag this card blue")
+        pump(450)
+        assert mw.col.get_card(cid).user_flag() == 4
+        voice.command("What is the current flag?")
+        assert voice.panel.calls.entries[0]["detail"] == "Blue flag"
+        voice.command("If it is blue, mark this card")
+        pump(450)
+        assert mw.col.get_card(cid).note().has_tag("marked")
+        voice.command("Unmark this card")
+        pump(450)
+        assert not mw.col.get_card(cid).note().has_tag("marked")
+        voice.command("Remove the flag")
+        pump(450)
+        assert mw.col.get_card(cid).user_flag() == 0
+        voice.command("Bury this card")
+        pump(800)
+        assert mw.col.get_card(cid).queue < 0 and mw.reviewer.card.id != cid
+        action("show")
+        action("rate", rating="good")
+        pump(500)
+        # Current, previous and Browse share Anki's CardInfoDialog.
+        mw.reviewer.on_previous_card_info()
+        pump(850)
+        info = next(w for w in app.topLevelWidgets()
+                    if w.isVisible() and type(w).__name__ == "CardInfoDialog")
+        assert js("!!document.querySelector('.revlog-table')", info.web)
+        design = addon.prefs()["design"]
+        assert js("!!document.getElementById('ba-card-info')", info.web) == (design != "native")
+        if design != "native":
+            assert js("document.documentElement.dataset.baDesign", info.web) == design
+            assert js("getComputedStyle(document.querySelector('.column-head')).fontWeight", info.web) == "500"
+        js("window.scrollTo(0,document.body.scrollHeight)", info.web)
+        pump(150)
+        if folder := os.getenv("BETTERANKI_SHOTS"):
+            info.grab().save(str(Path(folder) / "card-info.png"))
+        if design != "native":
+            previous_theme = addon.conf["theme"]
+            addon.conf["theme"] = "dark"
+            addon.appearance()
+            pump(350)
+            assert js("document.documentElement.dataset.ba", info.web) == "dark"
+            if folder := os.getenv("BETTERANKI_SHOTS"):
+                info.grab().save(str(Path(folder) / "card-info-dark.png"))
+            addon.conf["theme"] = previous_theme
+            addon.appearance()
+        info.reject()
+        pump(150)
+        mw.col.add_custom_undo_entry("Intervening edit")
+        step = mw.col.undo_status().last_step
+        voice.command("Undo my last answer")
+        pump(400)
+        assert voice.panel.calls.entries[0]["status"] == "failed" and step == mw.col.undo_status().last_step
+        previous = voice.store.history()
+        voice.panel.calls.remove(voice.panel.calls.entries[0])
+        assert previous == voice.store.history() and all(
+            row["kind"] == "tool" for row in voice.panel.calls.entries
+        )
+        voice.close()
+        voice.config.update(wake=True, speech="OpenAI")
+        voice.store.profile("speech").update(model="whisper-1", key="dummy")
+        # Wake phrase does not listen passively when an online transcription model is selected.
+        assert not voice.listening()
+        with (
+            patch.object(voice.runtime, "transcribe", return_value="Hey Anki") as wake,
+            patch("betteranki.voice.providers.transcribe", return_value="close voice assistant") as cloud,
+        ):
+            voice.open()
+            with patch.object(voice, "work") as job:
+                voice.utterance(b"cancelled", "")
+                voice.close()
+                job.call_args.args[0]()
+                cloud.assert_not_called()
+            voice.utterance(b"wake", "")
+            pump(400)
+            assert not voice.active and not wake.called and not cloud.called
+            voice.config.update(speech="Local")
+            voice.store.profile("speech", "Local")["model"] = "base"
+            assert voice.listening()
+            voice.utterance(b"wake", "")
+            pump(400)
+            assert voice.active and wake.call_args.args[0] == "base" and not cloud.called
+            voice.config.update(speech="OpenAI")
+            voice.utterance(b"command", "")
+            pump(400)
+            assert not voice.active and cloud.call_count == 1 and wake.call_count == 1
+        voice.config.update(wake=False, speech="Local")
+        voice.audio.stop()
+        addon.go("Settings")
+        pump(800)
+        click("[data-category=Voice]")
+        click("[data-vtab=History]")
+        pump(400)
+        assert js("document.querySelectorAll('.vSession').length") >= 1
+        assert js("document.querySelectorAll('.vEvent').length") <= js("document.querySelectorAll('.vSession').length") * 3
+        assert js("!!document.querySelector('.vTrashBtn svg')")
+        assert js("""(() => {
+            const older = document.querySelector('[data-vmore]');
+            return !older || (getComputedStyle(older).display === 'block' &&
+                older.getBoundingClientRect().top >= older.previousElementSibling.getBoundingClientRect().bottom);
+        })()""")
+        assert js("!!document.querySelector('[data-vsession-more]')")
+        # Verify themed confirm dialog opens on trash click and Cancel keeps history.
+        js("document.querySelector('.vTrashBtn').click()")
+        pump(150)
+        assert js("!!document.querySelector('dialog.vConfirm[open]')")
+        shot("voice-confirm-" + os.getenv("BA_VOICE_DESIGN", "swiss"))
+        js("document.querySelector('dialog.vConfirm [data-confirm=\"0\"]').click()")
+        pump(120)
+        assert not js("document.querySelector('dialog.vConfirm')")
+        js("while(document.querySelector('[data-vsession-more][aria-expanded=\"false\"]'))document.querySelector('[data-vsession-more][aria-expanded=\"false\"]').click()")
+        pump(200)
+        assert js("document.querySelectorAll('.vEvent').length") > 30
+        assert js("document.querySelectorAll('.vEvent details.vFailed').length") >= 1
+        assert js("document.querySelectorAll('.vEvent details .vArgs').length") >= 1
+        js("document.querySelector('.vEvent details.vFailed').open = true; document.querySelector('.vEvent details.vFailed').scrollIntoView()")
+        pump(150)
+        shot("voice-history-" + os.getenv("BA_VOICE_DESIGN", "swiss"))
+        click("[data-close-settings]")
+    print("Voice tests passed")
+
+
 def check():
     global view
     pump(1500)
@@ -3244,6 +4388,10 @@ def check():
         return check_motion(addon)
     if os.getenv("BA_TEST_FINDER") or os.getenv("BA_TEST_NATIVE_FINDER"):
         return check_finder(addon)
+    if os.getenv("BA_TEST_VOICE_PAGES"):
+        return check_voice_pages(addon)
+    if os.getenv("BA_TEST_PET_STACK"):
+        return check_pet_stacking(addon)
     if os.getenv("BA_TEST_PETS"):
         return check_pets(addon)
     if os.getenv("BA_TEST_LOOKUP"):

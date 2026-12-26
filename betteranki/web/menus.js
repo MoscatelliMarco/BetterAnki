@@ -37,7 +37,7 @@ function toggleMenu(trigger) {
   menu.hidden = false;
   menu.showPopover();
   positionMenu(menu);
-  menu.querySelector(".selected, [data-pin], [data-unpin]")?.focus({preventScroll: true});
+  menu.querySelector(".vDropSearch, .selected, [data-pin], [data-unpin]")?.focus({preventScroll: true});
 }
 function repositionMenu() {
   const menu = $(".dropmenu:not([hidden])");

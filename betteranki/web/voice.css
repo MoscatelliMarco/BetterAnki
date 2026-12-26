@@ -1,0 +1,569 @@
+#preferences .vRoot {
+  --vBorder: var(--rule, var(--line));
+  --vRound: var(--radius2, 10px);
+  --vErr: #b02c24;
+  color: var(--fg);
+  container-type: inline-size;
+  scrollbar-width: thin;
+  scrollbar-color: var(--vBorder) transparent;
+}
+.dark #preferences .vRoot { --vErr: #ff9990; }
+[data-design="still"] #preferences .vRoot { --vRound: 6px; }
+[data-design="native"] #preferences .vRoot { --vRound: 4px; }
+#preferences .vRoot .vHeader {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--cardbg);
+  padding-top: 2px;
+}
+#preferences .vRoot .vHeader > .prefToggle:first-child {
+  border: 0;
+  margin: 0 0 -2px;
+  padding: 2px 4px 16px;
+  font-weight: 500;
+}
+#preferences .vRoot .vBody { padding-top: 14px; }
+.vRoot small, .vRoot time { display: block; font-size: 12px; color: var(--sub); line-height: 1.55; font-weight: 400; }
+.vLabelText { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+#preferences .vLabelText .infoButton { font-size: 14px; line-height: 20px; padding-block: 0; }
+
+/* Flat underline tabs matching the app navigation bar */
+.vRoot nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  border-bottom: 1px solid var(--vBorder);
+  margin: 0;
+}
+#preferences .vRoot nav button {
+  position: relative;
+  color: var(--sub);
+  font-size: 14px;
+  padding: 10px 8px;
+  border: 0;
+  border-radius: 0;
+  corner-shape: unset;
+  background: transparent;
+}
+#preferences .vRoot nav button:hover { color: var(--fg); opacity: 1; }
+#preferences .vRoot nav button[aria-pressed=true] { color: var(--fg); font-weight: 600; }
+#preferences .vRoot nav button[aria-pressed=true]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--hot);
+  border-radius: 0;
+}
+
+#preferences .vGroup { display: flex; flex-direction: column; align-items: stretch; padding: 4px 0 18px; gap: 10px; }
+#swiss #preferences .vGroup > :is(.vModel, .vLine, .choices, .vRevealRow, small) { width: 100%; align-self: stretch; }
+#preferences .vGroup + .vGroup { border-top: 1px solid var(--vBorder); padding-top: 16px; }
+#preferences .vAskGroup { padding-bottom: 12px; gap: 8px; }
+.vLine, .vField { display: flex; align-items: center; justify-content: space-between; min-width: 0; gap: 8px; }
+.vLine { padding: 7px 4px; font-size: 14px; }
+.vRoot > .vLine { margin: 6px 0; }
+.vGroup > .vLine:first-child > .vLabelText { font-size: 15px; font-weight: 600; }
+
+/* Coherent dropdown triggers and menus matching app styling */
+.vRoot .vDrop, .vRoot .vField, .vRoot .vModelPickRow { width: min(64%, 340px); }
+.vRoot .vModelPickRow { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.vRoot .vModelPickRow .vDrop { flex: 1; width: auto; min-width: 0; }
+#preferences .vRoot :is(.vRefreshBtn, .vFieldAction) {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  color: var(--sub);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: var(--vRound);
+}
+#preferences .vRoot :is(.vRefreshBtn, .vFieldAction):hover:not(:disabled) { color: var(--fg); background: var(--tint); opacity: 1; }
+#preferences .vRoot :is(.vRefreshBtn, .vFieldAction):focus-visible { border-color: var(--hot); outline: none; }
+#preferences .vRoot :is(.vRefreshBtn, .vFieldAction) svg { width: 15px; height: 15px; }
+#preferences .vRoot .vRefreshBtn.spinning svg { animation: vSpin .75s linear infinite; }
+@keyframes vSpin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  #preferences .vRoot .vRefreshBtn.spinning svg { animation: none; }
+}
+#preferences .vRoot .vModelMenu { display: flex; flex-direction: column; gap: 4px; padding: 6px; }
+#preferences .vRoot .vModelMenu[hidden] { display: none; }
+#preferences .vRoot .vDropSearch {
+  flex: none;
+  min-height: 32px;
+  padding: 5px 10px;
+  font-size: 13px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg, var(--cardbg));
+  color: var(--fg);
+  outline: none;
+}
+#preferences .vRoot .vDropSearch:focus { border-color: var(--hot); }
+.vDropList { overflow-y: auto; max-height: 224px; display: flex; flex-direction: column; }
+.vDropEmpty { padding: 10px 12px; font-size: 13px; color: var(--sub); }
+#preferences .vRoot .vDropBtn:disabled { opacity: .6; cursor: not-allowed; }
+#preferences .vRoot .vDropBtn {
+  width: 100%;
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--vRound);
+  background: var(--cardbg);
+  color: var(--fg);
+  font-size: 14px;
+  font-weight: 400;
+  text-align: left;
+  outline: none;
+}
+#preferences .vRoot .vDropBtn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#preferences .vRoot .vDropBtn svg { width: 15px; height: 15px; color: var(--sub); transform: none; transition: transform 160ms ease; }
+#preferences .vRoot .vDropBtn[aria-expanded=true] svg { transform: rotate(180deg); }
+#preferences .vRoot .vDropBtn:is(:focus, :focus-visible, [aria-expanded=true]) { border-color: var(--hot); outline: none; }
+#preferences .vRoot .dropmenu {
+  padding: 6px;
+}
+#preferences .vRoot .dropmenu button {
+  font-weight: 500;
+  font-size: 14px;
+  padding: 9px 14px;
+  border-radius: 6px;
+  corner-shape: unset;
+}
+#preferences .vRoot .dropmenu button:focus-visible { outline: none; background: var(--tint); }
+#preferences .vRoot .dropmenu .selected {
+  color: var(--hot);
+  background: var(--picker-selected, var(--tint));
+  box-shadow: inset 3px 0 var(--hot);
+  border-radius: 0 6px 6px 0;
+}
+
+/* Single-border inputs consistent with .lookup and themes */
+#preferences .vRoot input:not([type=checkbox]) {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: var(--vRound);
+  background: var(--cardbg);
+  padding: 7px 11px;
+  font-size: 14px;
+  outline: none;
+}
+#preferences .vRoot input:not([type=checkbox]):is(:focus, :focus-visible) {
+  border-color: var(--hot);
+  outline: none;
+}
+#preferences .vRoot input:disabled {
+  cursor: not-allowed;
+  opacity: .72;
+  background: var(--tint);
+}
+#preferences .vRoot input::placeholder { color: var(--sub); }
+
+/* Buttons consistent with MCP setup and choice controls */
+#preferences .vRoot .vBtn,
+#preferences .vRoot .vText {
+  color: var(--fg);
+  background: transparent;
+  border: 1px solid var(--line);
+  padding: 7px 12px;
+  min-height: 34px;
+  font-size: 13px;
+  border-radius: var(--vRound);
+  font-weight: 500;
+  align-self: center;
+  white-space: nowrap;
+}
+#preferences .vRoot .vBtn:hover,
+#preferences .vRoot .vText:hover { background: var(--tint); opacity: 1; }
+#preferences .vRoot .vBtn:focus-visible,
+#preferences .vRoot .vText:focus-visible { border-color: var(--hot); outline: none; }
+#preferences .vRoot .vText { align-self: flex-end; }
+#preferences .vRoot button:disabled { opacity: .55; }
+#preferences .vRoot .vRemoveBtn {
+  color: var(--sub);
+  background: transparent;
+  border: 0;
+  padding: 4px 6px;
+  font-size: 12.5px;
+  font-weight: 400;
+  border-radius: var(--vRound);
+  white-space: nowrap;
+}
+#preferences .vRoot .vRemoveBtn:hover { color: var(--vErr); background: transparent; opacity: 1; }
+#preferences .vRoot .vIconBtn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  color: var(--sub);
+  border: 0;
+  border-radius: var(--vRound);
+  background: transparent;
+}
+#preferences .vRoot .vIconBtn:hover { color: var(--vErr); background: var(--tint); opacity: 1; }
+#preferences .vRoot .vIconBtn svg { width: 15px; height: 15px; }
+
+/* Compact choice groups matching petSize and Study provider pickers */
+#preferences .vRoot .vChoiceRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 4px;
+  border-top: 1px solid var(--vBorder);
+}
+#preferences .vRoot .vChoiceRow .choices {
+  margin: 0 0 0 auto;
+  padding: 0;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+#preferences .vRoot .vChoiceRow .choices button {
+  font-size: 14px;
+  min-height: 32px;
+  padding: 5px 12px;
+}
+#preferences .vRoot .vSiteChoices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 2px 4px 4px;
+}
+#preferences .vRoot .binding {
+  padding-inline: 4px;
+  grid-template-columns: minmax(0, 1fr) repeat(2, 100px);
+}
+#preferences .vRoot .vSiteChoices button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 6px 12px;
+  font-size: 14px;
+}
+#preferences .vRoot .vSiteChoices img { width: 18px; height: 18px; object-fit: contain; pointer-events: none; }
+
+/* Wake phrase expandable panel matching #petList spacing and layout */
+#preferences .vRoot #wakeList > div {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+}
+#preferences .vRoot #wakeList .vLine {
+  padding: 4px 4px 10px 18px;
+}
+#preferences .vRoot #wakeList .binding {
+  padding: 10px 4px 14px 18px;
+  border-top: 0;
+}
+#preferences .vRoot .vNotice {
+  margin: 2px 0 12px;
+  padding: 8px 11px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--sub);
+  border-inline-start: 2px solid var(--hot);
+  background: color-mix(in srgb, var(--hot) 6%, transparent);
+  border-radius: 0 var(--vRound) var(--vRound) 0;
+}
+#preferences .vRoot .vFieldError {
+  margin: -2px 0 6px;
+  padding: 6px 10px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--vErr);
+  border-inline-start: 2px solid var(--vErr);
+  background: color-mix(in srgb, var(--vErr) 7%, transparent);
+  border-radius: 0 var(--vRound) var(--vRound) 0;
+  overflow-wrap: anywhere;
+}
+.vMutedNote { display: block; padding: 2px 0 6px; }
+
+/* Local model cards, descriptions, inline progress bar, and Reveal button */
+#preferences .vModel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 12px;
+  border: 1px solid var(--vBorder);
+  border-radius: var(--vRound);
+  padding: 13px 14px;
+  font-size: 14px;
+  align-items: center;
+}
+.vModelMain { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.vModelTitle { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.vModelSize { font-size: 12px; color: var(--sub); font-weight: 400; white-space: nowrap; }
+.vModelDesc { font-size: 12px; color: var(--sub); line-height: 1.45; }
+.vDot {
+  display: inline-block;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: .55;
+  vertical-align: middle;
+  margin: 0 7px;
+}
+.vModelActions { display: inline-flex; align-items: center; gap: 10px; }
+.vSelected { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
+#preferences .vModel:has([aria-pressed=true]) {
+  border-color: color-mix(in srgb, var(--hot) 45%, var(--vBorder));
+  background: color-mix(in srgb, var(--hot) 4%, transparent);
+}
+#preferences .vRoot .vModel [aria-pressed=true] {
+  border-color: transparent;
+  background: none;
+  color: var(--accent-text, var(--hot));
+  font-weight: 500;
+}
+.vModelProgress {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 2px;
+}
+.vProgressBar {
+  flex: 1;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--tint);
+  overflow: hidden;
+}
+.vProgressFill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: var(--hot);
+  transition: width 160ms ease;
+}
+.vProgressFill.indeterminate {
+  width: 38%;
+  animation: vSlide 1.1s ease-in-out infinite;
+}
+@keyframes vSlide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vProgressFill, .vProgressFill.indeterminate { transition: none; animation: none; width: 45%; }
+}
+.vProgressText {
+  font-size: 12px;
+  color: var(--sub);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.vModel > .vFieldError { grid-column: 1 / -1; margin: 0; }
+.vRevealRow { display: flex; justify-content: flex-end; margin-top: 2px; }
+#preferences .vRoot .vRevealBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--sub);
+  background: transparent;
+  border: 0;
+  padding: 2px 2px 2px 4px;
+  font-size: 12.5px;
+  font-weight: 400;
+}
+#preferences .vRoot .vRevealBtn svg { width: 13px; height: 13px; flex: none; }
+#preferences .vRoot .vRevealBtn:hover { color: var(--fg); opacity: 1; text-decoration: underline; text-underline-offset: 3px; }
+
+.vCodes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+  min-width: 0;
+}
+.vCodesTail {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+.vCodes span {
+  font: 550 11px/1.6 var(--f, sans-serif);
+  color: var(--fg);
+  background: var(--tint);
+  border: 1px solid var(--vBorder);
+  padding: 0 5px;
+  border-radius: 4px;
+  cursor: default;
+}
+.vCodes span:focus-visible { outline: 1px solid var(--hot); outline-offset: 1px; }
+#preferences .vRoot .vCodesMore {
+  flex: none;
+  white-space: nowrap;
+  font: 550 11px/1.6 var(--f, sans-serif);
+  color: var(--sub);
+  background: transparent;
+  border: 1px solid var(--vBorder);
+  border-radius: 4px;
+  padding: 0 6px;
+  min-height: 20px;
+}
+#preferences .vRoot .vCodesMore:hover { color: var(--fg); background: var(--tint); opacity: 1; }
+
+/* Grouped Tools tab matching Browse sidebar section headings */
+#preferences .settings .vRoot .vTools { display: flex; flex-direction: column; gap: 18px; margin-top: 6px; }
+#preferences .settings .vRoot .vTools .vToolGroup {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  border-top: 0;
+  padding: 0;
+}
+#preferences .settings .vRoot .vTools .vToolGroup h3 {
+  align-self: stretch;
+  text-align: left;
+  font: 500 13px/1.4 var(--f, "DM Sans", sans-serif);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--sub);
+  margin: 0 0 2px;
+  padding: 0 2px 4px;
+  border: 0;
+}
+#preferences .settings .vRoot .vTools .vToolGroup .mcpTool:first-of-type { padding-top: 8px; border-top: 0; }
+
+/* History */
+.vEmpty { text-align: center; padding: 50px 10px; }
+.vSession { border-top: 1px solid var(--vBorder); margin-top: 14px; padding-top: 10px; }
+.vEvent { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 8px; padding: 8px 4px; font-size: 14px; overflow-wrap: anywhere; }
+.vEvent time { font-variant-numeric: tabular-nums; }
+.vEvent { align-items: baseline; scroll-margin-top: 136px; }
+.vEvent time { font-size: 11px; }
+.vEvent .vMessage { white-space: pre-wrap; line-height: 1.55; }
+.vEvent .vMessage[data-role=user] {
+  justify-self: end;
+  max-width: 90%;
+  background: var(--tint);
+  border-radius: var(--vRound);
+  padding: 7px 12px;
+}
+.vEvent summary { cursor: pointer; display: flex; align-items: center; gap: 8px; list-style: none; }
+.vEvent summary > svg { width: 14px; height: 14px; flex: none; color: var(--sub); }
+.vEvent details[open] summary > svg { transform: rotate(90deg); }
+.vEvent summary:hover { color: var(--hot); }
+.vEvent .vStepIcon {
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  flex: none;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  color: var(--sub);
+}
+.vEvent .vStepIcon svg { width: 11px; height: 11px; }
+.vEvent .vArgs {
+  position: relative;
+  margin: 8px 0 0 23px;
+  padding: 10px 12px;
+  border-radius: var(--vRound);
+  background: var(--tint);
+  display: grid;
+  gap: 3px;
+  font: 12px/1.5 ui-monospace, Menlo, monospace;
+  white-space: pre-wrap;
+}
+.vEvent .vArgs::before {
+  content: "";
+  position: absolute;
+  inset: -4px auto 0 -16px;
+  border-left: 1px solid var(--vBorder);
+}
+.vEvent .vMeta { font: 500 12px/1.5 "DM Sans", sans-serif; color: var(--sub); }
+.vEvent .vError, .vEvent .vFailed .vStepIcon, .vEvent .vMessage[data-role=error] { color: var(--vErr); }
+.vEvent .vFailed .vArgs { background: color-mix(in srgb, var(--vErr) 7%, transparent); }
+#preferences .vRoot .vSessionMore {
+  color: var(--sub);
+  background: transparent;
+  border: 0;
+  padding: 4px 4px 6px 100px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+#preferences .vRoot .vSessionMore:hover { color: var(--fg); opacity: 1; text-decoration: underline; text-underline-offset: 3px; }
+
+#preferences .vRoot .vOlderActivity {
+  display: block;
+  width: 100%;
+  margin-top: 12px;
+  padding: 14px 0 6px;
+  border-top: 1px solid var(--vBorder);
+  border-radius: 0;
+  text-align: center;
+}
+
+/* Themed confirmation dialog */
+dialog.vConfirm {
+  --vBorder: var(--rule, var(--line));
+  --vRound: var(--radius2, 10px);
+  width: min(92vw, 360px);
+  margin: auto;
+  padding: 20px 22px 18px;
+  border: 1px solid var(--vBorder);
+  border-radius: var(--vRound);
+  background: var(--cardbg);
+  color: var(--fg);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, .28);
+  font-size: 14px;
+  line-height: 1.45;
+}
+[data-design="still"] dialog.vConfirm { --vRound: 6px; }
+[data-design="native"] dialog.vConfirm { --vRound: 6px; }
+dialog.vConfirm::backdrop { background: rgba(0, 0, 0, .42); }
+#preferences dialog.vConfirm p { margin: 0 0 18px; color: var(--fg); font-size: 15px; font-weight: 500; }
+.vConfirmActions { display: flex; justify-content: flex-end; gap: 8px; }
+dialog.vConfirm .vBtn {
+  color: var(--fg);
+  background: transparent;
+  border: 1px solid var(--line);
+  padding: 7px 14px;
+  min-height: 34px;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: var(--vRound);
+}
+dialog.vConfirm .vBtn:hover { background: var(--tint); opacity: 1; }
+dialog.vConfirm .vConfirmDanger {
+  color: #fff;
+  background: #c03028;
+  border: 1px solid #c03028;
+  padding: 7px 14px;
+  min-height: 34px;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: var(--vRound);
+}
+dialog.vConfirm .vConfirmDanger:hover { filter: brightness(1.06); opacity: 1; }
+dialog.vConfirm .vBtn:focus-visible { border-color: var(--hot); outline: none; }
+dialog.vConfirm .vConfirmDanger:focus-visible { outline: 2px solid var(--hot); outline-offset: 2px; }
+
+@container (max-width: 460px) {
+  .vRoot .vLine { flex-wrap: wrap; }
+  .vRoot .vLine :is(.vField, .vDrop, .vModelPickRow) { width: 100%; }
+  .vRoot .vModel { grid-template-columns: 1fr; }
+  .vRoot .vModelActions { justify-content: flex-end; }
+  .vRoot .binding { grid-template-columns: 1fr 1fr; }
+  .vRoot .binding > span { grid-column: 1 / -1; }
+  #preferences .vRoot .vChoiceRow .choices { margin-left: 0; }
+  #preferences .vRoot .vSessionMore { padding-left: 4px; }
+}
+#swiss #preferences .vGroup { border-top: 0; }
+#swiss #preferences .vGroup > :is(.vModel, .vLine, .choices, .vRevealRow, small) { margin-inline: 0; }

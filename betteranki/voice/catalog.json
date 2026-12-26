@@ -1,0 +1,134 @@
+{
+  "models": {
+    "bot": {
+      "name": "BotPsy 0.8B",
+      "kind": "controller",
+      "size": 811843040,
+      "url": "https://huggingface.co/qvac/BotPsy-0.8B-GGUFs/resolve/17bb36aa29c58fcde8e321aaaad3f2f7372aa655/botpsy-0.8b-q8_0.gguf",
+      "sha": "3ad45ab73cc5a45a200cda373f9cf7262741cc005b6e32b3a6221cb0c28e06be"
+    },
+    "lfm": {
+      "name": "LFM2.5 2.6B",
+      "kind": "controller",
+      "size": 1939744768,
+      "url": "https://huggingface.co/LiquidAI/LFM2.5-2.6B-GGUF/resolve/e7caca5d835a3901a8e0d63e94009429bafafdfc/LFM2.5-2.6B-Q5_K_M.gguf",
+      "sha": "17ce54cc676e15e572adebfeeed8da6abd12b0f68d595be19b59e662476c21b3"
+    },
+    "q4": {
+      "name": "Qwen3.5 4B",
+      "kind": "controller",
+      "size": 3525956768,
+      "url": "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/Qwen3.5-4B-Q6_K.gguf",
+      "sha": "fdedd781c9ce676ab66b018ca247ff78e8a33c98098a822c1e2d5075e7718f66"
+    },
+    "q9": {
+      "name": "Qwen3.5 9B",
+      "kind": "controller",
+      "size": 6577841376,
+      "url": "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810b007914f3a7950a8d1b469d598a5/Qwen3.5-9B-Q5_K_M.gguf",
+      "sha": "dc2a39aef291f91a9116ad214058da0d86eb648743a124bd8c333787c4b9c91c"
+    },
+    "base": {
+      "name": "Whisper Base",
+      "kind": "speech",
+      "size": 147951465,
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin",
+      "sha": "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"
+    },
+    "small": {
+      "name": "Whisper Small",
+      "kind": "speech",
+      "size": 264464607,
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q8_0.bin",
+      "sha": "49c8fb02b65e6049d5fa6c04f81f53b867b5ec9540406812c643f177317f779f"
+    },
+    "turbo": {
+      "name": "Whisper Large v3 Turbo",
+      "kind": "speech",
+      "size": 574041195,
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin",
+      "sha": "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"
+    },
+    "parakeet-ultra": {
+      "name": "Parakeet Ultra",
+      "kind": "speech",
+      "backend": "fluid",
+      "size": 632000000,
+      "codes": "BG HR CS DA NL EN ET FI FR DE EL HU IT LV LT MT PL PT RO RU SK SL ES SV UK",
+      "description": "Moondream · NVIDIA Parakeet · FluidAudio"
+    },
+    "cohere-2": {
+      "name": "Cohere Transcribe 2",
+      "kind": "speech",
+      "backend": "fluid",
+      "size": 4257000000,
+      "codes": "AR DE EL EN ES FR IT JA KO NL PL PT VI ZH",
+      "description": "Cohere · FluidAudio"
+    },
+    "cohere-2-nano": {
+      "name": "Cohere Transcribe 2 Nano",
+      "kind": "speech",
+      "backend": "fluid",
+      "size": 456000000,
+      "codes": "AR DE EL EN ES FR IT JA KO NL PL PT VI ZH",
+      "description": "Cohere · FluidAudio"
+    }
+  },
+  "runtimes": {
+    "llama-darwin-arm64": {
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13718/llama-b13718-bin-macos-arm64.tar.gz",
+      "sha": "51e7cdb802fd2cf885bee0ef85ae0af97c4d39527b25d0cc19825ac86fbfd852",
+      "size": 17924462
+    },
+    "uv-darwin-arm64": {
+      "url": "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-aarch64-apple-darwin.tar.gz",
+      "sha": "9f29a3f22aff771cb5695eb5e3f77e359177e6d09ea0278b0aa3928ec6b63fb1",
+      "size": 14761448
+    },
+    "uv-darwin-x64": {
+      "url": "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-apple-darwin.tar.gz",
+      "sha": "07fdb9ee2c47f75a690aa112499a47795d16f4d4c6003e1fb039d129a7f75f45",
+      "size": 17705571
+    },
+    "llama-linux-arm64": {
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13718/llama-b13718-bin-ubuntu-arm64.tar.gz",
+      "sha": "1c5379eb3ff660da4472248c08b17ea96bba4b433c4350ce69fe2aa017d7891b",
+      "size": 20265659
+    },
+    "uv-linux-arm64": {
+      "url": "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-aarch64-unknown-linux-gnu.tar.gz",
+      "sha": "8c02faed8eca1fba99194a9ee56c4795ff78d894bb28559cc2898257d7a88fef",
+      "size": 16372297
+    },
+    "llama-linux-x64": {
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13718/llama-b13718-bin-ubuntu-x64.tar.gz",
+      "sha": "0aeb71e7a2227da4e52ce64b9af50a5eb7d232730f846cd3d586392cbd50e0ff",
+      "size": 24831735
+    },
+    "uv-linux-x64": {
+      "url": "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-unknown-linux-gnu.tar.gz",
+      "sha": "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9",
+      "size": 17300110
+    },
+    "llama-win32-arm64": {
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13718/llama-b13718-bin-win-cpu-arm64.zip",
+      "sha": "6497a5d62c2417701ce5d7ec1080df771ca4f9cb6acee4f2d6c2785d67832ed9",
+      "size": 15610626
+    },
+    "uv-win32-arm64": {
+      "url": "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-aarch64-pc-windows-msvc.zip",
+      "sha": "8499027486706f43a068b484e8ff22cc2eafe84d9207da46de848832544ff404",
+      "size": 16033577
+    },
+    "llama-win32-x64": {
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13718/llama-b13718-bin-win-cpu-x64.zip",
+      "sha": "ca89c205048e38ec40f2408b8b9d1b5092db20c12e1ad4c71596c2c6f96a5c78",
+      "size": 27791604
+    },
+    "uv-win32-x64": {
+      "url": "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-pc-windows-msvc.zip",
+      "sha": "4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f",
+      "size": 15809813
+    }
+  }
+}

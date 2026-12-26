@@ -12,6 +12,7 @@ __pycache__/
 # Build output
 /build/
 /dist/
+/native/transcriber/.build/
 *.egg-info/
 
 # Local agent / tool config

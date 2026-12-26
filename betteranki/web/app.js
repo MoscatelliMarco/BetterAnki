@@ -4,7 +4,7 @@ let screen = "Decks",
   seq = 0,
   timer,
   streak = 0;
-let dashboardSignature, overlayChanged = false;
+let dashboardSignature, overlayChanged = false, lastDashboardPage;
 const waiting = new Map();
 function rpc(action, params = {}) {
   return new Promise((resolve, reject) => {
@@ -99,6 +99,7 @@ function themeSetting() {
     </button>`).join("")}</div></section>`;
 }
 function settings() {
+  if (category === "Voice" && prefs.voice) return voiceSettings();
   const general = [
     [
       "language",
@@ -202,6 +203,12 @@ function render(preserve = false, prepared = null) {
     $(".startup")?.remove();
     theme();
     return;
+  }
+  const deck = screen === "Deck" ? overview.id : null;
+  const pageKey = screen + "/" + (deck || "");
+  if (pageKey !== lastDashboardPage) {
+    lastDashboardPage = pageKey;
+    rpc("dashboardPage", {page: screen, deck});
   }
   const y = preserve ? $(".screen")?.scrollTop : 0;
   const html = prepared || { Decks: home, Deck: deckPage, Stats: details, Browse: browserPage, Add: addPage }[
@@ -467,6 +474,7 @@ async function click(e) {
   if ("checkShortcuts" in d) return checkShortcuts();
   if (d.category) {
     category = d.category;
+    if (category === "Voice" && voiceTab === "History") refreshVoiceHistory();
     return drawSettings(true);
   }
   if (d.record) return listen(el);
@@ -780,6 +788,8 @@ document.addEventListener("keydown", e => {
 });
 const companion = studyPet(false, {startup:true});
 window.BA = {
+  voiceRefresh: () => refreshVoiceHistory(),
+  voiceProgress: text => updateVoiceProgress(text),
   finderData,
   petSound: petAudio.play,
   petPose: companion.pose,

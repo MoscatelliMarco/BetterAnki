@@ -39,6 +39,11 @@ const reviewCardActions = {
 };
 Object.assign(keyActions, reviewCardActions);
 const categories = ["General", "Study", "Shortcuts", "MCP server"];
+if (!prefs.browser && prefs.voice) {
+  categories.splice(2, 0, "Voice");
+  keyActions.voiceSession = ["Toggle voice assistant"];
+  keyActions.voiceWake = ["Toggle wake phrase"];
+}
 let category = "General", recording;
 const assistants = ["ChatGPT", "Claude", "Gemini", "Grok", "DeepSeek", "Copilot", "Muse", "Qwen"];
 const pairHelp = "You can use the same shortcut for both actions. Selected text takes priority. With no selection, the whole card is used.";
@@ -196,8 +201,7 @@ function drawSettings(reset = false) {
     ${categories.map(c => `<button data-category="${c}" aria-pressed="${category===c}">${t(c)}</button>`).join("")}</div>
     <div class="prefContent"><div class="line"><h2>${t(category)}</h2>
       <button data-close-settings aria-label="${t("Close")}">${ic("close")}</button></div>
-      ${category === "Shortcuts" ? `<div class="keyGuide">
-        <p class="keyHelp">${t("Click a slot and press a shortcut. Backspace clears it. Esc cancels.")}</p>
+      ${category === "Shortcuts" || (category === "Voice" && voiceTab === "Behavior") ? `<div class="keyGuide">
         <div role="status" id="keyStatus"></div>
       </div>` : ""}
       <div class="settings">${settings()}</div>
@@ -211,7 +215,7 @@ function drawSettings(reset = false) {
   if (panel) panel.outerHTML = markup;
   else dialog.insertAdjacentHTML("afterbegin", markup);
   if (toggled) {
-    const key = toggled.dataset.mcp ? "mcp" : "toggle-pref";
+    const key = toggled.dataset.voice ? "voice" : toggled.dataset.mcp ? "mcp" : "toggle-pref";
     const next = dialog.querySelector(`[data-${key}="${CSS.escape(toggled.getAttribute("data-" + key))}"]`);
     if (next?.checked === toggled.checked) next.classList.add("switching");
     if (restoreFocus) next?.focus({preventScroll: true});
@@ -287,6 +291,7 @@ function openSettings(overlay) {
   if (!overlay) rpc("settingsOpen", {open:true});
   drawSettings(true);
   dialog.showModal();
+  if (category === "Voice" && voiceTab === "History") refreshVoiceHistory();
   // Let Tab enter the controls without highlighting General on opening Study.
   dialog.focus({preventScroll:true});
   if (overlay) companion.previewReview(dialog, overlay.petPreview, overlay.studying);

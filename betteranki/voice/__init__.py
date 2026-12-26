@@ -1,0 +1,683 @@
+"""Profile lifecycle, voice sessions and the dashboard bridge."""
+
+from collections import deque
+import time
+import uuid
+
+from aqt import mw, gui_hooks
+from aqt.qt import QDesktopServices, QTimer, QUrl
+
+from . import providers
+from .actions import Actions, LABELS, check_lookup, direct
+from .audio import Audio, encode, normalized, remove_echo
+from .panel import Panel
+from .runtime import Runtime, reveal_label
+from .store import Store
+
+
+class Voice(Actions):
+    def __init__(self, app, options):
+        self.app, self.app_options = app, options
+        self.history_dirty = False
+        self.store = Store(mw.pm.profileFolder())
+        self.config = self.store.config
+        self.runtime = Runtime(self.store.path / "models")
+        self.active = self.dead = self.processing = False
+        self.decks = []
+        self.recent = deque(maxlen=12)
+        self.exchange = None
+        self.previewing = False
+        self.finalizing = None
+        self.thinking = None
+        self.selection_request = None
+        self.pending = self.awaiting = self.last_grade = None
+        self.installing = None
+        self.progress = ""
+        self.session = ""
+        self.epoch = 0
+        self.panel = Panel(mw, self.close, self.command, self.undo_button, lambda: app.reduce_motion)
+        self.audio = Audio(self)
+        self.timer = QTimer(self.panel)
+        self.timer.timeout.connect(self.tick)
+        self.timer.start(500)
+        self.last = time.monotonic()
+        self.hooks = [
+            (gui_hooks.state_will_change, self.leaving_page),
+            (gui_hooks.audio_did_pause_or_unpause, self.audio.toggle_pause),
+            (gui_hooks.av_player_did_begin_playing, self.audio.playback_changed),
+            (gui_hooks.av_player_did_end_playing, self.audio.playback_changed),
+            (gui_hooks.reviewer_did_answer_card, self.graded),
+            (gui_hooks.reviewer_did_show_question, lambda c: self.side("question", c)),
+            (gui_hooks.reviewer_did_show_answer, lambda c: self.side("answer", c)),
+        ]
+        for hook, cb in self.hooks:
+            hook.append(cb)
+        QTimer.singleShot(800, self.listen)
+
+    def attach(self, host):
+        self.secondary_page = None if host is mw else type(host).__name__
+        self.panel.attach(host)
+
+    def listening(self):
+        return (
+            not self.dead
+            and self.config["enabled"]
+            and (self.active or (self.config["wake"] and self.store.connection("speech")[0] == "Local"))
+        )
+
+    def allowed(self, name):
+        return not self.dead and self.config["enabled"] and self.store.permissions.get(name, False)
+
+    def work(self, fn, done, fail):
+        def finished(future):
+            if self.dead:
+                return
+            try:
+                done(future.result())
+            except Exception as exc:
+                fail(str(exc) or "The voice request failed.")
+
+        mw.taskman.run_in_background(fn, finished, uses_collection=False)
+
+    def public(self):
+        setup = ""
+        try:
+            self.check("controller")
+            self.check("speech")
+        except ValueError as exc:
+            setup = str(exc)
+        return dict(
+            **self.store.public(),
+            setup=setup,
+            catalog=self.runtime.catalog(),
+            revealLabel=reveal_label(),
+            installing=self.installing,
+            progress=self.progress,
+        )
+
+    def rpc(self, p, reply):
+        action = p["op"]
+        if action == "options":
+            return reply(dict(**self.public(), voices=self.audio.voices()))
+        if action == "previewVoice":
+            self.audio.preview_voice(p.get("voice", ""))
+            return reply({"ok": True})
+        if action == "set":
+            if p["name"] in ("speech/Local/model", "controller/Local/model"):
+                if not self.runtime.available(p["value"]):
+                    raise ValueError("Download the selected model first.")
+            self.store.change(p["name"], p["value"])
+            if p["name"] == "controller" or p["name"].startswith("controller/Local/"):
+                self.runtime.stop_controller()
+            if p["name"] == "speech" or p["name"].startswith("speech/Local/"):
+                self.runtime.stop_speech()
+            if (p["name"] in ("wake", "phrase") and not self.active) or p["name"].startswith("tool/"):
+                self.cancel_processing()
+                self.selection_request = None
+                if self.active and not self.pending:
+                    self.panel.update_text("Listening")
+            if not p["name"].startswith("tool/") and p["name"] not in (
+                "wake",
+                "phrase",
+                "timeout",
+                "speaker",
+                "replies",
+                "feedback",
+                "panelStyle",
+                "askDefault",
+            ):
+                self.close()
+            if p["name"] == "panelStyle":
+                self.app.style_voice_panel()
+            if p["name"] == "tool/decks" and not self.allowed("decks"):
+                self.decks = []
+                self.panel.choices([])
+            if p["name"] == "tool/undo" and self.last_grade:
+                self.last_grade[2]["canUndo"] = self.allowed("undo")
+                self.panel.refresh()
+            if not self.config["enabled"]:
+                self.panel.reset()
+                self.last_grade = None
+                self.runtime.stop()
+            self.listen()
+            return reply(self.public())
+        if action == "models":
+            kind = p["kind"]
+            provider, url, key, _ = self.store.connection(kind)
+            fetch = providers.speech_models if kind == "speech" else providers.list_models
+            return self.work(lambda: fetch(provider, url, key), reply, lambda msg: reply(error=msg))
+        if action == "install":
+            name = p["id"]
+            if self.installing or name not in self.runtime.catalog():
+                raise ValueError("Check the current download.")
+            self.installing = name
+            self.progress = "Starting…"
+
+            def progress(text):
+                self.progress = text
+
+            def completed(error=None):
+                self.installing = None
+                self.progress = ""
+                reply(self.public(), error=error)
+                self.listen()
+
+            return self.work(lambda: self.runtime.install(name, progress), completed, completed)
+        if action == "deleteModel":
+            name = p["id"]
+            if self.installing == name:
+                raise ValueError("Wait for the current download to finish.")
+            if self.active and any(
+                self.store.connection(kind)[0] == "Local" and self.store.connection(kind)[3] == name
+                for kind in ("controller", "speech")
+            ):
+                self.close()
+            self.runtime.remove(name)
+            for kind in ("controller", "speech"):
+                profile = self.store.profile(kind, "Local")
+                if profile.get("model") == name:
+                    profile["model"] = ""
+            self.store.save()
+            self.listen()
+            return reply(self.public())
+        if action == "revealModels":
+            self.runtime.path.mkdir(parents=True, exist_ok=True)
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.runtime.path)))
+            return reply({"ok": True})
+        if action == "history":
+            return reply(self.store.history(p.get("before", 0)))
+        if action == "delete":
+            if self.active:
+                raise ValueError("Close voice control before deleting history.")
+            if p.get("session"):
+                self.store.db.execute("DELETE FROM events WHERE session=?", (p["session"],))
+            else:
+                self.store.db.execute("DELETE FROM events")
+            self.store.db.commit()
+            self.last_grade = None
+            self.panel.reset()
+            return reply(self.store.history())
+        raise ValueError("Unknown voice option.")
+
+    def check(self, kind):
+        provider, url, key, model = self.store.connection(kind)
+        if not model:
+            raise ValueError("Choose a transcriber." if kind == "speech" else "Choose a controller model.")
+        if provider == "Local":
+            if not self.runtime.available(model):
+                raise ValueError("Download the selected model first.")
+        elif provider == "Custom":
+            providers.endpoint(url)
+        elif provider != "Ollama" and not key:
+            raise ValueError(f"Add an API key for {provider}.")
+
+    def wake_model(self):
+        provider, _, _, model = self.store.connection("speech")
+        if provider != "Local":
+            raise ValueError("Wake phrase only works with a Local transcription model.")
+        if not model or not self.runtime.available(model):
+            raise ValueError("Select or download a Local transcription model for wake detection.")
+        return model
+
+    def speech_terms(self):
+        if not self.active:
+            return (self.config["phrase"],)
+        if not mw.col:
+            return ()
+        return providers.expand_deck_terms(d.name for d in mw.col.decks.all_names_and_ids())
+
+    def listen(self):
+        if not self.listening():
+            return self.audio.stop()
+        try:
+            self.check("speech")
+            self.check("controller")
+            if not self.active:
+                self.wake_model()
+            self.audio.start()
+        except ValueError:
+            self.audio.stop()
+
+    def shortcut(self, key):
+        if key == "voiceWake":
+            if not self.active:
+                self.cancel_processing()
+            enabled = not self.config["wake"]
+            self.store.change("wake", enabled)
+            self.app.send("settings", self.app.dashboard_prefs(self.app.prefs()))
+            if enabled and self.store.connection("speech")[0] != "Local":
+                self.app.message("Wake phrase only works with a Local transcription model.")
+            else:
+                self.app.message("Wake phrase on" if enabled else "Wake phrase off")
+            self.listen()
+        elif self.active:
+            self.close()
+        else:
+            self.open()
+
+    def open(self):
+        if self.dead or self.active or not self.config["enabled"]:
+            return
+        try:
+            self.check("speech")
+            self.check("controller")
+        except ValueError as exc:
+            return self.error(str(exc))
+        self.cancel_processing()
+        self.last = time.monotonic()
+        self.session = uuid.uuid4().hex
+        self.active = True
+        self.panel.pos_saved = None
+        self.panel.bottom_pinned = False
+        from ..desktop import voice_window
+        host = mw.app.activeWindow()
+        if voice_window(host):
+            self.attach(host)
+        self.panel.reset()
+        self.panel.update_text("Listening")
+        self.listen()
+
+    def interrupt(self, *, keep_audio=False):
+        self.audio.interrupt()
+        self.cancel_processing(keep_audio=keep_audio)
+        self.touch()
+        self.panel.update_text("Transcribing…" if keep_audio else "Listening")
+
+    def cancel_processing(self, *, keep_audio=False):
+        self.epoch += 1
+        self.finalizing = None
+        self.recent.clear()
+        self.exchange = None
+        self.processing = False
+        if not keep_audio:
+            self.audio.reset()
+        if self.thinking:
+            self.thinking.pop("phase", None)
+            self.thinking.pop("preview", None)
+            self.thinking.update(end=time.time(), cancelled=True)
+            self.record(self.thinking)
+            self.panel.trace.render()
+            self.thinking = None
+
+    def close(self):
+        self.cancel_processing()
+        self.active = False
+        self.selection_request = None
+        self.audio.interrupt()
+        self.decks = []
+        self.panel.choices([])
+        self.panel.hide()
+        self.attach(mw)
+        if self.pending and not self.awaiting:
+            self.fail(self.pending, "Session closed.")
+        self.listen()
+
+    def shutdown(self):
+        if self.pending:
+            self.fail(self.pending, "Profile closed.")
+        self.dead = True
+        self.timer.stop()
+        self.close()
+        self.runtime.closed = True
+        self.runtime.stop()
+        for hook, cb in self.hooks:
+            hook.remove(cb)
+        self.store.db.close()
+        self.panel.deleteLater()
+
+    def touch(self):
+        self.last = time.monotonic()
+
+    def leaving_page(self, new, old):
+        if self.active and new != old:
+            self.touch()
+            self.audio.interrupt()
+            self.audio.reset()
+            if not self.processing and self.panel.status == "Transcribing…":
+                self.panel.update_text("Listening")
+            self.selection_request = None
+            self.exchange = None
+
+    def tick(self):
+        if self.dead:
+            return
+        if self.history_dirty:
+            self.history_dirty = False
+            self.app.view.eval("window.BA?.voiceRefresh()")
+        if self.installing:
+            self.app.view.eval("window.BA?.voiceProgress(" + repr(self.progress) + ")")
+        if self.active:
+            if self.thinking and not (self.thinking.get("preview") or self.thinking.get("phase")):
+                elapsed = time.time() - self.thinking["time"]
+                self.panel.set_status_text(f"Thinking…  {elapsed:.1f}s")
+            self.panel.raise_()
+            if (
+                self.processing
+                or self.pending
+                or self.audio.speaking()
+                or self.audio.queue
+                or self.audio.loud
+                or self.audio.card_audio()
+            ):
+                self.last = time.monotonic()
+            elif self.config["timeout"] and time.monotonic() - self.last > self.config["timeout"]:
+                self.close()
+
+    def preview(self, pcm, echo):
+        if self.previewing or self.processing or self.pending:
+            return
+        provider, _, _, model = self.store.connection("speech")
+        if provider != "Local" or not model:
+            return
+        self.previewing = True
+        epoch = self.epoch
+        wave = encode(pcm)
+        language = self.config["language"]
+        terms = self.speech_terms()
+
+        def done(text):
+            self.previewing = False
+            if self.dead or epoch != self.epoch:
+                return
+            finalizing = self.finalizing is pcm
+            if self.active and (finalizing or (self.audio.pcm is pcm and not self.processing)):
+                text = remove_echo(text.strip(), echo)
+                if text:
+                    self.panel.update_text("Transcribing…", text)
+                    if echo:
+                        self.audio.interrupt()
+
+        self.work(
+            lambda: self.runtime.transcribe(model, language, wave, terms=terms),
+            done,
+            lambda _msg: done(""),
+        )
+
+    def utterance(self, wav, echo, snapshot=None, *, playback=False):
+        if self.processing or self.pending or not self.listening():
+            return
+        epoch = self.epoch
+        active = self.active
+        provider, url, key, model = self.store.connection("speech")
+        language = self.config["language"]
+        terms = self.speech_terms()
+        try:
+            wake = self.wake_model() if not active else None
+        except ValueError as exc:
+            self.audio.stop()
+            return self.error(str(exc))
+        if active:
+            self.finalizing = self.audio.pcm
+            if not echo:
+                self.panel.update_text("Transcribing…", self.panel.transcript.text())
+        self.processing = True
+
+        def transcribe():
+            if self.dead or epoch != self.epoch:
+                return ""
+            if not active:
+                return self.runtime.transcribe(wake, language, wav, terms=terms)
+            if provider == "Local":
+                return self.runtime.transcribe(model, language, wav, terms=terms)
+            return providers.transcribe(provider, url, key, model, language, wav, terms=terms)
+
+        def done(text="", error=""):
+            if epoch != self.epoch or not self.listening():
+                return
+            self.processing = False
+            self.finalizing = None
+            if error:
+                if not active:
+                    self.audio.stop()
+                return self.error(error)
+            text = remove_echo(text.strip(), echo)
+            if active:
+                if playback and direct(text, False) != ("pause_audio", {}):
+                    self.panel.update_text("Listening")
+                    return
+                if text and snapshot is not None and snapshot != self.snapshot():
+                    return self.error("The screen changed. Please repeat the command.")
+                if text:
+                    self.command(text)
+                elif not echo:
+                    self.panel.update_text("Listening")
+            elif (" " + normalized(self.config["phrase"]) + " ") in (" " + normalized(text) + " "):
+                self.open()
+
+        self.work(transcribe, done, lambda msg: done(error=msg))
+
+    def record(self, event):
+        self.store.log(self.session, event)
+        self.history_dirty = True
+
+    def log(self, kind, text):
+        event = dict(kind=kind, text=text)
+        self.record(event)
+        return event
+
+    def command(self, text):
+        if self.active and not self.pending and normalized(text) in ("stop", "stop talking", "cancel"):
+            if not self.decks or normalized(text) != "cancel" or self.processing:
+                return self.interrupt()
+        if not self.active or self.pending or self.processing:
+            return
+        self.audio.interrupt()
+        self.last = time.monotonic()
+        self.panel.add_trace(self.log("user", text), place=False)
+        self.panel.update_text("Listening")
+        selection, self.selection_request = self.selection_request, None
+        if self.decks and normalized(text) == "cancel":
+            return self.execute("decks", {"query": "no"}, text)
+        action = direct(text, bool(self.decks))
+        if selection and not action:
+            state, tool, args = selection
+            if state != self.snapshot():
+                return self.error("The card changed. Ask again.")
+            return self.execute(tool, dict(args, selection=text.strip(" .?!")), text)
+        if action:
+            return self.execute(*action, text)
+        if len(self.decks) > 1:
+            leaves = [name for _, name in self.decks if normalized(name.split("::")[-1]) == normalized(text)]
+            if leaves:
+                return self.execute("decks", {"query": text}, text)
+        if any(normalized(text) == normalized(name) for _, name in self.decks):
+            return self.execute("decks", {"query": text}, text)
+        if self.decks and normalized(text).startswith(("under ", "no ", "i meant ", "the one under ")):
+            return self.execute("decks", {"query": text}, text)
+        provider, url, key, model = self.store.connection("controller")
+        epoch, snapshot = self.epoch, self.snapshot()
+        try:
+            state = self.context(text)
+        except Exception:
+            return self.error("Couldn’t read the current screen. Try the command again.")
+        if self.recent:
+            state["recent"] = [
+                (e["tool"], e["status"]) for e in self.recent if self.allowed(e["tool"])
+            ]
+        if self.exchange and self.exchange[0] == snapshot:
+            state["last_exchange"] = self.exchange[1:]
+        self.exchange = None
+        tools = [k for k in LABELS if self.allowed(k)]
+        self.processing = True
+        model_label = (
+            self.runtime.catalog().get(model, {}).get("name", model)
+            if provider == "Local"
+            else model
+        )
+        initial_step = f"Context · {state['page']}" + (
+            f" · {len(self.decks)} deck options" if self.decks else ""
+        )
+        self.thinking = dict(
+            kind="thinking",
+            text="Thinking",
+            model=f"{provider} · {model_label}",
+            steps=[initial_step],
+        )
+        self.record(self.thinking)
+        self.panel.add_trace(self.thinking, place=False)
+        self.panel.update_text("Thinking…")
+
+        last_emit = 0.0
+        last_thought = 0.0
+
+        def add_step(step):
+            if step not in turn["steps"]:
+                turn["steps"].append(step)
+
+        def on_thinking(reasoning):
+            nonlocal last_thought
+            if self.dead or epoch != self.epoch or not reasoning:
+                return
+            now = time.monotonic()
+            if now - last_thought < 0.08:
+                return
+            last_thought = now
+
+            def paint_thought():
+                if self.dead or epoch != self.epoch or self.thinking is not turn:
+                    return
+                turn["thinking_text"] = reasoning
+                add_step("Reasoning received")
+                self.panel.trace.render(place=False)
+                self.panel.place(animate=False)
+
+            mw.taskman.run_on_main(paint_thought)
+
+        def progress(reply, tool):
+            nonlocal last_emit
+            if self.dead or epoch != self.epoch:
+                return False
+            now = time.monotonic()
+            if now - last_emit < 0.07 or not (reply or tool):
+                return True
+            last_emit = now
+
+            def paint():
+                if self.dead or epoch != self.epoch or self.thinking is not turn:
+                    return
+                if tool in LABELS:
+                    turn.pop("preview", None)
+                    turn["phase"] = LABELS[tool] + "…"
+                    add_step(f"Tool call · {LABELS[tool]}")
+                elif reply:
+                    turn["preview"] = reply
+                    add_step("Streaming reply")
+                    if self.panel.status != "Replying…":
+                        self.panel.update_text("Replying…")
+                self.panel.trace.render(place=False)
+                self.panel.place(animate=False)
+
+            mw.taskman.run_on_main(paint)
+            return True
+
+        turn = self.thinking
+
+        def run():
+            if self.dead or epoch != self.epoch:
+                return
+            base, secret = self.runtime.start(model) if provider == "Local" else (url, key)
+            if self.dead or epoch != self.epoch:
+                return
+            return providers.control(
+                provider, base, secret, model, text, state, tools,
+                progress=progress, on_thinking=on_thinking,
+            )
+
+        def done(result=None, error=None):
+            if not self.active or epoch != self.epoch:
+                return
+            if self.thinking:
+                self.thinking.pop("phase", None)
+                self.thinking.pop("preview", None)
+                if error:
+                    self.thinking["result"] = f"Error · {error}"
+                    self.thinking["steps"].append(f"Error · {error}")
+                elif result:
+                    outcome = "Reply" if result[0] == "reply" else LABELS.get(result[0], result[0])
+                    self.thinking["result"] = outcome
+                    self.thinking["steps"].append(f"Result · {outcome}")
+                self.thinking["end"] = time.time()
+                self.record(self.thinking)
+                self.panel.trace.render()
+                self.thinking = None
+            self.processing = False
+            if error:
+                self.recent.clear()
+                return self.error(error)
+            if snapshot != self.snapshot():
+                return self.error("The screen changed. Please repeat the command.")
+            if result[0] in ("ask", "search"):
+                try:
+                    check_lookup(*result, text)
+                except ValueError as exc:
+                    return self.fail(self.begin(*result), exc)
+            if result[0] == "show" and not set(normalized(text).split()).intersection(
+                {"show", "reveal", "flip", "turn", "back", "see"}
+            ):
+                return self.respond("Do you want me to reveal the card, or answer a question?")
+            if result[0] == "reply":
+                self.exchange = (snapshot, text[:180], result[1]["text"][:420])
+            self.execute(*result, text)
+
+        self.work(run, done, lambda msg: done(error=msg))
+
+    def respond(self, text):
+        self.panel.add_trace(self.log("assistant", text), place=False)
+        self.panel.update_text("Listening")
+        if self.config["replies"]:
+            self.audio.say(text)
+
+    def error(self, text):
+        if self.dead:
+            return
+        if self.active:
+            self.panel.add_trace(self.log("error", text), place=False)
+            self.panel.update_text("Error")
+        else:
+            self.app.message(text)
+
+    def begin(self, name, args):
+        entry = dict(kind="tool", label=LABELS[name], tool=name, status="running", parameters=args)
+        self.exchange = None
+        self.recent.append(entry)
+        self.pending = entry
+        self.record(entry)
+        self.panel.calls.add(entry, place=False)
+        self.panel.add_trace(entry, place=False)
+        if self.active:
+            self.panel.update_text(entry["label"] + "…")
+        else:
+            self.panel.refresh()
+        return entry
+
+    def finish(self, entry, detail="", *, failed=False, read=False, display=False):
+        if self.dead or (entry.get("status") != "running" and not (failed and entry.get("status") == "done")):
+            return
+        if self.pending is entry:
+            self.pending = self.awaiting = None
+        entry.update(status="failed" if failed else "done", end=time.time(), detail=str(detail))
+        self.record(entry)
+        if self.active and (failed or (self.panel.calls.entries and self.panel.calls.entries[0] is entry)):
+            self.last = time.monotonic()
+            if not failed and (display or read) and detail:
+                entry["answered"] = True
+                self.panel.add_trace(self.log("assistant", str(detail)), place=False)
+            else:
+                self.panel.trace.render(place=False)
+            self.panel.calls.render(place=False)
+            self.panel.update_text("Error" if failed else "Listening")
+            if (
+                (failed and entry["tool"] == "rate")
+                or (read and self.config["replies"])
+                or self.config["feedback"]
+            ):
+                self.audio.say(str(detail) if read or failed else entry["label"] + " " + str(detail))
+        else:
+            self.panel.refresh()
+
+    def fail(self, entry, exc):
+        self.finish(entry, str(exc), failed=True)
+
+    def undo_button(self):
+        if not self.pending and not self.processing:
+            self.execute("undo", {})

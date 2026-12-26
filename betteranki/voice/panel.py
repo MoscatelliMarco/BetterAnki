@@ -1,0 +1,1289 @@
+"""One draggable voice panel, shared across Anki's web views."""
+
+import json
+
+from PyQt6.QtCore import QByteArray, QEasingCurve, QPoint, QPropertyAnimation, QRect, QRectF, QSize, Qt, QTimer, QVariantAnimation
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPen, QPixmap
+from PyQt6.QtSvg import QSvgRenderer
+from PyQt6.QtWidgets import (
+    QApplication,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
+
+STATUS_NAMES = {"done": "Done", "failed": "Failed", "running": "Running", "undone": "Undone"}
+
+ICON_SVGS = {
+    "done": (
+        '<circle cx="8" cy="8" r="6.25" fill="none" stroke="{c}" stroke-width="1.35"/>'
+        '<path d="M5.2 8.2l1.9 1.9 3.7-3.9" fill="none" stroke="{c}" stroke-width="1.35"'
+        ' stroke-linecap="round" stroke-linejoin="round"/>'
+    ),
+    "failed": (
+        '<circle cx="8" cy="8" r="6.25" fill="none" stroke="{c}" stroke-width="1.35"/>'
+        '<path d="M8 4.8v4" fill="none" stroke="{c}" stroke-width="1.4" stroke-linecap="round"/>'
+        '<circle cx="8" cy="11.2" r="0.85" fill="{c}"/>'
+    ),
+    "running": (
+        '<circle cx="8" cy="8" r="6.25" fill="none" stroke="{c}" stroke-width="1.35"'
+        ' stroke-dasharray="28 11" stroke-linecap="round"/>'
+    ),
+    "undone": (
+        '<path d="M6.2 4.8L3.4 7.6l2.8 2.8" fill="none" stroke="{c}" stroke-width="1.35"'
+        ' stroke-linecap="round" stroke-linejoin="round"/>'
+        '<path d="M3.8 7.6H9.6a3 3 0 1 1 0 6" fill="none" stroke="{c}" stroke-width="1.35"'
+        ' stroke-linecap="round"/>'
+    ),
+    "web": (
+        '<circle cx="8" cy="8" r="6.25" fill="none" stroke="{c}" stroke-width="1.25"/>'
+        '<ellipse cx="8" cy="8" rx="2.9" ry="6.25" fill="none" stroke="{c}" stroke-width="1.15"/>'
+        '<path d="M2 8h12" fill="none" stroke="{c}" stroke-width="1.15"/>'
+    ),
+    "chevron_up": (
+        '<path d="M4.5 9.8L8 6.3l3.5 3.5" fill="none" stroke="{c}" stroke-width="1.4"'
+        ' stroke-linecap="round" stroke-linejoin="round"/>'
+    ),
+    "chevron_right": (
+        '<path d="M6.2 4.5L9.8 8l-3.6 3.5" fill="none" stroke="{c}" stroke-width="1.4"'
+        ' stroke-linecap="round" stroke-linejoin="round"/>'
+    ),
+    "chevron_down": (
+        '<path d="M4.5 6.2L8 9.8l3.5-3.6" fill="none" stroke="{c}" stroke-width="1.4"'
+        ' stroke-linecap="round" stroke-linejoin="round"/>'
+    ),
+}
+
+
+def render_icon(kind, color, size=14):
+    body = ICON_SVGS[kind].format(c=color)
+    svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">{body}</svg>'
+    dpr = 2.0
+    px = int(size * dpr)
+    pixmap = QPixmap(px, px)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    QSvgRenderer(QByteArray(svg.encode("utf-8"))).render(painter)
+    painter.end()
+    pixmap.setDevicePixelRatio(dpr)
+    return pixmap
+
+
+def icon_label(kind, color, size=14):
+    widget = QLabel()
+    widget.setPixmap(render_icon(kind, color, size))
+    widget.setFixedSize(size, size)
+    widget.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    widget.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    return widget
+
+
+class SpinnerLabel(QWidget):
+    """Lightweight arc spinner driven by the panel's single animation timer."""
+
+    def __init__(self, panel, color, size=14):
+        super().__init__()
+        self.panel = panel
+        self.color = QColor(color)
+        self.setFixedSize(size, size)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+    def set_color(self, color):
+        self.color = QColor(color)
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pen = QPen(self.color, 1.4)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.setPen(pen)
+        pad = 2.0
+        rect = QRectF(pad, pad, self.width() - pad * 2, self.height() - pad * 2)
+        angle = 0 if self.panel.reduced_motion() else self.panel.spinner_angle
+        # Qt angles are in 1/16th degrees; negative sweeps clockwise.
+        painter.drawArc(rect, -angle * 16, -255 * 16)
+        painter.end()
+
+
+def event_key(event):
+    return event.get("id", id(event))
+
+
+def format_value(value):
+    if isinstance(value, str):
+        return value
+    return json.dumps(value, ensure_ascii=False)
+
+
+def format_duration(event):
+    end = event.get("end")
+    start = event.get("time")
+    if end is not None and start is not None:
+        return f"{max(0.0, end - start):.2f}s"
+    return ""
+
+
+def label(text="", *, name="", selectable=False, wrap=True):
+    widget = QLabel(text)
+    widget.setTextFormat(Qt.TextFormat.PlainText)
+    widget.setWordWrap(wrap)
+    widget.setMinimumWidth(0)
+    if name:
+        widget.setObjectName(name)
+    if selectable:
+        widget.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    return widget
+
+
+def button(text, action, hint="", *, name=""):
+    widget = QPushButton(text)
+    widget.clicked.connect(lambda: action())
+    widget.setCursor(Qt.CursorShape.PointingHandCursor)
+    widget.setAccessibleName(hint or text)
+    widget.setToolTip(hint)
+    if name:
+        widget.setObjectName(name)
+    return widget
+
+
+def scrolling(name="items"):
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(True)
+    scroll.setFrameShape(QFrame.Shape.NoFrame)
+    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    items = QWidget()
+    items.setObjectName(name)
+    rows = QVBoxLayout(items)
+    rows.setContentsMargins(0, 0, 2, 0)
+    rows.setSpacing(6)
+    rows.setAlignment(Qt.AlignmentFlag.AlignTop)
+    scroll.setWidget(items)
+    scroll.hide()
+    return scroll, rows
+
+
+def clear(rows):
+    while rows.count():
+        widget = rows.takeAt(0).widget()
+        if widget is not None:
+            widget.hide()
+            widget.setParent(None)
+            widget.deleteLater()
+
+
+def text_width(widget, text, pixel_size=13):
+    font = QFont(widget.font())
+    font.setPixelSize(pixel_size)
+    return QFontMetrics(font).horizontalAdvance(text) + 10
+
+
+def build_tool_row(event, *, expanded, on_toggle, palette, on_undo=None, on_dismiss=None, width=280, spinner_host=None):
+    """Build a flat trace-style tool row with a vertical connector and inset detail box."""
+    status = event.get("status", "running")
+    failed = status == "failed"
+    tool = event.get("tool", "")
+    icon_kind = "web" if tool in ("search", "ask") and not failed else status
+    if icon_kind not in ICON_SVGS:
+        icon_kind = "done"
+    icon_color = palette["error"] if failed else palette["muted"]
+
+    wrapper = QWidget()
+    wrapper.setObjectName("traceRow")
+    outer = QVBoxLayout(wrapper)
+    outer.setContentsMargins(0, 0, 0, 0)
+    outer.setSpacing(4)
+
+    head_row = QHBoxLayout()
+    head_row.setContentsMargins(0, 0, 0, 0)
+    head_row.setSpacing(4)
+
+    summary = event.get("label", tool or "Tool")
+    detail = event.get("detail")
+    params = event.get("parameters") or {}
+    options = event.get("options") or []
+    if failed:
+        summary = "Failed · " + summary
+        if detail:
+            summary += " · " + str(detail)
+    elif event.get("answered"):
+        pass
+    elif detail:
+        summary += " · " + str(detail)
+    elif params:
+        first = next(iter(params.values()), "")
+        if first:
+            summary += " · " + format_value(first)
+
+    toggle = QPushButton()
+    toggle.setObjectName("toolHeadFailed" if failed else "toolHead")
+    toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+    toggle.setAccessibleName(
+        f"{STATUS_NAMES.get(status, status)} · {summary}. {'Hide' if expanded else 'Show'} parameters"
+    )
+    toggle.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+    toggle.clicked.connect(lambda: on_toggle(event))
+
+    toggle_layout = QHBoxLayout(toggle)
+    toggle_layout.setContentsMargins(2, 2, 2, 2)
+    toggle_layout.setSpacing(6)
+    lead = (
+        SpinnerLabel(spinner_host, icon_color, 14)
+        if status == "running" and spinner_host is not None
+        else icon_label(icon_kind, icon_color, 14)
+    )
+    lead.setFixedHeight(16)
+    title = label(summary, name="failure" if failed else "stepText")
+    title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    chevron = icon_label("chevron_down" if expanded else "chevron_right", icon_color, 12)
+    chevron.setFixedHeight(16)
+
+    extra_buttons_w = (44 if event.get("canUndo") and on_undo else 0) + (22 if on_dismiss else 0)
+    title_w = max(60, width - 48 - extra_buttons_w)
+    single_w = text_width(title, summary, 13)
+    if "\n" not in summary and single_w <= title_w:
+        chosen_w = max(16, single_w)
+        title.setWordWrap(False)
+    else:
+        chosen_w = title_w
+        title.setWordWrap(True)
+    title.setFixedWidth(chosen_w)
+    title_h = max(16, title.heightForWidth(chosen_w)) if title.wordWrap() else max(16, title.sizeHint().height())
+    toggle_layout.addWidget(lead, 0, Qt.AlignmentFlag.AlignTop)
+    toggle_layout.addWidget(title, 0, Qt.AlignmentFlag.AlignTop)
+    toggle_layout.addWidget(chevron, 0, Qt.AlignmentFlag.AlignTop)
+    toggle_layout.addStretch(1)
+    toggle.setMinimumHeight(title_h + 4)
+
+    head_row.addWidget(toggle, 1)
+    if event.get("canUndo") and on_undo:
+        head_row.addWidget(button("Undo", on_undo, name="inlineBtn"), 0, Qt.AlignmentFlag.AlignTop)
+    if on_dismiss:
+        head_row.addWidget(
+            button("×", lambda e=event: on_dismiss(e), "Dismiss tool call", name="inlineBtn"),
+            0,
+            Qt.AlignmentFlag.AlignTop,
+        )
+    outer.addLayout(head_row)
+
+    if expanded:
+        detail_row = QHBoxLayout()
+        detail_row.setContentsMargins(2, 0, 2, 2)
+        detail_row.setSpacing(6)
+
+        rail_wrap = QWidget()
+        rail_wrap.setFixedWidth(14)
+        rail_layout = QHBoxLayout(rail_wrap)
+        rail_layout.setContentsMargins(0, 1, 0, 1)
+        rail_line = QFrame()
+        rail_line.setObjectName("railLine")
+        rail_line.setFixedWidth(1)
+        rail_layout.addWidget(rail_line, 0, Qt.AlignmentFlag.AlignHCenter)
+        detail_row.addWidget(rail_wrap)
+
+        box = QFrame()
+        box.setObjectName("toolBoxFailed" if failed else "toolBox")
+        box_layout = QVBoxLayout(box)
+        box_layout.setContentsMargins(10, 8, 10, 8)
+        box_layout.setSpacing(3)
+
+        box_layout.addWidget(label("Parameters", name="meta"))
+        if params:
+            for key, value in params.items():
+                box_layout.addWidget(label(f"{key}: {format_value(value)}", name="codeText", selectable=True))
+        else:
+            box_layout.addWidget(label("No parameters", name="codeMuted"))
+
+        if options:
+            box_layout.addWidget(label("Options", name="meta"))
+            for option in options:
+                box_layout.addWidget(label(str(option), name="codeText", selectable=True))
+
+        if detail:
+            box_layout.addWidget(label("Error" if failed else "Result", name="failureMeta" if failed else "meta"))
+            box_layout.addWidget(label(str(detail), name="failureCode" if failed else "codeText", selectable=True))
+
+        dur = format_duration(event)
+        state_text = STATUS_NAMES.get(status, status) + (f" · {dur}" if dur else "")
+        box_layout.addWidget(label(state_text, name="muted"))
+
+        detail_row.addWidget(box, 1)
+        outer.addLayout(detail_row)
+
+    return wrapper
+
+
+def build_thinking_row(event, *, expanded, on_toggle, palette, width=280, spinner_host=None):
+    """Build a collapsible thinking/trace row matching tool call styling."""
+    dur = format_duration(event)
+    cancelled = bool(event.get("cancelled"))
+    running = not dur and not cancelled
+    if cancelled:
+        icon_kind, summary = "undone", "Thinking cancelled"
+    elif dur:
+        icon_kind, summary = "done", f"Thought for {dur}"
+    else:
+        icon_kind, summary = "running", event.get("phase", "Thinking…")
+
+    icon_color = palette["muted"]
+    wrapper = QWidget()
+    wrapper.setObjectName("traceRow")
+    outer = QVBoxLayout(wrapper)
+    outer.setContentsMargins(0, 0, 0, 0)
+    outer.setSpacing(4)
+
+    toggle = QPushButton()
+    toggle.setObjectName("toolHead")
+    toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+    toggle.setAccessibleName(f"{summary}. {'Hide' if expanded else 'Show'} trace and thinking")
+    toggle.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+    toggle.clicked.connect(lambda: on_toggle(event))
+
+    toggle_layout = QHBoxLayout(toggle)
+    toggle_layout.setContentsMargins(2, 2, 2, 2)
+    toggle_layout.setSpacing(6)
+    lead = (
+        SpinnerLabel(spinner_host, icon_color, 14)
+        if running and spinner_host is not None
+        else icon_label(icon_kind, icon_color, 14)
+    )
+    lead.setFixedHeight(16)
+    title = label(summary, name="mutedStep")
+    title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    chevron = icon_label("chevron_down" if expanded else "chevron_right", icon_color, 12)
+    chevron.setFixedHeight(16)
+    title_w = max(60, width - 48)
+    single_w = text_width(title, summary, 13)
+    if "\n" not in summary and single_w <= title_w:
+        chosen_w = max(16, single_w)
+        title.setWordWrap(False)
+    else:
+        chosen_w = title_w
+        title.setWordWrap(True)
+    title.setFixedWidth(chosen_w)
+    title_h = max(16, title.heightForWidth(chosen_w)) if title.wordWrap() else max(16, title.sizeHint().height())
+    toggle_layout.addWidget(lead, 0, Qt.AlignmentFlag.AlignTop)
+    toggle_layout.addWidget(title, 0, Qt.AlignmentFlag.AlignTop)
+    toggle_layout.addWidget(chevron, 0, Qt.AlignmentFlag.AlignTop)
+    toggle_layout.addStretch(1)
+    toggle.setMinimumHeight(title_h + 4)
+    outer.addWidget(toggle)
+
+    if expanded:
+        detail_row = QHBoxLayout()
+        detail_row.setContentsMargins(2, 0, 2, 2)
+        detail_row.setSpacing(6)
+
+        rail_wrap = QWidget()
+        rail_wrap.setFixedWidth(14)
+        rail_layout = QHBoxLayout(rail_wrap)
+        rail_layout.setContentsMargins(0, 1, 0, 1)
+        rail_line = QFrame()
+        rail_line.setObjectName("railLine")
+        rail_line.setFixedWidth(1)
+        rail_layout.addWidget(rail_line, 0, Qt.AlignmentFlag.AlignHCenter)
+        detail_row.addWidget(rail_wrap)
+
+        box = QFrame()
+        box.setObjectName("toolBox")
+        box_layout = QVBoxLayout(box)
+        box_layout.setContentsMargins(10, 8, 10, 8)
+        box_layout.setSpacing(3)
+
+        if event.get("model"):
+            box_layout.addWidget(label("Model", name="meta"))
+            box_layout.addWidget(label(str(event["model"]), name="codeText", selectable=True))
+
+        steps = event.get("steps") or []
+        if steps:
+            box_layout.addWidget(label("Trace", name="meta"))
+            for step in steps:
+                box_layout.addWidget(label("· " + str(step), name="codeText", selectable=True))
+
+        box_layout.addWidget(label("Thinking", name="meta"))
+        reasoning = event.get("thinking_text")
+        if reasoning:
+            box_layout.addWidget(label(str(reasoning), name="codeText", selectable=True))
+        else:
+            fallback = "Waiting for reasoning…" if running else "No reasoning text returned by this model."
+            box_layout.addWidget(label(fallback, name="codeMuted"))
+
+        if event.get("result"):
+            box_layout.addWidget(label("Result", name="meta"))
+            box_layout.addWidget(label(str(event["result"]), name="codeText", selectable=True))
+
+        state_label = "Cancelled" if cancelled else ("Running" if running else "Done")
+        box_layout.addWidget(label(state_label + (f" · {dur}" if dur else ""), name="muted"))
+
+        detail_row.addWidget(box, 1)
+        outer.addLayout(detail_row)
+
+    return wrapper
+
+
+def measure_layout(rows, width):
+    widget = rows.parentWidget()
+    if widget is not None:
+        widget.setFixedWidth(max(1, width))
+    rows.invalidate()
+    rows.activate()
+    height = rows.totalHeightForWidth(max(1, width))
+    if height < 0:
+        height = rows.sizeHint().height()
+    if widget is not None:
+        widget.setMinimumWidth(0)
+        widget.setMaximumWidth(16777215)
+    return max(0, height)
+
+
+class TraceView:
+    """Chronological session trace: user bubbles, steps, tool calls, replies and errors."""
+
+    MAX_ITEMS = 60
+
+    def __init__(self, panel, undo):
+        self.panel = panel
+        self.undo = undo
+        self.entries = []
+        self.expanded_ids = set()
+        self.scroll, self.rows = scrolling("traceItems")
+        self.rows.setContentsMargins(0, 0, 2, 8)
+        self.scroll.setAccessibleName("Activity trace")
+        self._stick = True
+        self.scroll.verticalScrollBar().valueChanged.connect(self._track_scroll)
+
+    def _track_scroll(self, value):
+        bar = self.scroll.verticalScrollBar()
+        if bar.maximum() <= 0:
+            self._stick = True
+        else:
+            self._stick = bar.maximum() - value <= 16
+
+    def reset(self):
+        self.entries.clear()
+        self.expanded_ids.clear()
+        self._stick = True
+        clear(self.rows)
+        self.scroll.hide()
+
+    def add(self, event, *, place=True):
+        if not any(item is event for item in self.entries):
+            self.entries.append(event)
+            if len(self.entries) > self.MAX_ITEMS:
+                removed = self.entries.pop(0)
+                self.expanded_ids.discard(event_key(removed))
+        self._stick = True
+        self.render(place=place)
+
+    def toggle(self, event):
+        key = event_key(event)
+        if key in self.expanded_ids:
+            self.expanded_ids.discard(key)
+        else:
+            self.expanded_ids.add(key)
+        self._stick = False
+        self.render()
+
+    def _scroll_bottom(self):
+        if self._stick:
+            bar = self.scroll.verticalScrollBar()
+            bar.setValue(bar.maximum())
+
+    def render(self, *, place=True):
+        if not self.entries:
+            clear(self.rows)
+            self.scroll.hide()
+            if place:
+                self.panel.place()
+            return
+        bar = self.scroll.verticalScrollBar()
+        old_val = bar.value()
+        stick = self._stick
+        width = max(120, self.panel.inner_width() - 10)
+        palette = self.panel.palette_tokens
+        clear(self.rows)
+        for event in self.entries:
+            kind = event.get("kind")
+            if kind == "tool":
+                row = build_tool_row(
+                    event,
+                    expanded=event_key(event) in self.expanded_ids,
+                    on_toggle=self.toggle,
+                    palette=palette,
+                    on_undo=self.undo,
+                    width=width,
+                    spinner_host=self.panel,
+                )
+            elif kind == "thinking":
+                row = build_thinking_row(
+                    event,
+                    expanded=event_key(event) in self.expanded_ids,
+                    on_toggle=self.toggle,
+                    palette=palette,
+                    width=width,
+                    spinner_host=self.panel,
+                )
+                self.rows.addWidget(row)
+                row.show()
+                if event.get("preview"):
+                    preview_lbl = label(event["preview"], name="assistantText")
+                    preview_lbl.setContentsMargins(2, 3, 2, 2)
+                    self.rows.addWidget(preview_lbl)
+                    preview_lbl.show()
+                continue
+            elif kind == "error":
+                row = QWidget()
+                row.setObjectName("traceRow")
+                line = QHBoxLayout(row)
+                line.setContentsMargins(2, 2, 2, 2)
+                line.setSpacing(6)
+                icon = icon_label("failed", palette["error"], 14)
+                icon.setFixedHeight(16)
+                line.addWidget(icon, 0, Qt.AlignmentFlag.AlignTop)
+                line.addWidget(label(str(event.get("text", "")), name="failure", selectable=True), 1)
+            elif kind == "user":
+                row = QWidget()
+                row.setObjectName("traceRow")
+                line = QHBoxLayout(row)
+                line.setContentsMargins(2, 2, 2, 2)
+                line.addStretch(1)
+                bubble = QFrame()
+                bubble.setObjectName("userBubble")
+                bubble_box = QVBoxLayout(bubble)
+                bubble_box.setContentsMargins(11, 6, 11, 6)
+                raw_user = str(event.get("text", ""))
+                text_lbl = label(raw_user, name="userText")
+                max_bw = max(100, int(width * 0.78))
+                uw = text_width(text_lbl, raw_user, 13)
+                if "\n" not in raw_user and uw <= max_bw:
+                    text_lbl.setWordWrap(False)
+                    text_lbl.setFixedWidth(uw)
+                else:
+                    text_lbl.setMaximumWidth(max_bw)
+                bubble_box.addWidget(text_lbl)
+                line.addWidget(bubble, 0)
+            else:
+                row = label(str(event.get("text", "")), name="assistantText", selectable=True)
+                row.setContentsMargins(2, 3, 2, 2)
+            self.rows.addWidget(row)
+            row.show()
+        self.scroll.show()
+        self.rows.activate()
+        if place:
+            self.panel.place()
+        if stick:
+            bar.setValue(bar.maximum())
+            QTimer.singleShot(0, self._scroll_bottom)
+        else:
+            bar.setValue(min(old_val, bar.maximum()))
+        self.panel._sync_spinner()
+
+
+class ToolCalls:
+    """Keep the session tool log independent of the model's much shorter context."""
+
+    def __init__(self, panel, undo):
+        self.panel = panel
+        self.undo = undo
+        self.entries = []
+        self.expanded_ids = set()
+        self.scroll, self.rows = scrolling("items")
+        self.scroll.setAccessibleName("Tool calls")
+        self.visible_count = 20
+
+    def reset(self):
+        self.entries.clear()
+        self.expanded_ids.clear()
+        self.visible_count = 20
+        self.panel.expand(False, animate=False)
+        clear(self.rows)
+        self.panel.update_toggle()
+
+    def add(self, event, *, place=True):
+        self.entries.insert(0, event)
+        self.scroll.verticalScrollBar().setValue(0)
+        self.render(place=place)
+
+    def remove(self, event):
+        if event in self.entries:
+            self.entries.remove(event)
+            self.expanded_ids.discard(event_key(event))
+        self.render()
+
+    def toggle(self, event):
+        key = event_key(event)
+        if key in self.expanded_ids:
+            self.expanded_ids.discard(key)
+        else:
+            self.expanded_ids.add(key)
+        self.render()
+
+    def more(self):
+        self.visible_count += 20
+        self.render()
+
+    def render(self, *, place=True):
+        self.panel.update_toggle()
+        if not self.panel.expanded:
+            if place:
+                self.panel.place()
+            return
+        bar = self.scroll.verticalScrollBar()
+        old_val = bar.value()
+        width = max(120, self.panel.inner_width() - 10)
+        palette = self.panel.palette_tokens
+        clear(self.rows)
+        if not self.entries:
+            empty = label("No tool calls yet.", name="muted")
+            empty.setContentsMargins(2, 2, 2, 0)
+            self.rows.addWidget(empty)
+            empty.show()
+        for event in self.entries[: self.visible_count]:
+            row = build_tool_row(
+                event,
+                expanded=event_key(event) in self.expanded_ids,
+                on_toggle=self.toggle,
+                palette=palette,
+                on_undo=self.undo,
+                on_dismiss=self.remove,
+                width=width,
+                spinner_host=self.panel,
+            )
+            self.rows.addWidget(row)
+            row.show()
+        if len(self.entries) > self.visible_count:
+            more_btn = button("Show older calls", self.more, name="inlineBtn")
+            self.rows.addWidget(more_btn)
+            more_btn.show()
+        self.rows.activate()
+        if place:
+            self.panel.place()
+        bar.setValue(min(old_val, bar.maximum()))
+        self.panel._sync_spinner()
+
+
+class EdgeGrip(QWidget):
+    """Subtle side handle to resize the voice panel horizontally."""
+
+    def __init__(self, panel, side):
+        super().__init__(panel)
+        self.panel = panel
+        self.side = side
+        self.start = None
+        self.setCursor(Qt.CursorShape.SizeHorCursor)
+        self.setAccessibleName("Resize voice panel width")
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.panel.slide.stop()
+            self.start = (
+                event.globalPosition().toPoint().x(),
+                self.panel.geometry(),
+            )
+            event.accept()
+
+    def mouseMoveEvent(self, event):
+        if self.start is None:
+            return
+        start_x, orig = self.start
+        dx = event.globalPosition().toPoint().x() - start_x
+        parent = self.panel.parentWidget()
+        min_w = min(Panel.MIN_WIDTH, max(1, parent.width() - 24))
+        max_w = min(Panel.MAX_WIDTH, max(min_w, parent.width() - 24))
+        if self.side == "right":
+            width = max(min_w, min(max_w, parent.width() - orig.x(), orig.width() + dx))
+            x = orig.x()
+        else:
+            right = orig.x() + orig.width()
+            width = max(min_w, min(max_w, right, orig.width() - dx))
+            x = right - width
+        self.panel.custom_width = width
+        if self.panel.pos_saved is None and self.side == "right":
+            self.panel.refresh(animate=False)
+            event.accept()
+            return
+        if self.panel.pos_saved is None:
+            below = parent.height() - orig.y() - orig.height()
+            self.panel.bottom_pinned = below < min(216, orig.y())
+        self.panel.pos_saved = QPoint(x, orig.bottom() + 1 if self.panel.bottom_pinned else orig.y())
+        self.panel.refresh(animate=False)
+        event.accept()
+
+    def mouseReleaseEvent(self, event):
+        if self.start is not None:
+            self.start = None
+            event.accept()
+
+
+class Panel(QFrame):
+    MIN_WIDTH = 260
+    MAX_WIDTH = 560
+    DEFAULT_WIDTH = 364
+
+    def __init__(self, parent, close, choose, undo, reduced_motion):
+        super().__init__(parent)
+        # Cocoa composites WebEngine above non-native siblings even when
+        # childAt() and QWidget.grab() report the opposite stacking order.
+        if QApplication.platformName() == "cocoa":
+            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+            self.setAttribute(Qt.WidgetAttribute.WA_DontCreateNativeAncestors)
+            self.setAttribute(Qt.WidgetAttribute.WA_NativeWindow)
+        self.setObjectName("voiceBox")
+        self.frame_colors = None
+        self.choose = choose
+        self.reduced_motion = reduced_motion
+        self.drag = self.pos_saved = None
+        self.custom_width = self.DEFAULT_WIDTH
+        self.expanded = self.large_trace = False
+        self.bottom_pinned = False
+        self.palette_tokens = {"fg": "#252524", "muted": "#6e6e6a", "error": "#b02c24", "edge": "#dadad7", "accent": "#252524"}
+        self.spinner_angle = 0
+        self._spinner_timer = QTimer(self)
+        self._spinner_timer.setInterval(45)
+        self._spinner_timer.timeout.connect(self._tick_spinners)
+        self.slide = QPropertyAnimation(self, b"geometry", self)
+        self.slide.setDuration(190)
+        self.slide.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.slide.finished.connect(self.settled)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        # Lay out at the destination size once. The frame clips the contents
+        # while sliding so text and scrollbars do not reflow on every frame.
+        self.content = QWidget(self)
+        self.content.setObjectName("content")
+        self.box = QVBoxLayout(self.content)
+        self.box.setContentsMargins(13, 10, 13, 9)
+        self.box.setSpacing(6)
+
+        self.header = QWidget()
+        self.header.setObjectName("traceRow")
+        top = QHBoxLayout(self.header)
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(4)
+        self.status = ""
+        self.status_spinner = SpinnerLabel(self, self.palette_tokens["accent"], 13)
+        self.status_spinner.hide()
+        self.status_dot = label("●", name="statusDot", wrap=False)
+        self.status_dot.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.state = label(name="status")
+        top.addWidget(self.status_spinner, 0, Qt.AlignmentFlag.AlignVCenter)
+        top.addWidget(self.status_dot, 0, Qt.AlignmentFlag.AlignVCenter)
+        top.addWidget(self.state, 1)
+        self.stop_reply = button("Stop", lambda: self.choose("Stop"), "Interrupt reply", name="inlineBtn")
+        self.stop_reply.hide()
+        top.addWidget(self.stop_reply)
+        self.resize_trace = button("More", self.toggle_trace_size, "Expand trace", name="traceSize")
+        self.resize_trace.setIconSize(QSize(13, 13))
+        self.resize_trace.hide()
+        top.addWidget(self.resize_trace)
+        top.addWidget(button("×", close, "Close voice assistant", name="inlineBtn"))
+        self.box.addWidget(self.header)
+
+        self.transcript = label(name="preview")
+        self.transcript.setMaximumHeight(40)
+        self.transcript.hide()
+        self.box.addWidget(self.transcript)
+
+        self.trace = TraceView(self, undo)
+        self.box.addWidget(self.trace.scroll)
+
+        self.scroll, self.rows = scrolling("choiceItems")
+        self.scroll.setObjectName("deckMenu")
+        self.scroll.setAccessibleName("Deck choices")
+        self.rows.setContentsMargins(0, 7, 2, 1)
+        self.rows.setSpacing(3)
+        self.choice_buttons = {}
+        self.choice_fraction = 0.0
+        self.choice_slide = QVariantAnimation(self)
+        self.choice_slide.setDuration(190)
+        self.choice_slide.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.choice_slide.valueChanged.connect(self.reveal_choices)
+        self.choice_delay = QTimer(self)
+        self.choice_delay.setSingleShot(True)
+        self.choice_delay.timeout.connect(lambda: self.slide_choices(False))
+        self.box.addWidget(self.scroll)
+
+        self.toggle = button("", lambda: self.expand(not self.expanded), name="toggle")
+        self.toggle.setCheckable(True)
+        toggle_row = QHBoxLayout(self.toggle)
+        toggle_row.setContentsMargins(2, 11, 2, 5)
+        toggle_row.setSpacing(6)
+        self.toggle_icon = QLabel()
+        self.toggle_icon.setFixedSize(12, 12)
+        self.toggle_icon.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.toggle_label = label("Show tool calls", name="toggleText", wrap=False)
+        self.toggle_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        toggle_row.addWidget(self.toggle_icon, 0, Qt.AlignmentFlag.AlignVCenter)
+        toggle_row.addWidget(self.toggle_label, 1, Qt.AlignmentFlag.AlignVCenter)
+        self.toggle.setFixedHeight(34)
+        self.box.addWidget(self.toggle)
+
+        self.calls = ToolCalls(self, undo)
+        self.box.addWidget(self.calls.scroll)
+        self.left_grip = EdgeGrip(self, "left")
+        self.right_grip = EdgeGrip(self, "right")
+        self.hide()
+
+    def paintEvent(self, event):
+        # A translucent native child skips Qt's automatic stylesheet background.
+        if self.frame_colors:
+            fill, border, radius = self.frame_colors
+            painter = QPainter(self)
+            if self.testAttribute(Qt.WidgetAttribute.WA_NativeWindow):
+                # Clear the native backing store, including the rounded corners.
+                painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+                painter.fillRect(self.rect(), Qt.GlobalColor.transparent)
+                painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setBrush(fill)
+            painter.setPen(QPen(border, 1))
+            painter.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), radius, radius)
+            painter.end()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        h = max(1, self.height() - 16)
+        self.left_grip.setGeometry(0, 8, 7, h)
+        self.right_grip.setGeometry(max(0, self.width() - 7), 8, 7, h)
+        self.left_grip.raise_()
+        self.right_grip.raise_()
+
+    def attach(self, host):
+        if self.parentWidget() is host:
+            return
+        shown = not self.isHidden()
+        self.slide.stop()
+        self.drag = None
+        self.setParent(host)
+        if shown:
+            self.refresh(animate=False)
+            self.show()
+            self.raise_()
+
+    def target_width(self):
+        avail = max(1, self.parentWidget().width() - 24)
+        min_w = min(self.MIN_WIDTH, avail)
+        max_w = min(self.MAX_WIDTH, avail)
+        return max(min_w, min(max_w, self.custom_width))
+
+    def inner_width(self):
+        margins = self.box.contentsMargins()
+        return max(1, self.target_width() - margins.left() - margins.right())
+
+    def theme(self, design, dark, accent, *, transparent=False):
+        bg_hex, fg_hex, edge_hex = (
+            ("#20211f", "#f3f3ef", "#464742") if dark else ("#ffffff", "#20211f", "#e1e1dc")
+        )
+        if design == "still":
+            bg_hex, fg_hex, edge_hex = (
+                ("#1b1b1b", "#f4f4f4", "#3d3d3d") if dark else ("#fafafa", "#181818", "#e0e0e0")
+            )
+        elif design == "native":
+            bg_hex, fg_hex, edge_hex = (
+                ("#2b2b2b", "#f2f2f2", "#4e4e4e") if dark else ("#f5f5f5", "#222222", "#d0d0d0")
+            )
+        radius = {"swiss": 14, "still": 8, "native": 6}[design]
+        bubble_r = {"swiss": 13, "still": 8, "native": 6}[design]
+        box_r = {"swiss": 10, "still": 6, "native": 4}[design]
+        error = "#ff7d75" if dark else "#c03028"
+        bg_c, fg_c, edge_c, err_c = QColor(bg_hex), QColor(fg_hex), QColor(edge_hex), QColor(error)
+
+        def rgba(color, alpha):
+            return f"rgba({color.red()}, {color.green()}, {color.blue()}, {alpha})"
+
+        muted_hex = f"#{fg_c.red():02x}{fg_c.green():02x}{fg_c.blue():02x}"
+        # Pre-blend muted text and icons against the panel base so text stays opaque
+        # even when the panel background is translucent.
+        mix_t = 0.62
+        icon_r = round(fg_c.red() * mix_t + bg_c.red() * (1 - mix_t))
+        icon_g = round(fg_c.green() * mix_t + bg_c.green() * (1 - mix_t))
+        icon_b = round(fg_c.blue() * mix_t + bg_c.blue() * (1 - mix_t))
+        icon_muted_hex = f"#{icon_r:02x}{icon_g:02x}{icon_b:02x}"
+        muted_css = icon_muted_hex
+        self.palette_tokens = {
+            "fg": fg_hex,
+            "muted": icon_muted_hex,
+            "error": error,
+            "edge": edge_hex,
+            "muted_base": muted_hex,
+            "accent": accent,
+        }
+        self.status_spinner.set_color(error if self.status == "Error" else accent)
+
+        if transparent:
+            bg_c.setAlpha(222)
+        self.frame_colors = (bg_c, edge_c, radius)
+        self.update()
+        edge = edge_hex
+        bubble_bg = rgba(fg_c, 28 if dark else 16)
+        box_bg = rgba(fg_c, 22 if dark else 12)
+        err_box_bg = rgba(err_c, 28 if dark else 16)
+        err_box_edge = rgba(err_c, 84 if dark else 64)
+        hover_bg = rgba(fg_c, 22 if dark else 14)
+        thumb = rgba(fg_c, 68 if dark else 56)
+        thumb_hover = rgba(fg_c, 122 if dark else 104)
+        self.setProperty("panelStyle", "transparent" if transparent else "solid")
+
+        self.setStyleSheet(f"""
+            QWidget#content, QWidget#items, QWidget#traceItems, QWidget#choiceItems, QWidget#traceRow {{background:transparent;border:0}}
+            QLabel, QPushButton {{color:{fg_hex};font-size:13px;background:transparent;border:none}}
+            QLabel#status, QLabel#errorStatus, QLabel#statusDot, QLabel#errorDot {{color:{accent};font-weight:500}}
+            QLabel#errorStatus, QLabel#errorDot {{color:{error}}}
+            QLabel#statusDot, QLabel#errorDot {{font-size:10px;padding-right:2px}}
+            QLabel#stepText {{color:{muted_css};font-size:12.5px}}
+            QLabel#mutedStep {{color:{muted_css};font-size:12.5px}}
+            QLabel#failure {{color:{error};font-size:12.5px}}
+            QLabel#failureMeta {{color:{error};font-size:11px;font-weight:600}}
+            QLabel#failureCode {{color:{error};font-size:11px;font-family:'SF Mono','Menlo','Consolas',monospace}}
+            QLabel#meta {{color:{muted_css};font-size:10.5px;font-weight:600}}
+            QLabel#muted {{color:{muted_css};font-size:11px}}
+            QLabel#preview {{color:{muted_css};font-size:12px}}
+            QLabel#codeText {{color:{fg_hex};font-size:11px;font-family:'SF Mono','Menlo','Consolas',monospace}}
+            QLabel#codeMuted {{color:{muted_css};font-size:11px;font-family:'SF Mono','Menlo','Consolas',monospace}}
+            QLabel#userText {{color:{fg_hex};font-size:12.5px}}
+            QLabel#assistantText {{color:{fg_hex};font-size:13px}}
+            QLabel#toggleText {{color:{fg_hex};font-size:12px;font-weight:500}}
+            QFrame#userBubble {{background:{bubble_bg};border:none;border-radius:{bubble_r}px}}
+            QFrame#toolBox {{background:{box_bg};border:none;border-radius:{box_r}px}}
+            QFrame#toolBoxFailed {{background:{err_box_bg};border:1px solid {err_box_edge};border-radius:{box_r}px}}
+            QFrame#railLine {{background:{edge};border:none}}
+            QPushButton {{background:transparent;padding:4px 6px;border-radius:6px;text-align:left}}
+            QPushButton#traceSize {{background:{box_bg};color:{fg_hex};font-size:12px;font-weight:500;
+                border-radius:{box_r}px;padding:4px 8px}}
+            QPushButton#traceSize:hover, QPushButton#traceSize:focus {{background:{hover_bg};color:{accent}}}
+            QPushButton#inlineBtn {{background:transparent;padding:2px 5px;font-size:12px;color:{muted_css}}}
+            QPushButton#inlineBtn:hover {{color:{fg_hex};background:{hover_bg}}}
+            QPushButton#inlineBtn:focus {{color:{fg_hex}}}
+            QPushButton#toolHead, QPushButton#toolHeadFailed {{background:transparent;padding:1px;border-radius:{max(4, box_r - 2)}px}}
+            QPushButton#toggle {{background:transparent;border-top:1px solid {edge};border-radius:0;padding:0}}
+            QPushButton:hover {{background:{hover_bg}}}
+            QPushButton:focus {{background:{hover_bg}}}
+            QScrollArea {{background:transparent;border:0}}
+            QScrollArea#deckMenu {{border-top:1px solid {edge}}}
+            QPushButton#deckRow {{padding:0;border-radius:{box_r}px}}
+            QPushButton#deckRow:checked, QPushButton#deckRow:checked:disabled {{background:{bubble_bg};color:{accent}}}
+            QLabel#deckNumber {{color:{accent};font-weight:500}}
+            QPushButton#deckAnswer {{background:{box_bg};text-align:center;border-radius:{box_r}px}}
+            QPushButton#deckAnswer:hover {{background:{hover_bg};color:{accent}}}
+            QPushButton#deckAnswer:checked, QPushButton#deckAnswer:checked:disabled {{background:{bubble_bg};color:{accent};font-weight:600}}
+            QScrollArea > QWidget > QWidget {{background:transparent}}
+            QScrollBar:vertical {{background:transparent;width:6px;margin:2px 0;border:none}}
+            QScrollBar::handle:vertical {{background:{thumb};border-radius:3px;min-height:22px}}
+            QScrollBar::handle:vertical:hover {{background:{thumb_hover}}}
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{height:0px;background:transparent;border:none}}
+            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{background:transparent}}
+        """)
+        self.update_toggle()
+        if self.isVisible():
+            self.refresh(animate=False)
+
+    def reset(self):
+        self.large_trace = False
+        self.transcript.clear()
+        self.transcript.hide()
+        self.choices([], place=False)
+        self.trace.reset()
+        self.calls.reset()
+
+    def refresh(self, *, animate=True):
+        self.trace.render(place=False)
+        self.calls.render(place=False)
+        self.place(animate=animate)
+
+    def add_trace(self, event, *, place=True):
+        if event.get("kind") == "user":
+            self.transcript.clear()
+            self.transcript.hide()
+        self.trace.add(event, place=place)
+        if place:
+            self.show()
+
+    def update_toggle(self):
+        name = "Hide tool calls" if self.expanded else "Show tool calls"
+        count = len(self.calls.entries)
+        self.toggle_label.setText(name + (f"   ·   {count}" if count else ""))
+        self.toggle_icon.setPixmap(
+            render_icon("chevron_down" if self.expanded else "chevron_right", self.palette_tokens["muted"], 12)
+        )
+        self.toggle.setAccessibleName(name)
+        self.toggle.setChecked(self.expanded)
+
+    def toggle_trace_size(self):
+        self.large_trace = not self.large_trace
+        self.place()
+
+    def _tick_spinners(self):
+        if not self.isVisible() or self.reduced_motion():
+            self._spinner_timer.stop()
+            return
+        active = [s for s in self.findChildren(SpinnerLabel) if not s.isHidden() and s.isVisibleTo(self)]
+        if not active:
+            self._spinner_timer.stop()
+            return
+        self.spinner_angle = (self.spinner_angle + 18) % 360
+        for spinner in active:
+            spinner.update()
+
+    def _sync_spinner(self):
+        if not self.isVisible() or self.reduced_motion():
+            self._spinner_timer.stop()
+            return
+        if any(not s.isHidden() and s.isVisibleTo(self) for s in self.findChildren(SpinnerLabel)):
+            if not self._spinner_timer.isActive():
+                self._spinner_timer.start()
+        else:
+            self._spinner_timer.stop()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._sync_spinner()
+
+    def hideEvent(self, event):
+        self._spinner_timer.stop()
+        super().hideEvent(event)
+
+    def set_status_text(self, text):
+        self.state.setText(text)
+
+    def update_text(self, status, preview=""):
+        self.status = status
+        busy = status.endswith("…")
+        err = status == "Error"
+        self.stop_reply.setVisible(status in ("Thinking…", "Replying…", "Reading…", "Transcribing…"))
+        self.status_spinner.set_color(self.palette_tokens["error"] if err else self.palette_tokens["accent"])
+        self.status_spinner.setVisible(busy)
+        self.status_dot.setVisible(not busy)
+        self.status_dot.setObjectName("errorDot" if err else "statusDot")
+        self.status_dot.style().unpolish(self.status_dot)
+        self.status_dot.style().polish(self.status_dot)
+        self.state.setText(status)
+        self.state.setObjectName("errorStatus" if err else "status")
+        self.state.style().unpolish(self.state)
+        self.state.style().polish(self.state)
+        self.transcript.setText(preview)
+        self.transcript.setToolTip(preview)
+        self.transcript.setVisible(bool(preview))
+        self.place()
+        self.show()
+        self._sync_spinner()
+
+    def reveal_choices(self, fraction):
+        self.choice_fraction = fraction
+        if not fraction and not self.scroll.isEnabled():
+            self.scroll.hide()
+            self.choice_buttons.clear()
+            clear(self.rows)
+        self.place(animate=False)
+
+    def slide_choices(self, opening):
+        self.choice_slide.stop()
+        target = 1.0 if opening else 0.0
+        if self.reduced_motion() or not self.isVisible() or self.choice_fraction == target:
+            self.reveal_choices(target)
+            return
+        self.choice_slide.setStartValue(self.choice_fraction)
+        self.choice_slide.setEndValue(target)
+        self.choice_slide.start()
+
+    def choices(self, options, *, place=True, selected=None):
+        self.choice_delay.stop()
+        self.choice_slide.stop()
+        if not options and place and not self.scroll.isHidden():
+            self.scroll.setEnabled(False)
+            if selected in self.choice_buttons:
+                chosen = self.choice_buttons[selected]
+                chosen.setCheckable(True)
+                chosen.setChecked(True)
+                accent = self.palette_tokens["accent"]
+                for child in chosen.findChildren(QLabel):
+                    if child.objectName() != "muted":
+                        child.setStyleSheet(f"color:{accent};font-weight:500")
+                self.scroll.ensureWidgetVisible(chosen, 0, 2)
+                self.choice_delay.start(240)
+            else:
+                self.slide_choices(False)
+            return
+        clear(self.rows)
+        self.choice_buttons.clear()
+        if not options:
+            self.choice_fraction = 0.0
+            self.scroll.hide()
+            return
+
+        self.scroll.setEnabled(True)
+        single = len(options) == 1
+        for i, (did, name) in enumerate(options, 1):
+            choice = QWidget() if single else button(
+                "", lambda value=str(i): self.choose(value), f"{i}. {name}", name="deckRow"
+            )
+            layout = QHBoxLayout(choice)
+            layout.setContentsMargins(6, 4, 6, 4)
+            layout.setSpacing(8)
+            if not single:
+                number = label(str(i), name="deckNumber", wrap=False)
+                number.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+                layout.addWidget(number)
+                self.choice_buttons[did] = choice
+            path = name.split("::")
+            title = label(path.pop())
+            title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            names = QVBoxLayout()
+            names.setSpacing(1)
+            names.addWidget(title)
+            if path:
+                parent = label(" › ".join(path), name="muted")
+                parent.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+                names.addWidget(parent)
+            layout.addLayout(names, 1)
+            choice.setMinimumHeight(max(28, layout.totalHeightForWidth(self.inner_width() - 12)))
+            self.rows.addWidget(choice)
+            choice.show()
+        if single:
+            answers = QWidget()
+            row = QHBoxLayout(answers)
+            row.setContentsMargins(0, 0, 0, 0)
+            for key, answer in ((options[0][0], "Yes"), ("no", "No")):
+                control = button(answer, lambda value=answer: self.choose(value), name="deckAnswer")
+                control.setFixedHeight(28)
+                row.addWidget(control)
+                self.choice_buttons[key] = control
+            self.rows.addWidget(answers)
+            answers.show()
+        if not self.choice_fraction:
+            self.scroll.setFixedHeight(0)
+        self.scroll.show()
+        self.scroll.verticalScrollBar().setValue(0)
+        self.slide_choices(True)
+
+    def expand(self, yes, *, animate=True):
+        self.expanded = yes
+        self.update_toggle()
+        if yes:
+            self.calls.render()
+        else:
+            self.place(animate=animate)
+
+    def settled(self):
+        if not self.expanded:
+            self.calls.scroll.hide()
+            self.content.setFixedHeight(self.height())
+
+    def place(self, *, animate=True):
+        parent = self.parentWidget()
+        width = self.target_width()
+        margins = self.box.contentsMargins()
+        spacing = self.box.spacing()
+        inner_w = max(1, width - margins.left() - margins.right())
+        scroll_w = max(1, inner_w - 10)
+        self.content.setFixedWidth(width)
+
+        drawer = self.calls.scroll
+        if self.expanded:
+            drawer.show()
+
+        trace_full = measure_layout(self.trace.rows, scroll_w) + 6 if not self.trace.scroll.isHidden() else 0
+        choices_full = measure_layout(self.rows, scroll_w) + 4 if not self.scroll.isHidden() else 0
+        drawer_full = (
+            measure_layout(self.calls.rows, scroll_w) + 2 if not drawer.isHidden() else 0
+        )
+
+        self.resize_trace.setVisible(not self.trace.scroll.isHidden() and trace_full > 168)
+        self.resize_trace.setText("Less" if self.large_trace else "More")
+        hint = "Collapse trace" if self.large_trace else "Expand trace"
+        self.resize_trace.setAccessibleName(hint)
+        self.resize_trace.setToolTip(hint)
+        icon = "chevron_up" if self.large_trace else "chevron_down"
+        self.resize_trace.setIcon(QIcon(render_icon(icon, self.palette_tokens["muted"], 13)))
+
+        # Measure non-scrollable chrome accurately so sections never clip or leave empty gaps.
+        chrome = margins.top() + margins.bottom()
+        visible_count = 0
+        for widget in (self.header, self.transcript, self.toggle):
+            if not widget.isHidden():
+                h = widget.heightForWidth(inner_w) if widget is self.transcript else -1
+                if h < 0:
+                    h = widget.sizeHint().height()
+                if widget is self.transcript:
+                    h = min(40, h)
+                chrome += widget.height() if widget is self.toggle else max(0, h)
+                visible_count += 1
+
+        trace_cap = 316 if self.large_trace else 168
+        sections = [
+            (self.trace.scroll, min(trace_cap, max(28, trace_full))),
+            (self.scroll, round(self.choice_fraction * min(260, max(28, choices_full)))),
+            (drawer, min(216, max(16, drawer_full))),
+        ]
+        active = [(w, h) for w, h in sections if not w.isHidden()]
+        total_items = visible_count + len(active)
+        if total_items > 1:
+            chrome += spacing * (total_items - 1)
+
+        budget = max(0, parent.height() - chrome - 16)
+        for index, (widget, wanted) in enumerate(sorted(active, key=lambda pair: pair[1])):
+            size = min(wanted, budget // (len(active) - index))
+            widget.setFixedHeight(size)
+            budget -= size
+
+        self.box.invalidate()
+        self.box.activate()
+        full = chrome + sum(w.height() for w, _ in active)
+        self.content.setFixedHeight(max(1, full))
+        if not self.expanded and not drawer.isHidden():
+            full -= drawer.height() + spacing
+        height = min(parent.height(), max(1, full))
+        if self.pos_saved is None:
+            x, y = 14, parent.height() - 78 - height
+        else:
+            x = self.pos_saved.x()
+            y = self.pos_saved.y() - (height if self.bottom_pinned else 0)
+        target = QRect(
+            max(0, min(x, parent.width() - width)),
+            max(0, min(y, parent.height() - height)),
+            width,
+            height,
+        )
+        self.slide.stop()
+        if (
+            animate
+            and self.isVisible()
+            and not self.reduced_motion()
+            and self.drag is None
+            and self.geometry() != target
+            and parent.rect().contains(self.geometry())
+        ):
+            self.slide.setStartValue(self.geometry())
+            self.slide.setEndValue(target)
+            self.slide.start()
+        else:
+            self.setGeometry(target)
+            self.settled()
+        self.raise_()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.slide.stop()
+            self.drag = event.globalPosition().toPoint() - self.pos()
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+
+    def mouseMoveEvent(self, event):
+        if self.drag is not None:
+            parent = self.parentWidget()
+            point = event.globalPosition().toPoint() - self.drag
+            self.move(
+                max(0, min(point.x(), parent.width() - self.width())),
+                max(0, min(point.y(), parent.height() - self.height())),
+            )
+
+    def mouseReleaseEvent(self, event):
+        if self.drag is not None:
+            self.drag = None
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+            below = self.parentWidget().height() - self.y() - self.height()
+            self.bottom_pinned = below < min(216, self.y())
+            self.pos_saved = self.pos() + QPoint(0, self.height() if self.bottom_pinned else 0)
+            self.place(animate=False)

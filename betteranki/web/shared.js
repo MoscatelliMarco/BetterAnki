@@ -454,7 +454,7 @@ function tooltipDelay(cell, eventType) {
   const sidebarName = cell.matches(".ntRow .name, .tagRow .name");
   const fullName = cell.dataset.deckTip || sidebarName;
   if (fullName && eventType === "pointerover") return 550;
-  const baseDelay = fullName ? 450 : cell.matches(".infoButton") ? 200 : 100;
+  const baseDelay = fullName ? 450 : cell.matches(".infoButton, .vCodes span") ? 200 : 100;
   return cell.matches(".cell[data-date]") || cell.closest(".details") ? baseDelay : baseDelay + 50;
 }
 function showDayTooltip(cell) {

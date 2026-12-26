@@ -81,6 +81,7 @@ PET_SCRIPTS = ("pet-flight.js", "pet-art.js", "pets.js")
 COMMON = ("art.js", "locales.js", "shared.js")
 KEYS = {
     **lookup.KEYS,
+    "voiceSession": ["Ctrl+Shift+J"], "voiceWake": ["Ctrl+Alt+J"],
     "deck": ["Space", "Enter"], "home": ["Tab+Enter"], "back": ["Ctrl+["],
     "find": ["Ctrl+D"], "sync": ["Ctrl+S"], "show": ["Space", "Enter"],
     "again": ["1"], "hard": ["2"], "good": ["3", "Space"], "easy": ["4"],
@@ -211,6 +212,15 @@ def icon_svg(accent, dark):
     return source.replace(PALETTES["orange"]["icon"][dark], PALETTES[accent]["icon"][dark]).encode()
 
 
+def voice_window(widget):
+    if widget is mw:
+        return True
+    cls = type(widget)
+    return cls.__module__.startswith("aqt.") and cls.__name__ in {
+        "AddCards", "NewAddCards", "Browser", "NewDeckStats", "DeckStats", "EditCurrent", "CardInfoDialog",
+    }
+
+
 def is_card_info(widget):
     # Older Anki releases don't expose the Svelte CardInfoDialog.
     cls = type(widget)
@@ -263,6 +273,7 @@ class NativeOverviewSelection(NamedTuple):
 class BetterAnki(QObject):
     def __init__(self):
         super().__init__(mw)
+        self.voice = None
         self.stats_views = set()
         self.last_snapshot = None
         self.mcp = MCPServer(self.busy, self.mcp_usage)
@@ -898,16 +909,20 @@ class BetterAnki(QObject):
                   max(bounds.top(), min(y, bounds.bottom() - menu.height())))
         self.animate_menu(menu, top, bounds)
 
-    def lookup(self, provider, selected, card):
+    def lookup(self, provider, selected, card, *, scope="auto", voice=False):
         if not self.open or mw.state != "review" or not card or mw.reviewer.card is not card:
             return
+        panel = self.study_browser()
+        args = lookup.request(provider, selected, card, revealed=mw.reviewer.state == "answer", scope=scope, text_only=voice)
+        panel.open_request(*args)
+
+    def study_browser(self):
         prefs = self.prefs()
         if not self.lookup_panel:
             self.lookup_profile = lookup.profile(self, asset("chat-keys.js"))
             self.lookup_panel = lookup.Panel(self.study_host, self.lookup_profile, asset("draft.js"), prefs, self.style_menu)
-        args = lookup.request(provider, selected, card, revealed=mw.reviewer.state == "answer")
         self.lookup_panel.engine = prefs["engine"] if prefs["webSearch"] else None
-        self.lookup_panel.open_request(*args)
+        return self.lookup_panel
 
     def bindings(self):
         saved = (mw.pm.profile or {}).get("betterankiKeys", {})
@@ -931,6 +946,25 @@ class BetterAnki(QObject):
             profile.setdefault("betterankiKeyChanges", []).extend(changes)
         if migrate or changes:
             mw.pm.save()
+
+    def apply_pref(self, name, value, *, voice=False):
+        if value not in DEFAULTS[name]:
+            raise ValueError("Invalid option.")
+        if name in lookup.OPTIONS and voice:
+            prefs = self.prefs()
+            prefs[name] = value
+            prefs["keys"] = self.bindings()
+            if lookup.resolve_conflicts(prefs, dict(self.bindings())):
+                raise ValueError("Resolve the conflicting shortcut in Settings first.")
+        self.conf[name] = value
+        if name in lookup.OPTIONS:
+            self.reconcile_shortcuts()
+        mw.addonManager.writeConfig(__package__, self.conf)
+        self.appearance(explicit_theme=(name == "theme"))
+        if name in ("showXP", "showPinned"):
+            self.refresh()
+        if name == "autoSyncMinutes":
+            self.configure_sync_timer()
 
     def toggle_pref(self, name):
         self.conf[name] = not self.conf.get(name, DEFAULTS[name][0])
@@ -1292,6 +1326,30 @@ class BetterAnki(QObject):
                     return True
             elif lookup.browser_edit(self.view, event, physical_control=sys.platform == "darwin"):
                 return True
+        voice = self.voice
+        if voice and self.open and voice.config["enabled"]:
+            if (voice.active and event.type() in (QEvent.Type.WindowActivate, QEvent.Type.Show)
+                    and isinstance(obj, QWidget) and obj.isWindow() and voice_window(obj)):
+                voice.attach(obj)
+            elif obj is voice.panel.parentWidget():
+                if event.type() == QEvent.Type.Hide and obj is not mw:
+                    # Detach before Anki deletes a closed secondary window.
+                    voice.attach(mw)
+                elif event.type() == QEvent.Type.Resize and voice.panel.isVisible():
+                    voice.panel.place(animate=False)
+            if event.type() in (QEvent.Type.KeyPress, QEvent.Type.MouseButtonPress) and voice.active:
+                voice.touch()
+            if (event.type() in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress)
+                    and isinstance(obj, QWidget) and voice_window(obj.window()) and not self.recording
+                    and not mw.app.activeModalWidget() and not mw.app.activePopupWidget()):
+                key = normalize_key(QKeySequence(event.keyCombination()).toString().replace("Return", "Enter"))
+                for action in ("voiceSession", "voiceWake"):
+                    if key in self.bindings()[action]:
+                        event.accept()
+                        if event.type() == QEvent.Type.KeyPress and not event.isAutoRepeat():
+                            voice.attach(obj.window())
+                            voice.shortcut(action)
+                        return True
         if obj is self.study_host and event.type() == QEvent.Type.Resize and self.bar_cover is not None:
             self.drop_bar_cover()
             return False
@@ -1409,6 +1467,8 @@ class BetterAnki(QObject):
         prefs["engines"] = list(lookup.ENGINES)
         prefs["providerIcons"] = provider_icons(prefs["dark"])
         prefs["mcp"] = self.mcp.settings()
+        if self.voice:
+            prefs["voice"] = self.voice.public()
         if prefs["showFacts"]:
             from .facts import localized_facts
             scores = self.fact_cache.get("scores", mw.pm.profile.get("betterankiFactScores"))
@@ -1515,6 +1575,21 @@ class BetterAnki(QObject):
             target = original if color is None else color
             if web.page().backgroundColor() != target:
                 web.page().setBackgroundColor(target)
+
+    def raise_voice(self):
+        if self.voice and self.voice.active and self.voice.panel.isVisible():
+            self.voice.panel.raise_()
+
+    def style_voice_panel(self, p=None):
+        if not self.voice:
+            return
+        p = p or self.prefs()
+        self.voice.panel.theme(
+            p["design"],
+            p["dark"],
+            PALETTES[p["accent"]]["accent-text"][int(p["dark"])],
+            transparent=self.voice.config["panelStyle"] == "transparent",
+        )
 
     def appearance(self, *, explicit_theme=False):
         was_native = self.active_design == "native"
@@ -1686,6 +1761,8 @@ class BetterAnki(QObject):
         self.recording = False
         self.reconcile_shortcuts()
         self.open = True
+        from .voice import Voice
+        self.voice = Voice(self, DEFAULTS)
         try:
             self.mcp.load()
         except OSError as exc:
@@ -1696,7 +1773,7 @@ class BetterAnki(QObject):
         self.view.set_bridge_command(self.command, self)
         content = '<main id="swiss" class="app b"></main>' + script(
             self.dashboard_prefs(self.prefs()),
-            (*COMMON, "menus.js", *PET_SCRIPTS, "pet-sounds.js", "xp.js", "finder.js", "decks.js", "stats.js", "preview.js", "editor.js", "chord.js", "preferences.js", "app.js"),
+            (*COMMON, "menus.js", *PET_SCRIPTS, "pet-sounds.js", "xp.js", "finder.js", "decks.js", "stats.js", "preview.js", "editor.js", "chord.js", "preferences.js", "voice.js", "app.js"),
         )
         # Fetch static reviewer resources without opening a session, running
         # card scripts or starting audio, timers or scheduler operations.
@@ -1706,7 +1783,7 @@ class BetterAnki(QObject):
         )
         self.view.stdHtml(
             content,
-            head=prefetch + style(*CSS, "editor.css", "layout.css", "finder.css", "xp.css", "still.css", "native.css")
+            head=prefetch + style(*CSS, "editor.css", "layout.css", "finder.css", "xp.css", "still.css", "native.css", "voice.css")
             + """<script>window.MathJax={startup:{typeset:false},
             tex:{packages:['base','ams','newcommand','noundefined','boldsymbol','mathtools']}}
             </script>""",
@@ -1733,6 +1810,9 @@ class BetterAnki(QObject):
             self.lookup_panel = self.lookup_profile = None
 
     def stop(self):
+        if self.voice:
+            self.voice.shutdown()
+            self.voice = None
         self.set_finding(False)
         self.close_lookup()
         self.mcp.stop()
@@ -1755,6 +1835,7 @@ class BetterAnki(QObject):
         page.show()
         self.pages.setCurrentWidget(page)
         page.raise_()
+        self.raise_voice()
         # A re-shown WebEngine widget can present its last texture even
         # through a Qt mask on macOS. In Swiss/Still leave it mounted and clear
         # its content in Chromium while the native reviewer owns input. In
@@ -1794,6 +1875,7 @@ class BetterAnki(QObject):
             self.disabled.clear()
         if self.cover is not None:
             self.cover.raise_()
+            self.raise_voice()
 
     def deck_rendered(self, browser):
         if self.open and mw.state == "deckBrowser":
@@ -1896,6 +1978,7 @@ class BetterAnki(QObject):
         self.cover.setGeometry(page.geometry())
         self.cover.show()
         self.cover.raise_()
+        self.raise_voice()
         self.arm_cover_timeout()
 
     def arm_cover_timeout(self):
@@ -2051,6 +2134,7 @@ class BetterAnki(QObject):
             self.study_host.layout().activate()
             self.native_host.show()
             self.view.raise_()
+            self.raise_voice()
             # Focus the card before Reviewer.show(): changing focus during
             # _showQuestion re-enters refresh_if_needed and loads it twice.
             mw.web.setFocus()
@@ -2243,6 +2327,7 @@ class BetterAnki(QObject):
                 self.view.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
                 self.view.show()
                 self.view.raise_()
+                self.raise_voice()
                 def prepare(snapshot):
                     if self.open and token == self.transition:
                         self.send("prepare", dict(target="Settings", token=token, petPreview=snapshot, studying=(mw.state == "review")))
@@ -2405,7 +2490,7 @@ class BetterAnki(QObject):
             parent=mw, op=lambda col: db.snapshot(col, recent, pins=pins, show_xp=show_xp, cache=cache), success=success
         ).run_in_background()
 
-    def study(self, did, reply):
+    def study(self, did, reply, *, valid=lambda: True):
         token = self.transition
         if self.selecting_deck:
             return reply()
@@ -2413,14 +2498,14 @@ class BetterAnki(QObject):
 
         def start(available):
             self.selecting_deck = False
-            if not self.open or token != self.transition:
+            if not self.open or token != self.transition or not valid():
                 return reply()
             mw.pm.profile["betterankiRecent"] = db.remember(
                 mw.pm.profile.get("betterankiRecent", []), did
             )
             mw.pm.save()
             def enter():
-                if not self.open or token != self.transition:
+                if not self.open or token != self.transition or not valid():
                     return reply()
                 if available:
                     mw.col.startTimebox()
@@ -2431,7 +2516,7 @@ class BetterAnki(QObject):
             if (available and self.conf.get("showPet") and self.conf.get("petPages", "study") == "other"
                     and (self.is_native() or mw.state == "overview")):
                 def captured(scene):
-                    if not self.open or token != self.transition:
+                    if not self.open or token != self.transition or not valid():
                         return reply()
                     self.pet_exit_scene = self.exit_scene(scene)
                     enter()
@@ -2444,6 +2529,8 @@ class BetterAnki(QObject):
             reply(error=str(exc))
 
         def select_and_check(col):
+            if not valid():
+                raise ValueError("Deck selection cancelled.")
             # One collection job avoids queueing a second request behind
             # background statistics. Anki still selects and grades every card.
             changes = col.decks.set_current(int(did))
@@ -2464,7 +2551,7 @@ class BetterAnki(QObject):
                 QTimer.singleShot(0, lambda: start(result))
 
         def select(remaining=60):
-            if not self.open or token != self.transition:
+            if not self.open or token != self.transition or not valid():
                 self.selecting_deck = False
                 return reply()
             if self.loading_deck_views and remaining:
@@ -2634,6 +2721,11 @@ class BetterAnki(QObject):
                 self.select_finder_result(p["id"])
             elif action == "finderOpen":
                 self.dashboard_finder = bool(p["open"])
+            elif action == "dashboardPage":
+                if p["page"] in ("Decks", "Deck", "Add", "Browse", "Stats") and self.voice:
+                    self.voice.dashboard_page = p["page"]
+                    self.voice.dashboard_deck = int(p["deck"]) if p["page"] == "Deck" else None
+                    self.raise_voice()
             elif action == "settingsOpen":
                 self.settings_open = bool(p["open"])
                 if not self.settings_open and self.is_native() and not self.pending_page:
@@ -2661,16 +2753,9 @@ class BetterAnki(QObject):
             elif action == "unpin":
                 self.set_pin(p["id"], False)
             elif action == "pref":
-                if p["value"] in DEFAULTS[p["name"]]:
-                    self.conf[p["name"]] = p["value"]
-                    if p["name"] in lookup.OPTIONS:
-                        self.reconcile_shortcuts()
-                    mw.addonManager.writeConfig(__package__, self.conf)
-                    self.appearance(explicit_theme=(p["name"] == "theme"))
-                    if p["name"] in ("showXP", "showPinned"):
-                        self.refresh()
-                    if p["name"] == "autoSyncMinutes":
-                        self.configure_sync_timer()
+                self.apply_pref(p["name"], p["value"])
+            elif action == "voice":
+                return self.voice.rpc(p, reply)
             elif self.syncing:
                 return reply(error="busy")
             elif action == "fact" and self.prefs()["showFacts"]:

@@ -15,6 +15,7 @@ In **Anki Desktop 26.05 or later** (Qt 6), open **Tools → Add-ons → Get Add-
 - **Study pets** bring a pixel-art cat, dog or bird to your reviews. Choose where your pet appears in **Settings → Study**.
 - **[Local MCP server](docs/guide.md#mcp)** connects your AI client to Anki. It starts disabled, and you choose which tools can read or edit your collection.
 - **[AI and web lookup](#look-things-up-beside-a-card)** lets you search or ask about a card without leaving your review.
+- **[Voice control](docs/guide.md#voice-control)** lets you find decks, reveal answers and say your own ratings. Choose local or hosted models in **Settings → Voice**.
 - **[Detailed statistics](docs/guide.md#statistics)** show retention, hourly performance and a 21-day forecast of reviews and study time.
 - **Pinned and recent decks** keep your next session close. Pin up to four decks from the **···** menu, or pick up where you left off in **Recent**.
 - **Custom shortcuts** let you assign keys to individual decks, review actions, web search and each AI assistant in **Settings → Shortcuts**.
