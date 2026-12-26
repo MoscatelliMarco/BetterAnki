@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 import sqlite3
 import time
+import unicodedata
 
 from . import providers as api
 from .runtime import MAC, MODELS
@@ -27,6 +28,26 @@ DEFAULT = dict(
 PROVIDERS = {"controller": api.CONTROLLERS, "speech": dict.fromkeys(api.SPEECH)}
 
 
+def language_code(value):
+    """Accept punctuation or spaces between speech locale subtags."""
+    if value.strip().casefold() in ("", "auto"):
+        return ""
+    parts = "".join(
+        " " if unicodedata.category(ch).startswith("P") else ch for ch in value
+    ).split()
+    if not re.fullmatch(r"[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*", "-".join(parts)):
+        raise ValueError("Use a language code like en or it-IT.")
+    code = [parts[0].lower()]
+    for part in parts[1:]:
+        if len(part) == 4 and part.isalpha():
+            code.append(part.title())
+        elif len(part) == 2:
+            code.append(part.upper())
+        else:
+            code.append(part.lower())
+    return "-".join(code)
+
+
 class Store:
     def __init__(self, path):
         self.path = Path(path) / ".betteranki-voice"
@@ -35,6 +56,10 @@ class Store:
         saved = json.loads(self.file.read_text("utf8")) if self.file.exists() else {}
         saved_opts = {k: v for k, v in saved.get("options", {}).items() if k in DEFAULT}
         self.config = {**DEFAULT, **saved_opts}
+        try:
+            self.config["language"] = language_code(self.config["language"])
+        except (AttributeError, ValueError):
+            self.config["language"] = DEFAULT["language"]
         self.profiles = saved.get("providers", {})
         # Migrate legacy top-level "Apple Speech" provider into Local.
         if self.config["speech"] == "Apple Speech":
@@ -85,12 +110,8 @@ class Store:
                 raise ValueError("Unknown provider.")
             if name == "phrase" and not re.search(r"\w", value):
                 raise ValueError("Enter a wake phrase.")
-            if (
-                name == "language"
-                and value
-                and not re.fullmatch(r"[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*", value)
-            ):
-                raise ValueError("Use a language code like en or it-IT.")
+            if name == "language":
+                value = language_code(value)
             if name == "timeout" and value not in (0, 30, 60, 120, 300, 600):
                 raise ValueError("Invalid timeout.")
             if name == "panelStyle" and value not in ("solid", "transparent"):
