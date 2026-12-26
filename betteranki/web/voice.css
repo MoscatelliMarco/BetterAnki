@@ -1,6 +1,5 @@
 #preferences .vRoot {
   --vBorder: var(--rule, var(--line));
-  --vRound: var(--radius2, 10px);
   --vErr: #b02c24;
   color: var(--fg);
   container-type: inline-size;
@@ -8,8 +7,6 @@
   scrollbar-color: var(--vBorder) transparent;
 }
 .dark #preferences .vRoot { --vErr: #ff9990; }
-[data-design="still"] #preferences .vRoot { --vRound: 6px; }
-[data-design="native"] #preferences .vRoot { --vRound: 4px; }
 #preferences .vRoot .vHeader {
   position: sticky;
   top: 0;
@@ -25,7 +22,7 @@
 }
 #preferences .vRoot .vBody { padding-top: 14px; }
 .vRoot small, .vRoot time { display: block; font-size: 12px; color: var(--sub); line-height: 1.55; font-weight: 400; }
-.vLabelText { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.vLabelText { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 #preferences .vLabelText .infoButton { font-size: 14px; line-height: 20px; padding-block: 0; }
 
 /* Flat underline tabs matching the app navigation bar */
@@ -40,6 +37,7 @@
   position: relative;
   color: var(--sub);
   font-size: 14px;
+  font-weight: 500;
   padding: 10px 8px;
   border: 0;
   border-radius: 0;
@@ -47,7 +45,7 @@
   background: transparent;
 }
 #preferences .vRoot nav button:hover { color: var(--fg); opacity: 1; }
-#preferences .vRoot nav button[aria-pressed=true] { color: var(--fg); font-weight: 600; }
+#preferences .vRoot nav button[aria-pressed=true] { color: var(--fg); }
 #preferences .vRoot nav button[aria-pressed=true]::after {
   content: "";
   position: absolute;
@@ -65,7 +63,7 @@
 #preferences .vAskGroup { padding-bottom: 12px; gap: 8px; }
 .vLine, .vField { display: flex; align-items: center; justify-content: space-between; min-width: 0; gap: 8px; }
 .vLine { padding: 7px 4px; font-size: 14px; }
-.vRoot > .vLine { margin: 6px 0; }
+.vBody > .vLine:not(.vSession) { font-size: inherit; padding-bottom: 12px; }
 .vGroup > .vLine:first-child > .vLabelText { font-size: 15px; font-weight: 600; }
 
 /* Coherent dropdown triggers and menus matching app styling */
@@ -80,7 +78,7 @@
   color: var(--sub);
   background: transparent;
   border: 1px solid var(--line);
-  border-radius: var(--vRound);
+  border-radius: var(--radius2);
 }
 #preferences .vRoot :is(.vRefreshBtn, .vFieldAction):hover:not(:disabled) { color: var(--fg); background: var(--tint); opacity: 1; }
 #preferences .vRoot :is(.vRefreshBtn, .vFieldAction):focus-visible { border-color: var(--hot); outline: none; }
@@ -98,7 +96,7 @@
   padding: 5px 10px;
   font-size: 13px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius2);
   background: var(--bg, var(--cardbg));
   color: var(--fg);
   outline: none;
@@ -116,7 +114,7 @@
   gap: 8px;
   padding: 7px 12px;
   border: 1px solid var(--line);
-  border-radius: var(--vRound);
+  border-radius: var(--radius2);
   background: var(--cardbg);
   color: var(--fg);
   font-size: 14px;
@@ -125,25 +123,17 @@
   outline: none;
 }
 #preferences .vRoot .vDropBtn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#preferences .vRoot .vDropBtn svg { width: 15px; height: 15px; color: var(--sub); transform: none; transition: transform 160ms ease; }
+#preferences .vRoot .vDropBtn svg { width: 15px; height: 15px; color: var(--sub); transform: none; }
+@media (prefers-reduced-motion: no-preference) {
+  #preferences .vRoot .vDropBtn svg { transition: transform 145ms cubic-bezier(.2,.8,.2,1); }
+}
 #preferences .vRoot .vDropBtn[aria-expanded=true] svg { transform: rotate(180deg); }
 #preferences .vRoot .vDropBtn:is(:focus, :focus-visible, [aria-expanded=true]) { border-color: var(--hot); outline: none; }
-#preferences .vRoot .dropmenu {
-  padding: 6px;
-}
-#preferences .vRoot .dropmenu button {
+.vRoot .vDrop:has([data-drop="voice:speaker"], .vProvider) { width: min(58%, 300px); }
+#preferences .vRoot .vModelMenu button {
   font-weight: 500;
   font-size: 14px;
   padding: 9px 14px;
-  border-radius: 6px;
-  corner-shape: unset;
-}
-#preferences .vRoot .dropmenu button:focus-visible { outline: none; background: var(--tint); }
-#preferences .vRoot .dropmenu .selected {
-  color: var(--hot);
-  background: var(--picker-selected, var(--tint));
-  box-shadow: inset 3px 0 var(--hot);
-  border-radius: 0 6px 6px 0;
 }
 
 /* Single-border inputs consistent with .lookup and themes */
@@ -153,7 +143,7 @@
   min-height: 36px;
   color: var(--fg);
   border: 1px solid var(--line);
-  border-radius: var(--vRound);
+  border-radius: var(--radius2);
   background: var(--cardbg);
   padding: 7px 11px;
   font-size: 14px;
@@ -179,7 +169,7 @@
   padding: 7px 12px;
   min-height: 34px;
   font-size: 13px;
-  border-radius: var(--vRound);
+  border-radius: var(--radius2);
   font-weight: 500;
   align-self: center;
   white-space: nowrap;
@@ -197,7 +187,7 @@
   padding: 4px 6px;
   font-size: 12.5px;
   font-weight: 400;
-  border-radius: var(--vRound);
+  border-radius: var(--radius2);
   white-space: nowrap;
 }
 #preferences .vRoot .vRemoveBtn:hover { color: var(--vErr); background: transparent; opacity: 1; }
@@ -207,7 +197,7 @@
   padding: 0;
   color: var(--sub);
   border: 0;
-  border-radius: var(--vRound);
+  border-radius: var(--radius2);
   background: transparent;
 }
 #preferences .vRoot .vIconBtn:hover { color: var(--vErr); background: var(--tint); opacity: 1; }
@@ -227,11 +217,6 @@
   padding: 0;
   flex-wrap: wrap;
   gap: 6px;
-}
-#preferences .vRoot .vChoiceRow .choices button {
-  font-size: 14px;
-  min-height: 32px;
-  padding: 5px 12px;
 }
 #preferences .vRoot .vSiteChoices {
   display: flex;
@@ -275,7 +260,7 @@
   color: var(--sub);
   border-inline-start: 2px solid var(--hot);
   background: color-mix(in srgb, var(--hot) 6%, transparent);
-  border-radius: 0 var(--vRound) var(--vRound) 0;
+  border-radius: 0 var(--radius2) var(--radius2) 0;
 }
 #preferences .vRoot .vFieldError {
   margin: -2px 0 6px;
@@ -285,7 +270,7 @@
   color: var(--vErr);
   border-inline-start: 2px solid var(--vErr);
   background: color-mix(in srgb, var(--vErr) 7%, transparent);
-  border-radius: 0 var(--vRound) var(--vRound) 0;
+  border-radius: 0 var(--radius2) var(--radius2) 0;
   overflow-wrap: anywhere;
 }
 .vMutedNote { display: block; padding: 2px 0 6px; }
@@ -296,7 +281,7 @@
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px 12px;
   border: 1px solid var(--vBorder);
-  border-radius: var(--vRound);
+  border-radius: var(--radius2);
   padding: 13px 14px;
   font-size: 14px;
   align-items: center;
@@ -305,22 +290,25 @@
 .vModelTitle { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .vModelSize { font-size: 12px; color: var(--sub); font-weight: 400; white-space: nowrap; }
 .vModelDesc { font-size: 12px; color: var(--sub); line-height: 1.45; }
-.vDot {
-  display: inline-block;
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  background: currentColor;
-  opacity: .55;
-  vertical-align: middle;
-  margin: 0 7px;
-}
 .vModelActions { display: inline-flex; align-items: center; gap: 10px; }
-.vSelected { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
-#preferences .vModel:has([aria-pressed=true]) {
-  border-color: color-mix(in srgb, var(--hot) 45%, var(--vBorder));
-  background: color-mix(in srgb, var(--hot) 4%, transparent);
+#preferences .vModelActions :is([data-vinstall], .vStopBtn) { min-width: 7em; }
+#preferences .vRoot .vStopBtn::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  background: currentColor;
+  border-radius: 1px;
 }
+#preferences .vRoot .vStopBtn:disabled { cursor: wait; }
+#swiss[data-design="still"] #preferences .vStopBtn {
+  border-color: var(--rule);
+  font-weight: 400;
+}
+#swiss[data-design="still"] #preferences .vStopBtn::before { border-radius: 2px; }
+#swiss[data-design="native"] #preferences .vStopBtn:not(:hover) { background: var(--btn); }
+#swiss[data-design="native"] #preferences .vStopBtn::before { background: var(--accent-text); }
+#preferences .vRoot .vStopBtn:focus-visible { outline: 2px solid var(--ring, var(--hot)); }
+.vSelected { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
 #preferences .vRoot .vModel [aria-pressed=true] {
   border-color: transparent;
   background: none;
@@ -336,6 +324,7 @@
 }
 .vProgressBar {
   flex: 1;
+  min-width: 32px;
   height: 5px;
   border-radius: 999px;
   background: var(--tint);
@@ -362,11 +351,16 @@
 .vProgressText {
   font-size: 12px;
   color: var(--sub);
+  text-align: right;
+}
+.vProgressPct {
+  display: inline-block;
+  width: 3em;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 .vModel > .vFieldError { grid-column: 1 / -1; margin: 0; }
-.vRevealRow { display: flex; justify-content: flex-end; margin-top: 2px; }
+.vRevealRow { display: flex; justify-content: flex-end; }
 #preferences .vRoot .vRevealBtn {
   display: inline-flex;
   align-items: center;
@@ -452,7 +446,7 @@
   justify-self: end;
   max-width: 90%;
   background: var(--tint);
-  border-radius: var(--vRound);
+  border-radius: var(--radius2);
   padding: 7px 12px;
 }
 .vEvent summary { cursor: pointer; display: flex; align-items: center; gap: 8px; list-style: none; }
@@ -470,11 +464,28 @@
   color: var(--sub);
 }
 .vEvent .vStepIcon svg { width: 11px; height: 11px; }
+.vEvent .vToolRow { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.vEvent .vToolRow details { flex: 1; min-width: 0; }
+#preferences .vRoot .vUndoBtn {
+  flex: none;
+  color: var(--sub);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: var(--radius2);
+  padding: 2px 8px;
+  min-height: 24px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+#preferences .vRoot .vUndoBtn:hover { color: var(--fg); background: var(--tint); opacity: 1; }
+#preferences .vRoot .vUndoBtn:focus-visible { border-color: var(--hot); outline: none; }
+.vEvent > .vFieldError { grid-column: 2; margin: 2px 0 0; }
 .vEvent .vArgs {
   position: relative;
   margin: 8px 0 0 23px;
   padding: 10px 12px;
-  border-radius: var(--vRound);
+  border-radius: var(--radius2);
   background: var(--tint);
   display: grid;
   gap: 3px;
@@ -488,6 +499,7 @@
   border-left: 1px solid var(--vBorder);
 }
 .vEvent .vMeta { font: 500 12px/1.5 "DM Sans", sans-serif; color: var(--sub); }
+[data-design="native"] .vEvent .vMeta { font-family: var(--f); }
 .vEvent .vError, .vEvent .vFailed .vStepIcon, .vEvent .vMessage[data-role=error] { color: var(--vErr); }
 .vEvent .vFailed .vArgs { background: color-mix(in srgb, var(--vErr) 7%, transparent); }
 #preferences .vRoot .vSessionMore {
@@ -497,14 +509,20 @@
   padding: 4px 4px 6px 100px;
   font-size: 12.5px;
   font-weight: 500;
+  transition: color 140ms ease;
 }
-#preferences .vRoot .vSessionMore:hover { color: var(--fg); opacity: 1; text-decoration: underline; text-underline-offset: 3px; }
+#preferences .vRoot .vSessionMore:hover {
+  color: var(--red);
+  opacity: 1;
+  text-decoration: none;
+}
+[data-design="still"] #preferences .vRoot .vSessionMore:hover { color: var(--fg); }
 
 #preferences .vRoot .vOlderActivity {
   display: block;
   width: 100%;
-  margin-top: 12px;
-  padding: 14px 0 6px;
+  margin-top: 18px;
+  padding: 18px 0 6px;
   border-top: 1px solid var(--vBorder);
   border-radius: 0;
   text-align: center;
@@ -513,20 +531,20 @@
 /* Themed confirmation dialog */
 dialog.vConfirm {
   --vBorder: var(--rule, var(--line));
-  --vRound: var(--radius2, 10px);
   width: min(92vw, 360px);
   margin: auto;
   padding: 20px 22px 18px;
   border: 1px solid var(--vBorder);
-  border-radius: var(--vRound);
+  border-radius: var(--dialog-radius);
   background: var(--cardbg);
   color: var(--fg);
   box-shadow: 0 18px 48px rgba(0, 0, 0, .28);
   font-size: 14px;
   line-height: 1.45;
 }
-[data-design="still"] dialog.vConfirm { --vRound: 6px; }
-[data-design="native"] dialog.vConfirm { --vRound: 6px; }
+@media (prefers-reduced-motion: no-preference) {
+  dialog.vConfirm[open] { animation: popupIn 145ms cubic-bezier(.2,.8,.2,1); }
+}
 dialog.vConfirm::backdrop { background: rgba(0, 0, 0, .42); }
 #preferences dialog.vConfirm p { margin: 0 0 18px; color: var(--fg); font-size: 15px; font-weight: 500; }
 .vConfirmActions { display: flex; justify-content: flex-end; gap: 8px; }
@@ -538,7 +556,7 @@ dialog.vConfirm .vBtn {
   min-height: 34px;
   font-size: 13px;
   font-weight: 500;
-  border-radius: var(--vRound);
+  border-radius: var(--radius2);
 }
 dialog.vConfirm .vBtn:hover { background: var(--tint); opacity: 1; }
 dialog.vConfirm .vConfirmDanger {
@@ -549,7 +567,7 @@ dialog.vConfirm .vConfirmDanger {
   min-height: 34px;
   font-size: 13px;
   font-weight: 500;
-  border-radius: var(--vRound);
+  border-radius: var(--radius2);
 }
 dialog.vConfirm .vConfirmDanger:hover { filter: brightness(1.06); opacity: 1; }
 dialog.vConfirm .vBtn:focus-visible { border-color: var(--hot); outline: none; }
@@ -558,11 +576,11 @@ dialog.vConfirm .vConfirmDanger:focus-visible { outline: 2px solid var(--hot); o
 @container (max-width: 460px) {
   .vRoot .vLine { flex-wrap: wrap; }
   .vRoot .vLine :is(.vField, .vDrop, .vModelPickRow) { width: 100%; }
-  .vRoot .vModel { grid-template-columns: 1fr; }
+  #preferences .vRoot .vModel { grid-template-columns: minmax(0, 1fr); }
   .vRoot .vModelActions { justify-content: flex-end; }
-  .vRoot .binding { grid-template-columns: 1fr 1fr; }
+  #preferences .vRoot .binding { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .vRoot .binding > span { grid-column: 1 / -1; }
-  #preferences .vRoot .vChoiceRow .choices { margin-left: 0; }
+  #preferences .vRoot .vChoiceRow .choices { flex-basis: 100%; margin-left: 0; }
   #preferences .vRoot .vSessionMore { padding-left: 4px; }
 }
 #swiss #preferences .vGroup { border-top: 0; }

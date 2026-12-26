@@ -789,7 +789,8 @@ document.addEventListener("keydown", e => {
 const companion = studyPet(false, {startup:true});
 window.BA = {
   voiceRefresh: () => refreshVoiceHistory(),
-  voiceProgress: text => updateVoiceProgress(text),
+  voiceProgress: downloads => updateVoiceProgress(downloads),
+  voiceInstalled: result => updateVoiceInstall(result),
   finderData,
   petSound: petAudio.play,
   petPose: companion.pose,

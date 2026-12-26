@@ -62,18 +62,32 @@ function voiceProgressPct(text) {
   const m = String(text || "").match(/(\d{1,3})%/);
   return m ? Math.min(100, Math.max(0, Number(m[1]))) : null;
 }
-function updateVoiceProgress(text) {
-  if (prefs.voice) prefs.voice.progress = text;
-  const box = $(".vModelProgress");
-  if (!box) return;
-  const label = box.querySelector(".vProgressText");
-  const fill = box.querySelector(".vProgressFill");
-  if (label) label.textContent = text;
-  if (fill) {
+function voiceProgressLabel(text) {
+  return esc(text).replace(/(\d{1,3}%)$/, '<span class="vProgressPct">$1</span>');
+}
+function updateVoiceProgress(downloads) {
+  if (!prefs.voice) return;
+  prefs.voice.downloads = downloads;
+  for (const [id, { text }] of Object.entries(downloads)) {
+    const box = $(`.vModel[data-model="${CSS.escape(id)}"] .vModelProgress`);
+    if (!box) continue;
+    const label = box.querySelector(".vProgressText");
+    if (label.textContent === text) continue;
+    label.innerHTML = voiceProgressLabel(text);
+    const fill = box.querySelector(".vProgressFill");
     const pct = voiceProgressPct(text);
     fill.classList.toggle("indeterminate", pct === null);
     fill.style.width = pct === null ? "" : pct + "%";
   }
+}
+function updateVoiceInstall({ id, voice }) {
+  prefs.voice = voice;
+  if (category !== "Voice" || voiceTab !== "Models" || !$("#preferences")?.open) return;
+  const card = $(`.vModel[data-model="${CSS.escape(id)}"]`);
+  if (!card) return;
+  const focused = card.contains(document.activeElement);
+  card.outerHTML = voiceCatalog(voice.catalog[id].kind, id);
+  if (focused) $(`.vModel[data-model="${CSS.escape(id)}"] .vBtn:enabled`)?.focus({ preventScroll: true });
 }
 function voiceLabel(title, tip = "", htmlFor = "") {
   const text = htmlFor
@@ -87,14 +101,15 @@ function voiceSwitch(key, title, checked, tip = "") {
     <input id="${esc(id)}" type="checkbox" role="switch" data-voice="${esc(key)}" ${checked ? "checked" : ""}></div>${voiceErr(key)}`;
 }
 function voiceDropdown(key, title, selected, choices, disabled = false, tip = "") {
+  const provider = key === "controller" || key === "speech";
   const current = choices.find(row => (Array.isArray(row) ? row[0] : row) === selected);
   const fallback = choices[0] ? (Array.isArray(choices[0]) ? choices[0][1] : choices[0]) : "None";
   const currentLabel = current ? (Array.isArray(current) ? current[1] : current) : fallback;
   return `<div class="vLine">${voiceLabel(title, tip)}
     <div class="dropdown vDrop">
-      <button type="button" class="range vDropBtn" data-drop="voice:${esc(key)}" aria-expanded="false" ${
+      <button type="button" class="range ${provider ? "vProvider" : "vDropBtn"}" data-drop="voice:${esc(key)}" aria-expanded="false" ${
         disabled ? "disabled" : ""
-      }><span>${esc(currentLabel)}</span>${ic("down")}</button>
+      }><span>${esc(currentLabel)}</span>${ic(provider ? "right" : "down")}</button>
       <div class="dropmenu" popover="manual" hidden>${choices
         .map(row => {
           const [value, name] = Array.isArray(row) ? row : [row, row];
@@ -128,12 +143,13 @@ function voiceChoiceGroup(key, title, selected, choices, tip = "") {
       })
       .join("")}</div></div>${voiceErr(key)}`;
 }
-function voiceCatalog(kind) {
+function voiceCatalog(kind, onlyId) {
   const v = prefs.voice,
     current = v.profiles[kind + "/Local"]?.model;
   const names = new Intl.DisplayNames([prefs.lang || "en"], { type: "language" });
   const cards = Object.entries(v.catalog)
-    .filter(([, m]) => m.kind === kind)
+    .filter(([id, m]) => m.kind === kind && (!onlyId || onlyId === id))
+    .sort(([, a], [, b]) => a.size - b.size)
     .map(([id, m]) => {
       const codes = m.codes ? m.codes.split(" ").filter(Boolean) : [];
       const chip = code => {
@@ -144,13 +160,14 @@ function voiceCatalog(kind) {
       const shown = open ? codes : codes.slice(0, 6);
       const size = m.builtin
         ? "Built-in"
-        : (m.approximate ? "~" : "") + (m.size < 1e9
-          ? Math.round(m.size / 1e6) + " MB"
-          : (m.size / 1e9).toFixed(2) + " GB");
+        : (m.approximate ? "~" : "") + (m.size / 1e9).toFixed(2) + " GB";
       const active = current === id && m.ready;
-      const installing = v.installing === id;
-      const pct = installing ? voiceProgressPct(v.progress) : null;
-      const actions = m.ready
+      const job = v.downloads[id];
+      const pct = voiceProgressPct(job?.text);
+      const actions = job
+        ? `<div class="vModelActions"><button type="button" class="vBtn vStopBtn" data-vstop="${esc(id)}"
+            aria-label="Stop downloading ${esc(m.name)}" ${job.stopping ? "disabled" : ""}>Stop</button></div>`
+        : m.ready
         ? `<div class="vModelActions">${
             m.builtin
               ? ""
@@ -162,17 +179,12 @@ function voiceCatalog(kind) {
           )}" aria-pressed="${active}">${
             active ? '<span class="vSelected"><span>✓</span><span>Selected</span></span>' : "Use model"
           }</button></div>`
-        : `<div class="vModelActions"><button type="button" class="vBtn" data-vinstall="${esc(id)}" ${
-            v.installing ? "disabled" : ""
-          }>${installing ? "Installing…" : "Download"}</button></div>`;
-      const desc = m.description
-        ? `<div class="vModelDesc">${esc(m.description).replace(/ · /g, '<span class="vDot" aria-hidden="true"></span>')}</div>`
-        : "";
-      const progress = installing
-        ? `<div class="vModelProgress" role="status"><div class="vProgressBar"><div class="vProgressFill${
+        : `<div class="vModelActions"><button type="button" class="vBtn" data-vinstall="${esc(id)}">Download</button></div>`;
+      const progress = job
+        ? `<div class="vModelProgress" role="status" aria-label="${esc(m.name)}"><div class="vProgressBar"><div class="vProgressFill${
             pct === null ? " indeterminate" : ""
-          }"${pct === null ? "" : ` style="width:${pct}%"`}></div></div><span class="vProgressText">${esc(
-            v.progress || "Preparing download…"
+          }"${pct === null ? "" : ` style="width:${pct}%"`}></div></div><span class="vProgressText">${voiceProgressLabel(
+            job.text
           )}</span></div>`
         : "";
       const tail =
@@ -184,7 +196,7 @@ function voiceCatalog(kind) {
       return `<div class="vModel" data-model="${esc(id)}">
       <div class="vModelMain">
         <div class="vModelTitle"><b>${esc(m.name)}</b><span class="vModelSize">${esc(size)}</span></div>
-        ${desc}
+        <div class="vModelDesc">${esc(m.description)}</div>
         ${
           codes.length
             ? `<div class="vCodes">${shown.slice(0, -1).map(chip).join("")}${
@@ -195,10 +207,11 @@ function voiceCatalog(kind) {
       </div>
       ${actions}
       ${progress}
-      ${voiceErr("model:" + id)}
+      ${v.downloadErrors[id] ? `<div role="alert" class="vFieldError">${esc(v.downloadErrors[id])}</div>` : voiceErr("model:" + id)}
       </div>`;
     })
     .join("");
+  if (onlyId) return cards;
   const reveal = `<div class="vRevealRow"><button type="button" class="vRevealBtn" data-vreveal><span>${esc(
     v.revealLabel || "Reveal in Finder"
   )}</span>${ic("up")}</button></div>`;
@@ -427,6 +440,8 @@ function voiceHistory() {
               .map(([k, v]) => `<div class="vParam">${esc(k)}: ${esc(formatArg(v))}</div>`)
               .join("");
             const failed = item.status === "failed";
+            const undone = item.status === "undone";
+            const canUndoFlag = item.tool === "set_flag" && item.canUndo && item.status === "done";
             const options = Array.isArray(item.options) && item.options.length
               ? `<span class="vMeta">Options</span>${item.options.map(opt => `<div class="vParam">${esc(opt)}</div>`).join("")}`
               : "";
@@ -444,10 +459,8 @@ function voiceHistory() {
                   : `<small>${item.end || item.cancelled ? "No reasoning text returned by this model." : "Waiting for reasoning…"}</small>`
               }` +
               (item.result ? `<span class="vMeta">Result</span><div class="vParam">${esc(item.result)}</div>` : "");
-            const result =
-              item.kind === "tool"
-                ? `<details data-event="${item.id}"${failed ? ' class="vFailed"' : ""}><summary>
-                    <span class="vStepIcon">${ic(failed ? "close" : item.status === "done" ? "check" : "clock")}</span>
+            const toolDetails = `<details data-event="${item.id}"${failed ? ' class="vFailed"' : ""}><summary>
+                    <span class="vStepIcon">${ic(failed ? "close" : undone ? "back" : item.status === "done" ? "check" : "clock")}</span>
                     <span>${esc(item.label)}</span><small>${esc(item.status)}${duration}</small>${ic("right")}
                   </summary><div class="vArgs"><span class="vMeta">Parameters</span>${
                     args || "<small>No parameters</small>"
@@ -457,7 +470,12 @@ function voiceHistory() {
                     item.end
                       ? " · Finished " + new Date(item.end * 1000).toLocaleTimeString([], { hour12: false })
                       : ""
-                  }</small></div></details>`
+                  }</small></div></details>`;
+            const result =
+              item.kind === "tool"
+                ? canUndoFlag
+                  ? `<div class="vToolRow">${toolDetails}<button type="button" class="vUndoBtn" data-vundo="${item.id}">Undo</button></div>${voiceErr("undo:" + item.id)}`
+                  : `${toolDetails}${voiceErr("undo:" + item.id)}`
                 : item.kind === "thinking"
                 ? `<details data-event="${item.id}"><summary>
                     <span class="vStepIcon">${ic(item.cancelled ? "close" : item.end ? "check" : "clock")}</span>
@@ -494,7 +512,7 @@ function voiceSettings() {
         "Speech language",
         o.language,
         "Auto · e.g. en-US",
-        "Leave empty for automatic language detection."
+        "Leave blank or enter Auto for quick commands in all languages. A locale like en-GB enables only English quick commands."
       );
   } else if (voiceTab === "Behavior") {
     const selectedSite = sites.includes(o.askDefault) ? o.askDefault : sites[0] || "";
@@ -564,9 +582,9 @@ function voiceSettings() {
       ) +
       voiceSwitch(
         "replies",
-        "Read AI replies and stats",
+        "Read AI replies",
         o.replies,
-        "Speak assistant replies and daily stats aloud using the selected voice."
+        "Speak assistant replies aloud using the selected voice."
       ) +
       voiceSwitch(
         "feedback",
@@ -618,7 +636,6 @@ async function voiceDo(op, params = {}, errorTarget = "global") {
     if (op === "set") editingFields.delete(params.name);
     if (updated) prefs.voice = updated;
   } catch (error) {
-    if (op === "install") throw error;
     voiceSetProblem(errorTarget, error.message);
   }
   if (category === "Voice" && $("#preferences")?.open) drawSettings();
@@ -781,15 +798,15 @@ document.addEventListener("click", async e => {
     }
     return voiceDo("set", { name, value }, d.vpick ? "model:" + d.id : name);
   }
-  if (d.vinstall) {
-    prefs.voice.installing = d.vinstall;
-    prefs.voice.progress = "Preparing download…";
-    drawSettings();
+  if (d.vinstall || d.vstop) {
+    const id = d.vinstall || d.vstop;
+    if (btn.getAttribute("aria-busy") === "true") return;
+    btn.setAttribute("aria-busy", "true");
     try {
-      await voiceDo("install", { id: d.vinstall }, "model:" + d.vinstall);
+      const voice = await voiceRPC(d.vstop ? "stopInstall" : "install", { id });
+      updateVoiceInstall({ id, voice });
     } catch (error) {
-      await voiceDo("options");
-      voiceSetProblem("model:" + d.vinstall, error.message);
+      voiceSetProblem("model:" + id, error.message);
       if (category === "Voice" && $("#preferences")?.open) drawSettings();
     }
     return;
@@ -797,6 +814,27 @@ document.addEventListener("click", async e => {
   if (d.vrefresh) {
     const group = d.vrefreshGroup || d.vrefresh + "/" + prefs.voice.options[d.vrefresh];
     return loadVoiceModels(d.vrefresh, group, { force: true });
+  }
+  if (d.vundo) {
+    const id = Number(d.vundo);
+    const opened = [...document.querySelectorAll(".vEvent details[open]")].map(el => el.dataset.event);
+    btn.disabled = true;
+    try {
+      const res = await voiceRPC("undoEvent", { id });
+      if (res?.event) {
+        const index = voiceLog.findIndex(item => item.id === id);
+        if (index >= 0) voiceLog[index] = res.event;
+      }
+      if (voiceProblem?.target === "undo:" + id) voiceProblem = null;
+    } catch (error) {
+      voiceSetProblem("undo:" + id, error.message || "Could not revert this action.");
+    }
+    if (category === "Voice" && $("#preferences")?.open) {
+      drawSettings();
+      for (const openId of opened)
+        document.querySelector(`.vEvent [data-event="${openId}"]`)?.setAttribute("open", "");
+    }
+    return;
   }
   if ("vdelete" in d || "vmore" in d) {
     if ("vdelete" in d) {

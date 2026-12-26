@@ -7,11 +7,12 @@ import uuid
 from aqt import mw, gui_hooks
 from aqt.qt import QDesktopServices, QTimer, QUrl
 
-from . import providers
+from . import providers, study_stats
 from .actions import Actions, LABELS, check_lookup, direct
 from .audio import Audio, encode, normalized, remove_echo
-from .panel import Panel
-from .runtime import Runtime, reveal_label
+from .commands import fold, grammar
+from .panel import Panel, spoken_text
+from .runtime import Install, Runtime, reveal_label
 from .store import Store
 
 
@@ -31,11 +32,11 @@ class Voice(Actions):
         self.thinking = None
         self.selection_request = None
         self.pending = self.awaiting = self.last_grade = None
-        self.installing = None
-        self.progress = ""
+        self.installs = {}
+        self.install_errors = {}
         self.session = ""
         self.epoch = 0
-        self.panel = Panel(mw, self.close, self.command, self.undo_button, lambda: app.reduce_motion)
+        self.panel = Panel(mw, self.close, self.panel_command, self.undo_button, lambda: app.reduce_motion)
         self.audio = Audio(self)
         self.timer = QTimer(self.panel)
         self.timer.timeout.connect(self.tick)
@@ -91,9 +92,12 @@ class Voice(Actions):
             setup=setup,
             catalog=self.runtime.catalog(),
             revealLabel=reveal_label(),
-            installing=self.installing,
-            progress=self.progress,
+            downloads=self.downloads(),
+            downloadErrors=self.install_errors,
         )
+
+    def downloads(self):
+        return {name: job.public() for name, job in self.installs.items()}
 
     def rpc(self, p, reply):
         action = p["op"]
@@ -148,24 +152,33 @@ class Voice(Actions):
             return self.work(lambda: fetch(provider, url, key), reply, lambda msg: reply(error=msg))
         if action == "install":
             name = p["id"]
-            if self.installing or name not in self.runtime.catalog():
-                raise ValueError("Check the current download.")
-            self.installing = name
-            self.progress = "Starting…"
+            model = self.runtime.catalog().get(name)
+            if not model or model.get("builtin"):
+                raise ValueError("This model cannot be downloaded.")
+            if name in self.installs or model["ready"]:
+                return reply(self.public())
+            self.install_errors.pop(name, None)
+            job = self.installs[name] = Install()
 
             def progress(text):
-                self.progress = text
+                job.progress = text
 
             def completed(error=None):
-                self.installing = None
-                self.progress = ""
-                reply(self.public(), error=error)
+                self.installs.pop(name, None)
+                if error:
+                    self.install_errors[name] = error
+                self.app.send("voiceInstalled", dict(id=name, voice=self.public()))
                 self.listen()
 
-            return self.work(lambda: self.runtime.install(name, progress), completed, completed)
+            self.work(lambda: self.runtime.install(name, progress, job), completed, completed)
+            return reply(self.public())
+        if action == "stopInstall":
+            if job := self.installs.get(p["id"]):
+                job.stop()
+            return reply(self.public())
         if action == "deleteModel":
             name = p["id"]
-            if self.installing == name:
+            if name in self.installs:
                 raise ValueError("Wait for the current download to finish.")
             if self.active and any(
                 self.store.connection(kind)[0] == "Local" and self.store.connection(kind)[3] == name
@@ -186,6 +199,12 @@ class Voice(Actions):
             return reply({"ok": True})
         if action == "history":
             return reply(self.store.history(p.get("before", 0)))
+        if action == "undoEvent":
+            return self.revert_flag_event(
+                p.get("id"),
+                on_done=lambda ev: reply({"event": ev}),
+                on_error=lambda msg: reply(error=msg),
+            )
         if action == "delete":
             if self.active:
                 raise ValueError("Close voice control before deleting history.")
@@ -281,10 +300,15 @@ class Voice(Actions):
         self.audio.interrupt()
         self.cancel_processing(keep_audio=keep_audio)
         self.touch()
-        self.panel.update_text("Transcribing…" if keep_audio else "Listening")
+        self.panel.update_text("Listening")
 
     def cancel_processing(self, *, keep_audio=False):
         self.epoch += 1
+        if self.pending and self.pending["tool"] == "stats":
+            entry, self.pending = self.pending, None
+            entry.update(status="cancelled", end=time.time(), cancelled=True)
+            self.record(entry)
+            self.panel.refresh()
         self.finalizing = None
         self.recent.clear()
         self.exchange = None
@@ -333,7 +357,7 @@ class Voice(Actions):
             self.touch()
             self.audio.interrupt()
             self.audio.reset()
-            if not self.processing and self.panel.status == "Transcribing…":
+            if not self.processing and self.panel.status in ("Transcribing…", "Loading the model…"):
                 self.panel.update_text("Listening")
             self.selection_request = None
             self.exchange = None
@@ -344,10 +368,10 @@ class Voice(Actions):
         if self.history_dirty:
             self.history_dirty = False
             self.app.view.eval("window.BA?.voiceRefresh()")
-        if self.installing:
-            self.app.view.eval("window.BA?.voiceProgress(" + repr(self.progress) + ")")
+        if self.installs:
+            self.app.send("voiceProgress", self.downloads())
         if self.active:
-            if self.thinking and not (self.thinking.get("preview") or self.thinking.get("phase")):
+            if self.thinking and self.panel.status == "Thinking…" and not (self.thinking.get("preview") or self.thinking.get("phase")):
                 elapsed = time.time() - self.thinking["time"]
                 self.panel.set_status_text(f"Thinking…  {elapsed:.1f}s")
             self.panel.raise_()
@@ -363,6 +387,25 @@ class Voice(Actions):
             elif self.config["timeout"] and time.monotonic() - self.last > self.config["timeout"]:
                 self.close()
 
+    def model_progress(self, *, pcm=None, turn=None):
+        epoch = self.epoch
+
+        def progress(loading):
+            def paint():
+                if self.dead or not self.active or epoch != self.epoch:
+                    return
+                if turn is not None:
+                    if self.thinking is turn:
+                        self.panel.update_text("Loading the model…" if loading else "Thinking…")
+                elif self.finalizing is pcm or (self.audio.pcm is pcm and not self.processing):
+                    self.panel.update_text(
+                        "Loading the model…" if loading else "Transcribing…", self.panel.transcript.text()
+                    )
+
+            mw.taskman.run_on_main(paint)
+
+        return progress
+
     def preview(self, pcm, echo):
         if self.previewing or self.processing or self.pending:
             return
@@ -370,6 +413,9 @@ class Voice(Actions):
         if provider != "Local" or not model:
             return
         self.previewing = True
+        progress = None if echo else self.model_progress(pcm=pcm)
+        if not echo and model == "mac":
+            self.panel.update_text("Transcribing…", self.panel.transcript.text())
         epoch = self.epoch
         wave = encode(pcm)
         language = self.config["language"]
@@ -384,11 +430,11 @@ class Voice(Actions):
                 text = remove_echo(text.strip(), echo)
                 if text:
                     self.panel.update_text("Transcribing…", text)
-                    if echo:
-                        self.audio.interrupt()
+                elif not echo and not finalizing:
+                    self.panel.update_text("Listening", self.panel.transcript.text())
 
         self.work(
-            lambda: self.runtime.transcribe(model, language, wave, terms=terms),
+            lambda: self.runtime.transcribe(model, language, wave, terms=terms, on_loading=progress),
             done,
             lambda _msg: done(""),
         )
@@ -406,9 +452,11 @@ class Voice(Actions):
         except ValueError as exc:
             self.audio.stop()
             return self.error(str(exc))
+        progress = None
         if active:
             self.finalizing = self.audio.pcm
-            if not echo:
+            progress = self.model_progress(pcm=self.finalizing)
+            if provider != "Local" or model == "mac" or echo:
                 self.panel.update_text("Transcribing…", self.panel.transcript.text())
         self.processing = True
 
@@ -418,7 +466,7 @@ class Voice(Actions):
             if not active:
                 return self.runtime.transcribe(wake, language, wav, terms=terms)
             if provider == "Local":
-                return self.runtime.transcribe(model, language, wav, terms=terms)
+                return self.runtime.transcribe(model, language, wav, terms=terms, on_loading=progress)
             return providers.transcribe(provider, url, key, model, language, wav, terms=terms)
 
         def done(text="", error=""):
@@ -432,14 +480,14 @@ class Voice(Actions):
                 return self.error(error)
             text = remove_echo(text.strip(), echo)
             if active:
-                if playback and direct(text, False) != ("pause_audio", {}):
+                if playback and direct(text, False, language) != ("pause_audio", {}):
                     self.panel.update_text("Listening")
                     return
                 if text and snapshot is not None and snapshot != self.snapshot():
                     return self.error("The screen changed. Please repeat the command.")
                 if text:
                     self.command(text)
-                elif not echo:
+                else:
                     self.panel.update_text("Listening")
             elif (" " + normalized(self.config["phrase"]) + " ") in (" " + normalized(text) + " "):
                 self.open()
@@ -455,9 +503,26 @@ class Voice(Actions):
         self.record(event)
         return event
 
+    def panel_command(self, value):
+        """Panel buttons carry fixed labels, independent of the speech locale."""
+        if not self.active or (self.pending and self.pending["tool"] != "stats"):
+            return
+        if value == "Stop":
+            return self.interrupt()
+        if self.decks and not self.pending and not self.processing:
+            self.audio.interrupt()
+            self.touch()
+            self.panel.add_trace(self.log("user", value), place=False)
+            self.selection_request = None
+            self.execute("decks", {"query": value.lower()})
+
     def command(self, text):
-        if self.active and not self.pending and normalized(text) in ("stop", "stop talking", "cancel"):
-            if not self.decks or normalized(text) != "cancel" or self.processing:
+        language = providers.language_base(self.config["language"])
+        commands = grammar(language)
+        words = fold(text)
+        interruptible = not self.pending or self.pending["tool"] == "stats"
+        if self.active and interruptible and words in commands.interrupt:
+            if not self.decks or words != "cancel" or self.processing:
                 return self.interrupt()
         if not self.active or self.pending or self.processing:
             return
@@ -465,10 +530,13 @@ class Voice(Actions):
         self.last = time.monotonic()
         self.panel.add_trace(self.log("user", text), place=False)
         self.panel.update_text("Listening")
+        choosing = bool(self.decks)
+        action = direct(text, choosing, language)
+        # A known shortcut in another language must not be reinterpreted as a
+        # tool call, deck name or selected card text. Free-form requests still use the controller.
+        if language and not action and (words in grammar("").interrupt or direct(text, choosing)):
+            return
         selection, self.selection_request = self.selection_request, None
-        if self.decks and normalized(text) == "cancel":
-            return self.execute("decks", {"query": "no"}, text)
-        action = direct(text, bool(self.decks))
         if selection and not action:
             state, tool, args = selection
             if state != self.snapshot():
@@ -482,15 +550,22 @@ class Voice(Actions):
                 return self.execute("decks", {"query": text}, text)
         if any(normalized(text) == normalized(name) for _, name in self.decks):
             return self.execute("decks", {"query": text}, text)
-        if self.decks and normalized(text).startswith(("under ", "no ", "i meant ", "the one under ")):
+        if commands.english and choosing and words.startswith(("under ", "no ", "i meant ", "the one under ")):
             return self.execute("decks", {"query": text}, text)
+        if commands.english:
+            query = study_stats.spoken_query(text, study_stats.study_day(mw.col))
+            if query:
+                return self.execute("stats", query, text)
+        self.answer(text)
+
+    def answer(self, text, *, stats=None):
         provider, url, key, model = self.store.connection("controller")
         epoch, snapshot = self.epoch, self.snapshot()
         try:
-            state = self.context(text)
+            state = self.context(text, stats=stats)
         except Exception:
             return self.error("Couldn’t read the current screen. Try the command again.")
-        if self.recent:
+        if self.recent and not stats:
             state["recent"] = [
                 (e["tool"], e["status"]) for e in self.recent if self.allowed(e["tool"])
             ]
@@ -498,6 +573,11 @@ class Voice(Actions):
             state["last_exchange"] = self.exchange[1:]
         self.exchange = None
         tools = [k for k in LABELS if self.allowed(k)]
+        if stats:
+            if not self.allowed("stats"):
+                return
+            tools = []
+
         self.processing = True
         model_label = (
             self.runtime.catalog().get(model, {}).get("name", model)
@@ -571,11 +651,12 @@ class Voice(Actions):
             return True
 
         turn = self.thinking
+        model_progress = self.model_progress(turn=turn)
 
         def run():
             if self.dead or epoch != self.epoch:
                 return
-            base, secret = self.runtime.start(model) if provider == "Local" else (url, key)
+            base, secret = self.runtime.start(model, on_loading=model_progress) if provider == "Local" else (url, key)
             if self.dead or epoch != self.epoch:
                 return
             return providers.control(
@@ -601,6 +682,8 @@ class Voice(Actions):
                 self.panel.trace.render()
                 self.thinking = None
             self.processing = False
+            if error and stats:
+                return self.respond(stats)
             if error:
                 self.recent.clear()
                 return self.error(error)
@@ -625,7 +708,7 @@ class Voice(Actions):
         self.panel.add_trace(self.log("assistant", text), place=False)
         self.panel.update_text("Listening")
         if self.config["replies"]:
-            self.audio.say(text)
+            self.audio.say(spoken_text(text))
 
     def error(self, text):
         if self.dead:
@@ -650,12 +733,14 @@ class Voice(Actions):
             self.panel.refresh()
         return entry
 
-    def finish(self, entry, detail="", *, failed=False, read=False, display=False):
+    def finish(self, entry, detail="", *, failed=False, read=False, display=False, answered=False):
         if self.dead or (entry.get("status") != "running" and not (failed and entry.get("status") == "done")):
             return
         if self.pending is entry:
             self.pending = self.awaiting = None
         entry.update(status="failed" if failed else "done", end=time.time(), detail=str(detail))
+        if answered:
+            entry["answered"] = True
         self.record(entry)
         if self.active and (failed or (self.panel.calls.entries and self.panel.calls.entries[0] is entry)):
             self.last = time.monotonic()
@@ -669,7 +754,7 @@ class Voice(Actions):
             if (
                 (failed and entry["tool"] == "rate")
                 or (read and self.config["replies"])
-                or self.config["feedback"]
+                or (self.config["feedback"] and not read and not answered)
             ):
                 self.audio.say(str(detail) if read or failed else entry["label"] + " " + str(detail))
         else:
@@ -678,6 +763,8 @@ class Voice(Actions):
     def fail(self, entry, exc):
         self.finish(entry, str(exc), failed=True)
 
-    def undo_button(self):
+    def undo_button(self, event=None):
+        if event is not None and event.get("tool") == "set_flag":
+            return self.revert_flag_event(event.get("id"), live_entry=event)
         if not self.pending and not self.processing:
             self.execute("undo", {})

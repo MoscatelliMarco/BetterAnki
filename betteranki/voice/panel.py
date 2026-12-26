@@ -1,9 +1,12 @@
 """One draggable voice panel, shared across Anki's web views."""
 
 import json
+import math
+import re
 
 from PyQt6.QtCore import QByteArray, QEasingCurve, QPoint, QPropertyAnimation, QRect, QRectF, QSize, Qt, QTimer, QVariantAnimation
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPen, QPixmap
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PyQt6.QtGui import QTextCharFormat, QTextCursor, QTextDocument, QTextTable, QTextOption, QTextFormat
 from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import (
     QApplication,
@@ -13,13 +16,18 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
 
-STATUS_NAMES = {"done": "Done", "failed": "Failed", "running": "Running", "undone": "Undone"}
+STATUS_NAMES = {"cancelled": "Cancelled", "done": "Done", "failed": "Failed", "running": "Running", "undone": "Undone"}
 
 ICON_SVGS = {
+    "cancelled": (
+        '<circle cx="8" cy="8" r="6.25" fill="none" stroke="{c}" stroke-width="1.35"/>'
+        '<path d="M5 8h6" stroke="{c}" stroke-width="1.35" stroke-linecap="round"/>'
+    ),
     "done": (
         '<circle cx="8" cy="8" r="6.25" fill="none" stroke="{c}" stroke-width="1.35"/>'
         '<path d="M5.2 8.2l1.9 1.9 3.7-3.9" fill="none" stroke="{c}" stroke-width="1.35"'
@@ -141,6 +149,106 @@ def label(text="", *, name="", selectable=False, wrap=True):
     return widget
 
 
+class ReplyDocument(QTextDocument):
+    # Model output is untrusted. Do not fetch images or read local files.
+    def loadResource(self, kind, url):
+        return QByteArray()
+
+    def parse(self, text):
+        features = QTextDocument.MarkdownFeature
+        self.setMarkdown(text, features.MarkdownDialectGitHub | features.MarkdownNoHTML)
+
+
+def spoken_text(text):
+    doc = ReplyDocument()
+    doc.parse(text)
+    # Read each table value with its column heading so the listener can
+    # associate numbers with labels without seeing the grid.
+    lines = []
+    block = doc.begin()
+    while block.isValid():
+        table = QTextCursor(block).currentTable()
+        if table:
+            cell = table.cellAt(block.position())
+            if cell.isValid() and cell.row() > 0:
+                header = table.cellAt(0, cell.column()).firstCursorPosition().block().text()
+                lines.append(f"{header} {block.text()}")
+        elif value := block.text().replace("\ufffc", "").strip():
+            lines.append(value)
+        block = block.next()
+    return " ".join(line if line.endswith((".", "!", "?")) else line + "." for line in lines)
+
+
+class ReplyView(QTextBrowser):
+    def __init__(self, text, width, palette):
+        super().__init__()
+        self.setObjectName("assistantText")
+        self.setOpenLinks(False)
+        self.setOpenExternalLinks(False)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        self.setMinimumWidth(0)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        doc = ReplyDocument(self)
+        font = self.font()
+        font.setPixelSize(13)
+        doc.setDefaultFont(font)
+        doc.setDocumentMargin(2)
+        doc.parse(text)
+        shade = QColor(palette["fg"])
+        shade.setAlpha(21)
+        block = doc.begin()
+        while block.isValid():
+            fmt = block.blockFormat()
+            if fmt.nonBreakableLines() or fmt.hasProperty(QTextFormat.Property.BlockCodeFence):
+                cursor = QTextCursor(block)
+                fmt.setNonBreakableLines(False)
+                fmt.setBackground(shade)
+                fmt.setLeftMargin(6)
+                fmt.setRightMargin(6)
+                if not block.previous().blockFormat().hasProperty(QTextFormat.Property.BlockCodeFence):
+                    fmt.setTopMargin(7)
+                cursor.setBlockFormat(fmt)
+                cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock, QTextCursor.MoveMode.KeepAnchor)
+                code = QTextCharFormat()
+                code.setFontFamilies(["Menlo", "Consolas", "monospace"])
+                cursor.mergeCharFormat(code)
+            block = block.next()
+        for table in doc.rootFrame().childFrames():
+            if isinstance(table, QTextTable):
+                fmt = table.format()
+                fmt.setCellPadding(4)
+                fmt.setBorderCollapse(True)
+                fmt.setBorderBrush(QColor(palette["edge"]))
+                table.setFormat(fmt)
+                for column in range(table.columns()):
+                    cell = table.cellAt(0, column)
+                    header = cell.format()
+                    header.setBackground(shade)
+                    cell.setFormat(header)
+        self.setDocument(doc)
+        doc.setTextWidth(width - 2)
+        height = math.ceil(doc.size().height()) + 3
+        if doc.size().width() > width - 2:
+            height += self.horizontalScrollBar().sizeHint().height()
+        self.setFixedHeight(height)
+
+    def wheelEvent(self, event):
+        if event.angleDelta().y():
+            event.ignore()  # Scroll the whole trace.
+        else:
+            super().wheelEvent(event)
+
+
+def assistant_row(text, width, palette):
+    if re.search(r"[\n*_#`~>|\[\]\\]|^ *(?:[-+] |[0-9]+[.)] )", text):
+        return ReplyView(text, width, palette)
+    row = label(text, name="assistantText", selectable=True)
+    row.setContentsMargins(2, 3, 2, 2)
+    return row
+
+
 def button(text, action, hint="", *, name=""):
     widget = QPushButton(text)
     widget.clicked.connect(lambda: action())
@@ -207,7 +315,9 @@ def build_tool_row(event, *, expanded, on_toggle, palette, on_undo=None, on_dism
     detail = event.get("detail")
     params = event.get("parameters") or {}
     options = event.get("options") or []
-    if failed:
+    if status == "cancelled":
+        summary = "Cancelled · " + summary
+    elif failed:
         summary = "Failed · " + summary
         if detail:
             summary += " · " + str(detail)
@@ -262,7 +372,11 @@ def build_tool_row(event, *, expanded, on_toggle, palette, on_undo=None, on_dism
 
     head_row.addWidget(toggle, 1)
     if event.get("canUndo") and on_undo:
-        head_row.addWidget(button("Undo", on_undo, name="inlineBtn"), 0, Qt.AlignmentFlag.AlignTop)
+        head_row.addWidget(
+            button("Undo", lambda e=event: on_undo(e), name="inlineBtn"),
+            0,
+            Qt.AlignmentFlag.AlignTop,
+        )
     if on_dismiss:
         head_row.addWidget(
             button("×", lambda e=event: on_dismiss(e), "Dismiss tool call", name="inlineBtn"),
@@ -531,8 +645,7 @@ class TraceView:
                 self.rows.addWidget(row)
                 row.show()
                 if event.get("preview"):
-                    preview_lbl = label(event["preview"], name="assistantText")
-                    preview_lbl.setContentsMargins(2, 3, 2, 2)
+                    preview_lbl = assistant_row(event["preview"], width, palette)
                     self.rows.addWidget(preview_lbl)
                     preview_lbl.show()
                 continue
@@ -568,8 +681,7 @@ class TraceView:
                 bubble_box.addWidget(text_lbl)
                 line.addWidget(bubble, 0)
             else:
-                row = label(str(event.get("text", "")), name="assistantText", selectable=True)
-                row.setContentsMargins(2, 3, 2, 2)
+                row = assistant_row(str(event.get("text", "")), width, palette)
             self.rows.addWidget(row)
             row.show()
         self.scroll.show()
@@ -720,6 +832,25 @@ class EdgeGrip(QWidget):
             event.accept()
 
 
+def still_frame(rect, radius):
+    """Approximate layout.css superellipse(1.35) with tangent cubic corners."""
+    x, y, right, bottom = rect.getCoords()
+    r = min(radius, rect.width() / 2, rect.height() / 2)
+    inset = .32 * r
+    path = QPainterPath()
+    path.moveTo(x + r, y)
+    path.lineTo(right - r, y)
+    path.cubicTo(right - inset, y, right, y + inset, right, y + r)
+    path.lineTo(right, bottom - r)
+    path.cubicTo(right, bottom - inset, right - inset, bottom, right - r, bottom)
+    path.lineTo(x + r, bottom)
+    path.cubicTo(x + inset, bottom, x, bottom - inset, x, bottom - r)
+    path.lineTo(x, y + r)
+    path.cubicTo(x, y + inset, x + inset, y, x + r, y)
+    path.closeSubpath()
+    return path
+
+
 class Panel(QFrame):
     MIN_WIDTH = 260
     MAX_WIDTH = 560
@@ -831,7 +962,7 @@ class Panel(QFrame):
     def paintEvent(self, event):
         # A translucent native child skips Qt's automatic stylesheet background.
         if self.frame_colors:
-            fill, border, radius = self.frame_colors
+            fill, border, radius, still = self.frame_colors
             painter = QPainter(self)
             if self.testAttribute(Qt.WidgetAttribute.WA_NativeWindow):
                 # Clear the native backing store, including the rounded corners.
@@ -841,7 +972,11 @@ class Panel(QFrame):
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setBrush(fill)
             painter.setPen(QPen(border, 1))
-            painter.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), radius, radius)
+            rect = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
+            if still:
+                painter.drawPath(still_frame(rect, radius))
+            else:
+                painter.drawRoundedRect(rect, radius, radius)
             painter.end()
 
     def resizeEvent(self, event):
@@ -875,55 +1010,52 @@ class Panel(QFrame):
         return max(1, self.target_width() - margins.left() - margins.right())
 
     def theme(self, design, dark, accent, *, transparent=False):
-        bg_hex, fg_hex, edge_hex = (
-            ("#20211f", "#f3f3ef", "#464742") if dark else ("#ffffff", "#20211f", "#e1e1dc")
-        )
-        if design == "still":
-            bg_hex, fg_hex, edge_hex = (
-                ("#1b1b1b", "#f4f4f4", "#3d3d3d") if dark else ("#fafafa", "#181818", "#e0e0e0")
+        # Match the Settings surface, its outer line and the lighter internal rules.
+        still = design == "still"
+        if still:
+            bg_hex, fg_hex, edge_hex, edge, muted_css, box_bg = (
+                ("#202020", "#e2e2e2", "#3e3e3e", "#2f2f2f", "#9e9e9e", "#292929") if dark else
+                ("#ffffff", "#171717", "#dcdcdc", "#e8e8e8", "#6e6e6e", "#f2f2f2")
             )
+            bubble_bg = "#333333" if dark else "#e8e8e8"
         elif design == "native":
-            bg_hex, fg_hex, edge_hex = (
-                ("#2b2b2b", "#f2f2f2", "#4e4e4e") if dark else ("#f5f5f5", "#222222", "#d0d0d0")
+            # Keep small secondary text legible on Native's raised dark surface.
+            bg_hex, fg_hex, edge_hex, edge, muted_css, box_bg = (
+                ("#363636", "#fcfcfc", "#484848", "#252525", "#a6a6a6", "#404040") if dark else
+                ("#ffffff", "#020202", "#c4c4c4", "#e4e4e4", "#737373", "#eaeaea")
             )
-        radius = {"swiss": 14, "still": 8, "native": 6}[design]
-        bubble_r = {"swiss": 13, "still": 8, "native": 6}[design]
-        box_r = {"swiss": 10, "still": 6, "native": 4}[design]
-        error = "#ff7d75" if dark else "#c03028"
+            bubble_bg = box_bg
+        else:
+            bg_hex, fg_hex, edge_hex, edge, muted_css, box_bg = (
+                ("#20211f", "#d9dad2", "#454641", "#343632", "#a1a39b", "#30312e") if dark else
+                ("#fffef9", "#191a18", "#c9cac1", "#d3d4ca", "#61625c", "#eaeae2")
+            )
+            bubble_bg = box_bg
+        radius = {"swiss": 10, "still": 16, "native": 12}[design]
+        bubble_r = {"swiss": 8, "still": 12, "native": 6}[design]
+        box_r = {"swiss": 5, "still": 8, "native": 5}[design]
+        error = accent if still else ("#ff7d75" if dark else "#c03028")
         bg_c, fg_c, edge_c, err_c = QColor(bg_hex), QColor(fg_hex), QColor(edge_hex), QColor(error)
 
         def rgba(color, alpha):
             return f"rgba({color.red()}, {color.green()}, {color.blue()}, {alpha})"
 
-        muted_hex = f"#{fg_c.red():02x}{fg_c.green():02x}{fg_c.blue():02x}"
-        # Pre-blend muted text and icons against the panel base so text stays opaque
-        # even when the panel background is translucent.
-        mix_t = 0.62
-        icon_r = round(fg_c.red() * mix_t + bg_c.red() * (1 - mix_t))
-        icon_g = round(fg_c.green() * mix_t + bg_c.green() * (1 - mix_t))
-        icon_b = round(fg_c.blue() * mix_t + bg_c.blue() * (1 - mix_t))
-        icon_muted_hex = f"#{icon_r:02x}{icon_g:02x}{icon_b:02x}"
-        muted_css = icon_muted_hex
         self.palette_tokens = {
             "fg": fg_hex,
-            "muted": icon_muted_hex,
+            "muted": muted_css,
             "error": error,
             "edge": edge_hex,
-            "muted_base": muted_hex,
             "accent": accent,
         }
         self.status_spinner.set_color(error if self.status == "Error" else accent)
 
         if transparent:
             bg_c.setAlpha(222)
-        self.frame_colors = (bg_c, edge_c, radius)
+        self.frame_colors = (bg_c, edge_c, radius, still)
         self.update()
-        edge = edge_hex
-        bubble_bg = rgba(fg_c, 28 if dark else 16)
-        box_bg = rgba(fg_c, 22 if dark else 12)
-        err_box_bg = rgba(err_c, 28 if dark else 16)
-        err_box_edge = rgba(err_c, 84 if dark else 64)
-        hover_bg = rgba(fg_c, 22 if dark else 14)
+        hover_bg = box_bg
+        err_box_bg = box_bg if still else rgba(err_c, 28 if dark else 16)
+        err_box_edge = edge_hex if still else rgba(err_c, 84 if dark else 64)
         thumb = rgba(fg_c, 68 if dark else 56)
         thumb_hover = rgba(fg_c, 122 if dark else 104)
         self.setProperty("panelStyle", "transparent" if transparent else "solid")
@@ -945,16 +1077,16 @@ class Panel(QFrame):
             QLabel#codeText {{color:{fg_hex};font-size:11px;font-family:'SF Mono','Menlo','Consolas',monospace}}
             QLabel#codeMuted {{color:{muted_css};font-size:11px;font-family:'SF Mono','Menlo','Consolas',monospace}}
             QLabel#userText {{color:{fg_hex};font-size:12.5px}}
-            QLabel#assistantText {{color:{fg_hex};font-size:13px}}
+            QLabel#assistantText, QTextBrowser#assistantText {{color:{fg_hex};font-size:13px;background:transparent;border:none}}
             QLabel#toggleText {{color:{fg_hex};font-size:12px;font-weight:500}}
             QFrame#userBubble {{background:{bubble_bg};border:none;border-radius:{bubble_r}px}}
             QFrame#toolBox {{background:{box_bg};border:none;border-radius:{box_r}px}}
             QFrame#toolBoxFailed {{background:{err_box_bg};border:1px solid {err_box_edge};border-radius:{box_r}px}}
             QFrame#railLine {{background:{edge};border:none}}
             QPushButton {{background:transparent;padding:4px 6px;border-radius:6px;text-align:left}}
-            QPushButton#traceSize {{background:{box_bg};color:{fg_hex};font-size:12px;font-weight:500;
+            QPushButton#traceSize {{background:transparent;color:{muted_css};font-size:12px;font-weight:500;
                 border-radius:{box_r}px;padding:4px 8px}}
-            QPushButton#traceSize:hover, QPushButton#traceSize:focus {{background:{hover_bg};color:{accent}}}
+            QPushButton#traceSize:hover, QPushButton#traceSize:focus {{color:{fg_hex}}}
             QPushButton#inlineBtn {{background:transparent;padding:2px 5px;font-size:12px;color:{muted_css}}}
             QPushButton#inlineBtn:hover {{color:{fg_hex};background:{hover_bg}}}
             QPushButton#inlineBtn:focus {{color:{fg_hex}}}
@@ -1053,7 +1185,7 @@ class Panel(QFrame):
         self.status = status
         busy = status.endswith("…")
         err = status == "Error"
-        self.stop_reply.setVisible(status in ("Thinking…", "Replying…", "Reading…", "Transcribing…"))
+        self.stop_reply.setVisible(status in ("Thinking…", "Replying…", "Reading…", "Transcribing…", "Loading the model…", "Study statistics…"))
         self.status_spinner.set_color(self.palette_tokens["error"] if err else self.palette_tokens["accent"])
         self.status_spinner.setVisible(busy)
         self.status_dot.setVisible(not busy)
@@ -1237,7 +1369,7 @@ class Panel(QFrame):
             full -= drawer.height() + spacing
         height = min(parent.height(), max(1, full))
         if self.pos_saved is None:
-            x, y = 14, parent.height() - 78 - height
+            x, y = 24, parent.height() - 24 - height
         else:
             x = self.pos_saved.x()
             y = self.pos_saved.y() - (height if self.bottom_pinned else 0)

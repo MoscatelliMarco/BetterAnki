@@ -277,7 +277,7 @@
   .metric { border: 0; }
   .details .metric b, .bottomStats .metric b { font-weight: 600; }
   .metric span { font-weight: 400; color: var(--sub); }
-  .details .title :is(.range, .pick) {
+  .details .title :is(.range, .pick), .vProvider {
     background: var(--cardbg);
     border-color: var(--rule);
   }
@@ -332,7 +332,8 @@
   #preferences .themeChoices button:hover {
     background: color-mix(in srgb, var(--fg) 4%, var(--cardbg));
   }
-  #preferences .themeChoices button[aria-pressed=true] {
+  #preferences .themeChoices button[aria-pressed=true],
+  #preferences .vModel:has([aria-pressed=true]) {
     background: var(--choice-active);
     border-color: transparent;
     box-shadow: none;

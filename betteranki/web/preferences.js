@@ -193,6 +193,9 @@ function captureKey(e) {
   saveKeys(name, keys.filter(Boolean));
 }
 function drawSettings(reset = false) {
+  // The tooltip can be the panel's next sibling. Dismiss it before outerHTML
+  // moves focus, or focusout removes the insertion point mid-replacement.
+  hideDay();
   if (category !== "Study") shortcutNotice = [];
   const dialog = $("#preferences");
   const y = reset ? 0 : dialog.querySelector(".settings")?.scrollTop;

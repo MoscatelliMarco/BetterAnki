@@ -91,7 +91,8 @@
   #preferences .themeChoices button:hover {
     background: var(--tint);
   }
-  #preferences .themeChoices button[aria-pressed=true] {
+  #preferences .themeChoices button[aria-pressed=true],
+  #preferences .vModel:has([aria-pressed=true]) {
     background: color-mix(in srgb, var(--hot) 10%, var(--cardbg));
     border-color: var(--hot);
     box-shadow: none;

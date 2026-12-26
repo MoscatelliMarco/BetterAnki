@@ -152,7 +152,7 @@ button:disabled {
   .lookupMenu { animation: menuIn 145ms cubic-bezier(.2,.8,.2,1); }
   @keyframes menuIn { from { opacity: 0; transform: scale(.94); } }
 }
-[data-drop="period"] + .dropmenu {
+:is([data-drop="period"], .vProvider, [data-drop="voice:speaker"]) + .dropmenu {
   padding: 12px;
 }
 .dropmenu button {
@@ -1189,7 +1189,7 @@ button:disabled {
   gap: clamp(7px, 1.6cqw, 15px);
   flex-wrap: wrap;
 }
-#swiss .details :is(.range, .pick), #swiss .editor :is(.range, .pick) {
+#swiss .details :is(.range, .pick), #swiss .editor :is(.range, .pick), #swiss .vProvider {
   min-height: var(--control-height);
   padding: 8px 12px;
   font-size: 14px;
@@ -1385,7 +1385,7 @@ button:disabled {
 }
 #swiss.dark { --picker-selected: #262724; }
 #popup .branch.chosen,
-[data-drop="period"] + .dropmenu .selected {
+:is([data-drop="period"], .vProvider, .vDropBtn) + .dropmenu .selected {
   background: var(--picker-selected, var(--bg));
 }
 @container (max-width: 790px) {
@@ -1415,7 +1415,7 @@ button:disabled {
   height: 18px;
   accent-color: var(--red);
 }
-#swiss .details :is(.range, .pick) {
+#swiss .details :is(.range, .pick), #swiss .vProvider {
   padding: 10px clamp(12px, 1.5cqw, 16px);
 }
 .home .bottomStats {
@@ -2372,7 +2372,8 @@ body:has(> #swiss.nativeStudy) > [data-ba-pet] { display: none !important; }
   opacity: 1;
   background: color-mix(in srgb, var(--tint) 60%, var(--bg));
 }
-#preferences .themeChoices button[aria-pressed=true] {
+#preferences .themeChoices button[aria-pressed=true],
+#preferences .vModel:has([aria-pressed=true]) {
   background: var(--tint);
   border-color: var(--line);
 }
