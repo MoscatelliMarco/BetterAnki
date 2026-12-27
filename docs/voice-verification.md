@@ -2,6 +2,20 @@
 
 Tested on 26 December 2026 with Anki 26.09.5 on Apple silicon. The packaged add-on ran in temporary profiles with synthetic cards and recorded speech.
 
+## Short commands and text replies
+
+On 27 December 2026, the capture tests used synthetic recordings from two macOS voices (Daniel and Samantha) at 240 and 310 words per minute. Each clip passed through the microphone buffer and command parser. The six commands were “show”, “again”, “hard”, “good”, “easy” and “undo”.
+
+| Transcriber | Six commands | Pass and Fail |
+| --- | --- | --- |
+| Apple Speech (en-US) | 24/24 | 6/8 |
+| Apple Speech (Auto) | 24/24 | 6/8 |
+| Parakeet Ultra (en-US) | 24/24 | 4/8 |
+
+Apple Speech heard two “pass” clips as “pause”. Parakeet heard two “pass” clips as “chaos” and two “fail” clips as “hail”. None of these transcripts matched a rating.
+
+In temporary Anki profiles, the packaged add-on used Apple Speech to reveal and grade four cards for each voice at 310 words per minute. All 16 actions succeeded without a controller call. Simulated microphone tests also checked that short commands immediately after a matching text reply reach the parser, including when a device splits the word across callbacks.
+
 ## Local models
 
 Each controller matched all six expected calls and arguments for deck search, browser scrolling, daily stats, showing an answer, undo and enabling Pass/Fail.
@@ -28,7 +42,7 @@ On Apple silicon, the packaged FluidAudio worker (`BetterAnkiTranscriber`) downl
 
 ## Desktop and websites
 
-Swiss, Still and Native passed the voice review flow. The tests covered the single draggable and width-resizable panel (`EdgeGrip` handles, clamped to 260–560 px while preserving bottom anchoring) with position-aware slide animation, the theme-adapted activity trace (user bubbles, thinking timing, tool rows with SVG icons, assistant replies, errors, and bottom margin before the divider), expandable tool parameters and error details in both the trace and the **Show tool calls** drawer (compact when empty with no extra min-height spacing), thin custom scrollbars, the **Panel background** Solid/Transparent option (default Solid, ~87% opaque translucent backdrop), numbered deck selection, Deck Finder (`find_deck`), grouped MCP-style tools (`get_settings`/`update_settings`, inferred scroll amounts, `selection` on `search`/`ask`), curated English speech voices (4 natural voices plus Samantha default with preview), both rating scales, rejection before reveal, undo after finishing a deck, protection against undoing a later edit, permissions, shortcuts, timeouts, profile history (with expandable parameters and error highlighting) and cancellation. The existing lookup, theme and study shortcut suites also passed.
+Swiss, Still and Native passed the voice review flow. The tests covered the single draggable and width-resizable panel (`EdgeGrip` handles, clamped to 260–560 px while preserving bottom anchoring) with position-aware slide animation, the theme-adapted activity trace (user bubbles, thinking timing, tool rows with SVG icons, assistant replies, errors, and bottom margin before the divider), expandable tool parameters and error details in both the trace and the **Show tool calls** drawer (compact when empty with no extra min-height spacing), thin custom scrollbars, the **Panel background** Solid/Transparent option (default Solid, ~87% opaque translucent backdrop), numbered deck selection, Deck Finder (`find_deck`), grouped MCP-style tools (`get_settings`/`update_settings`, inferred scroll amounts, `selection` on `search`/`ask`), both rating scales, rejection before reveal, undo after finishing a deck, protection against undoing a later edit, permissions, shortcuts, timeouts, profile history (with expandable parameters and error highlighting) and cancellation. The existing lookup, theme and study shortcut suites also passed.
 
 The macOS page test uses recorded speech on Decks, Add, Browse, Stats, Settings, deck overview and review in Swiss, Still and Native. Qt alone reported the panel as visible when the dashboard actually covered it. The test captures each macOS test window and checks that more than 75% of the expected transcript lettering appears in the capture. It also checks that the partial text stays visible while recognition finishes, the completed message enters the trace, and “Show the answer” fails outside review and succeeds in review.
 
@@ -46,4 +60,4 @@ All 28 local search cases matched the expected URL and description. Each engine 
 
 ## Limits
 
-Mock responses covered controller APIs for OpenAI, Claude, Gemini, Kimi, DeepSeek, OpenRouter and custom endpoints, and speech APIs for OpenAI, Deepgram, Google Cloud and custom endpoints. Authenticated API calls and signed-in website sessions remain unverified. Audio routing, echo filtering and interruption tests used recordings or simulated playback. Physical microphones, speaker feedback, headphones, Windows and Linux remain unverified.
+Mock responses covered controller APIs for OpenAI, Claude, Gemini, Kimi, DeepSeek, OpenRouter and custom endpoints, and speech APIs for OpenAI, Deepgram, Google Cloud and custom endpoints. Authenticated API calls and signed-in website sessions remain unverified. Capture, card playback and cancellation checks used recordings or simulated input. Physical microphones, headphones, Windows and Linux remain unverified.

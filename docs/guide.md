@@ -107,6 +107,8 @@ For a hosted controller or transcriber, save the provider key. BetterAnki loads 
 
 The controller interprets commands. Choose OpenAI, Claude, Gemini, Kimi, DeepSeek, OpenRouter, Ollama or a custom endpoint as alternatives to the four downloads. For cloud transcription, choose OpenAI, Deepgram, Google Cloud or a custom endpoint. The **Default Ask AI** website is independent of both choices.
 
+**Thinking budget** appears below the controller models. Choose a token limit, effort level or on/off setting depending on the selected model. BetterAnki remembers the choice for each model and provider. Choose **Model default** to let the provider decide. Local BotPsy and Qwen start with thinking off. The menu stays disabled when BetterAnki cannot identify a supported control.
+
 | Action | Windows and Linux | macOS |
 | --- | --- | --- |
 | Open or close voice control | Ctrl+Shift+J | ⌘⇧J |
@@ -116,20 +118,23 @@ Edit either binding under **Voice → Behavior** or **Shortcuts**. Wake detectio
 
 The same voice panel follows you across Decks, Add, Browse, Stats, Settings, deck overview and review, including separate Native windows. Apple Speech and local models show partial text as you speak. Cloud transcription shows “Transcribing…” until the service returns the final text. If a command requires an active card, the panel explains why it cannot run outside review.
 
-The panel opens at the bottom left at 364 px wide. Drag it to move it or drag either side to adjust its width. In **Speech**, choose a system voice and control spoken replies and tool results. Card audio plays first. The microphone waits for 1.1 seconds of silence after normal speech. The trace displays Markdown, including code blocks and tables. **Read AI replies** reads the text aloud. Speak over a reply or click **Stop** to cancel it and keep the session open. The interrupted answer will not resume. BetterAnki listens on the default microphone and checks for speech above the playback level during replies. If the microphone fails to start or stops delivering audio for three seconds, packaged macOS builds try Apple voice processing once. If capture still fails, check your system input device and reopen voice control. Headphones help if the speakers are louder than your voice.
+The panel opens at the bottom left at 364 px wide. Drag it to move it or drag either side to adjust its width. Assistant replies, tool results and errors appear as text only. Click **Stop** or start a new command to cancel a response in progress.
+
+In review, BetterAnki sends a short command (up to half a second) for transcription after 0.5 seconds of silence. Longer requests get 1.1 seconds to allow for pauses. BetterAnki uses the default microphone. If capture fails to start or stalls for three seconds, packaged macOS builds try a second microphone backend once. If capture still fails, check your system input device and reopen voice control.
 
 - Say “Find my biology deck” or describe what you want to study. Up to five matches appear above **Show tool calls**. Say a number or a unique deck name, or click a row. For one match, say or click **Yes** to study or **No** to dismiss it and try another search. On a deck overview, say “Start studying” to study the displayed deck.
-- Say “Show answer” before “Again”, “Hard”, “Good” or “Easy”. Pass/Fail mode accepts “Pass” and “Fail”. “Undo my last answer” restores the previous question if that review is still the latest undoable operation.
+- Say “Show” or “Show answer”. Once the answer appears, say “Again”, “Hard”, “Good” or “Easy”. Pass/Fail mode accepts “Pass” and “Fail”. Say “Undo my last answer” or “Go back to the previous flashcard” to restore the previous question if that review is still the latest undoable operation.
 - “Replay audio”, “Pause audio” and “Resume audio” control Anki’s card player. During playback, BetterAnki listens for “Pause audio” and ignores other commands to keep recorded speech from triggering card changes. Use headphones to keep the microphone from picking up the recording.
-- “What’s the current flag?” reads the color. Say “Flag this card blue” or “Remove the flag” to change it. You can also say “If it’s blue, change it to red” or “Bury this card if it has no flag”.
+- “What’s the current flag?” displays the color. Say “Flag this card blue” or “Remove the flag” to change it. You can also say “If it’s blue, change it to red” or “Bury this card if it has no flag”.
 - “Bury this card” hides it until the next study day. “Mark this card” and “Unmark this card” change Anki’s **marked** tag on the note, which affects every card made from that note.
 - “How am I doing?” reports today's activity. Ask “How many reviews did I do yesterday?”, “What was my recall on December 4, 2025?” or “Compare my answer ratings over the previous three weeks.” Stats use Anki's study-day rollover across all decks. Last week means the previous Monday through Sunday. The last seven days include today.
 - Ask about the hourly breakdown, retention, current card counts, FSRS difficulty or all-time MCP tool counts. “What’s my reviews forecast?” estimates remaining answers today and the next 20 days, including repeats. “How many reviews are scheduled tomorrow?” counts cards already scheduled.
-- “Scroll down” moves the card. During review, “Open browser” opens the side browser. “Scroll browser up” moves it. “Close browser” dismisses it.
+- During review, “Scroll up” and “Scroll down” move the card by 30% of the visible height. Say “Open browser”, then “Scroll browser up” or “Scroll browser down” to move the side browser by the same fraction. Say “Close browser”, “Close side panel” or “Close panel” to dismiss it and keep voice mode active. These shortcuts work in all eight command languages.
+- These four scroll shortcuts work instantly in all eight command languages. For requests like “more down”, “a little further up” or “all the way to the bottom”, the language model chooses the scroll distance.
 - “Search” uses your Study search engine with the selected text or just the question. “Search selected text” prompts for a phrase if nothing is highlighted.
 - “Ask AI” drafts a message on the default enabled chat site. “Ask Claude” overrides it once. The draft includes the question before reveal and both sides afterward. You can explicitly request either side or both. Asking about a hidden answer leaves grading locked. A website requiring login needs manual sign-in.
 
-Manage each permission in **Tools**. Changes to General and Study settings and control of the MCP server start disabled. Shortcuts stay under manual control. Open **Show tool calls** to inspect results, undo an eligible rating or dismiss an entry. Dismissing an entry leaves **History** intact.
+Manage each permission in **Tools**. Changes to General and Study settings and control of the MCP server start disabled. Shortcuts stay under manual control. Open **Show tool calls** to inspect results or undo an eligible rating. Individual entries stay in the list.
 
 ### Privacy and storage
 
@@ -230,6 +235,8 @@ BetterAnki prepares an empty reviewer only when no other add-ons or custom revie
 
 For focused offscreen runs, set one of `BA_TEST_THEMES=1`, `BA_TEST_STUDY_KEYS=1`, `BA_TEST_FINISHED_BACK=1`, `BA_TEST_FINDER=1`, `BA_TEST_NATIVE_FINDER=1`, `BA_TEST_MOTION=1` or `BA_TEST_PETS=1` when running `tests/desktop.py`. Set `BETTERANKI_SHOTS` to an existing directory to save screenshots.
 
-To test microphone startup, echo filtering and recovery with simulated input, set `BA_TEST_VOICE_CAPTURE=1`. For voice panel checks, set `BA_TEST_VOICE=1` and `BA_VOICE_DESIGN=swiss`, `still` or `native`. The default run uses a temporary collection and simulated services. Set `BA_VOICE_LIVE_SITES=1` for a separate signed-out test that opens the synthetic question in seven search engines and attempts unsent drafts on eight chat sites. Sites can receive draft text before submission.
+To test microphone startup, short words and recovery with simulated input, set `BA_TEST_VOICE_CAPTURE=1`. On macOS 26 or newer, set `BA_VOICE_QUICK_AUDIO` to a directory of short mono 16-bit, 16 kHz WAV recordings named `show.wav`, `good.wav`, `easy.wav`, `hard.wav` and `again.wav`. This runs Apple Speech through the microphone capture path and verifies each reveal and rating on temporary cards.
+
+For voice panel checks, set `BA_TEST_VOICE=1` and `BA_VOICE_DESIGN=swiss`, `still` or `native`. The default run uses a temporary collection and simulated services. Set `BA_VOICE_LIVE_SITES=1` for a separate signed-out test that opens the synthetic question in seven search engines and attempts unsent drafts on eight chat sites. Sites can receive draft text before submission.
 
 Run `python3 tests/voice_models.py Local q4 --directory /path/to/models` to exercise six synthetic requests with a downloaded controller. The other local IDs are `bot`, `lfm` and `q9`. For an API controller, pass the provider and model ID and set `VOICE_TEST_API_KEY` in the environment. These checks use no collection data.
