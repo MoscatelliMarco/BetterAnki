@@ -1,4 +1,4 @@
-"""Echo-cancelled microphone for packaged macOS builds."""
+"""Fallback microphone capture for packaged macOS builds."""
 
 import ctypes
 from pathlib import Path

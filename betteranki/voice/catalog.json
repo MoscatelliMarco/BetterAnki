@@ -62,7 +62,7 @@
       "backend": "fluid",
       "size": 632000000,
       "codes": "BG HR CS DA NL EN ET FI FR DE EL HU IT LV LT MT PL PT RO RU SK SL ES SV UK",
-      "description": "Handles background noise and uses your deck names to help recognize unfamiliar words."
+      "description": "Handles background noise."
     },
     "cohere-2": {
       "name": "Cohere Transcribe 2",

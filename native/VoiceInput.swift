@@ -1,4 +1,3 @@
-// Keep the microphone and system playback on Apple's echo-cancelled I/O path.
 // Qt polls a short FIFO so no Python or UI code runs on the audio thread.
 import AVFoundation
 
@@ -10,11 +9,6 @@ private final class VoiceInput {
     func start() throws -> Bool {
         let mic = engine.inputNode
         guard mic.inputFormat(forBus: 0).sampleRate > 0 else { return false }
-        try mic.setVoiceProcessingEnabled(true)
-        if #available(macOS 14, *) {
-            mic.voiceProcessingOtherAudioDuckingConfiguration = .init(
-                enableAdvancedDucking: false, duckingLevel: .min)
-        }
         let format = mic.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0,
               let mono = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000,
