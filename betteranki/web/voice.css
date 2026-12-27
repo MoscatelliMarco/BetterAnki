@@ -129,7 +129,7 @@
 }
 #preferences .vRoot .vDropBtn[aria-expanded=true] svg { transform: rotate(180deg); }
 #preferences .vRoot .vDropBtn:is(:focus, :focus-visible, [aria-expanded=true]) { border-color: var(--hot); outline: none; }
-.vRoot .vDrop:has([data-drop="voice:speaker"], .vProvider) { width: min(58%, 300px); }
+.vRoot .vDrop:has(.vProvider) { width: min(58%, 300px); }
 #preferences .vRoot .vModelMenu button {
   font-weight: 500;
   font-size: 14px;
@@ -289,7 +289,7 @@
 .vModelMain { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .vModelTitle { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .vModelSize { font-size: 12px; color: var(--sub); font-weight: 400; white-space: nowrap; }
-.vModelDesc { font-size: 12px; color: var(--sub); line-height: 1.45; }
+.vModelDesc { font-size: 12px; color: var(--sub); line-height: 1.45; margin: -1px 0 1px; }
 .vModelActions { display: inline-flex; align-items: center; gap: 10px; }
 #preferences .vModelActions :is([data-vinstall], .vStopBtn) { min-width: 7em; }
 #preferences .vRoot .vStopBtn::before {
@@ -584,4 +584,5 @@ dialog.vConfirm .vConfirmDanger:focus-visible { outline: 2px solid var(--hot); o
   #preferences .vRoot .vSessionMore { padding-left: 4px; }
 }
 #swiss #preferences .vGroup { border-top: 0; }
+#swiss #preferences .vGroup + .vGroup { margin-top: 16px; }
 #swiss #preferences .vGroup > :is(.vModel, .vLine, .choices, .vRevealRow, small) { margin-inline: 0; }

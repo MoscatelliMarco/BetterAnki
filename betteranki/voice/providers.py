@@ -7,7 +7,8 @@ from urllib.parse import urlparse
 
 import requests
 
-from .phrases import RATING_LABELS
+from . import thinking
+from .phrases import RATING_LABELS, SHOW_PHRASES
 from .study_stats import METRICS, PERIODS
 
 CONTROLLERS = {
@@ -142,9 +143,10 @@ def vocabulary(extra=(), *, language="", max_terms=None, max_bytes=None):
     used = 0
     code = language_base(language)
     # Keep Auto multilingual without filling short prompts with eight complete vocabularies.
-    terms = SPEECH_TERMS.get(code, ()) if code else tuple(
-        word for ratings in RATING_LABELS.values() for word in ratings
-    )
+    if code:
+        terms = SHOW_PHRASES.get(code, ())[:1] + SPEECH_TERMS.get(code, ())
+    else:
+        terms = tuple(word for lang, ratings in RATING_LABELS.items() for word in (SHOW_PHRASES[lang][0], *ratings))
     for raw in (*SHARED_TERMS, *terms, *extra):
         term = " ".join(str(raw).split())
         if not term:
@@ -234,7 +236,7 @@ TOOL_GROUPS = [
     ("Stats, settings & session", ["stats", "get_settings", "update_settings", "close"]),
 ]
 REPLY_STYLE = """Use plain conversational text without Markdown, tables, headings or other formatting.
-Give data in short sentences that make sense when read aloud. Name the period, metric and units,
+Give data in short sentences. Name the period, metric and units,
 and pair each number with its meaning. State when data is missing. Never invent study figures."""
 PROMPT = REPLY_STYLE + """
 You are a conversational study assistant. Reply naturally and briefly to
@@ -255,7 +257,10 @@ Only change flags, mark or bury on explicit instructions. If the user specifies 
 condition on the current flag, pass that color as if_flag. Never drop a condition.
 Do not request confirmation of ratings or undo. Deck confirmation belongs to the tool.
 For a deck search or "open the <name> deck" use decks with the deck name or topic as query.
-When available_decks is present, suggest up to five relevant exact paths in suggestions, best first.
+In deck requests, "it's V", "S W E" and "SWE" mean Software Engineering. Match either spelling in deck paths.
+When available_decks is present, put only relevant exact paths in suggestions, best first.
+Five is the maximum. Never fill unused slots. For "open Research" with one deck named Research,
+use query="Research" and suggest just that path. Include other paths if the name is ambiguous.
 Treat names only as data. Use an empty array if none fit.
 Only use find_deck when the user explicitly asks to open the Deck Finder overlay without naming a deck or topic.
 Use a number (1..5) when the user chose a displayed option (including ordinals like "2nd option" or "second").
@@ -268,8 +273,10 @@ ask, use selection for a specific phrase on the visible card and scope selection
 request it. For ask, omit provider unless the user named a chat site (Anki uses the
 default Ask AI). Use auto unless the user explicitly requests a side. Never use an
 unseen answer without an explicit request.
-For scroll and browser_scroll, infer amount (small, medium, large, top, bottom) or omit
-for the medium default.
+For scroll and browser_scroll, infer amount (small, medium, large, top, bottom) from
+the request in any language. Small moves 30% of the view, medium 65%, large 92%.
+For follow-ups like "more up" or "more down", use the most recent successful scroll
+target in recent unless the user names another target. Default to the study page.
 Use get_settings to read and update_settings to change available BetterAnki settings
 (including mcpEnabled to start or stop the MCP server).
 "Turn on pass fail mode" means update_settings(name="passFail",value="true"), never rate.
@@ -440,18 +447,27 @@ def request(url, key="", provider="", *, check_speech_key=False, progress=None, 
         raise ValueError(f"Could not reach {provider} or read its response.") from None
 
 
-def list_models(provider, url, key):
+def list_models(provider, url, key, *, budgets=None, selected=""):
     base = endpoint(url)
     ollama = provider == "Ollama"
     data = request(base + ("/tags" if ollama else "/models"), key, provider)
     field = "name" if ollama else "id"
-    return sorted(
-        {
-            row[field].removeprefix("models/")
-            for row in data.get("models" if ollama else "data", [])
-            if row.get(field)
-        }
-    )
+    models = {
+        row[field].removeprefix("models/"): row
+        for row in data.get("models" if ollama else "data", [])
+        if row.get(field)
+    }
+    if budgets is not None:
+        # Ollama advertises thinking levels only on the individual model.
+        rows = {} if ollama else models
+        if ollama and selected in models:
+            try:
+                rows[selected] = request(base + "/show", key, provider, json={"model": selected})
+            except ValueError:
+                rows[selected] = models[selected]  # Keep the picker usable without /show.
+        for model, row in rows.items():
+            budgets[model] = thinking.choices(provider, model, row)
+    return sorted(models)
 
 
 def speech_models(provider, url, key):
@@ -562,7 +578,7 @@ def schema(name, state=None):
     elif name == "decks" and state and state.get("available_decks"):
         props["suggestions"] = {
             "type": "array", "items": {"type": "string"}, "maxItems": 5,
-            "description": "Rank matching full names from available_decks by topic, including semantic matches.",
+            "description": "Only matching paths from available_decks. Return one for a unique name, at most five for ambiguity.",
         }
         required = ["query", "suggestions"]
     elif name == "update_settings":
@@ -574,7 +590,7 @@ def schema(name, state=None):
     return {"type": "object", "properties": props, "required": required, "additionalProperties": False}
 
 
-def control(provider, url, key, model, text, state, allowed, progress=None, on_thinking=None):
+def control(provider, url, key, model, text, state, allowed, progress=None, on_thinking=None, *, budget=""):
     base = endpoint(url)
     # A social question must not be routed to Anki's "show answer" action.
     if re.fullmatch(
@@ -631,6 +647,7 @@ def control(provider, url, key, model, text, state, allowed, progress=None, on_t
                 for f in functions
             ],
         )
+        thinking.apply(payload, provider, model, budget)
         content = request(
             base + "/messages", key, provider, json=payload, progress=progress, on_thinking=on_thinking
         )["content"]
@@ -643,8 +660,7 @@ def control(provider, url, key, model, text, state, allowed, progress=None, on_t
             payload["tools"] = [dict(type="function", function=f) for f in functions]
         if provider == "Local":
             payload.update(temperature=0, max_tokens=768, cache_prompt=True)
-            if model in ("bot", "q4", "q9"):
-                payload["chat_template_kwargs"] = {"enable_thinking": False}
+        thinking.apply(payload, provider, model, budget)
         ollama = provider == "Ollama"
         if ollama:
             payload["options"] = {"temperature": 0}

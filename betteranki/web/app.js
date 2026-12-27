@@ -326,6 +326,7 @@ async function navigate(name, returning = false) {
   if (!data) return;
   if (name === "Settings") return openSettings();
   if (name === "Find") return findDeck();
+  if (name.startsWith("overview:")) return chooseDeck(name.slice(9));
   $("#preferences")?.close();
   const ticket = ++navigation;
   if (name === "Decks" && screen === name) return;

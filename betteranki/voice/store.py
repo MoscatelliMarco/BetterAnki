@@ -9,6 +9,7 @@ import time
 import unicodedata
 
 from . import providers as api
+from . import thinking
 from .runtime import MAC, MODELS
 
 DEFAULT = dict(
@@ -19,10 +20,7 @@ DEFAULT = dict(
     language="",
     controller="Local",
     speech="Local",
-    speaker="",
     askDefault="",
-    replies=True,
-    feedback=False,
     panelStyle="solid",
 )
 PROVIDERS = {"controller": api.CONTROLLERS, "speech": dict.fromkeys(api.SPEECH)}
@@ -61,6 +59,7 @@ class Store:
         except (AttributeError, ValueError):
             self.config["language"] = DEFAULT["language"]
         self.profiles = saved.get("providers", {})
+        self.controller_choices = {}
         # Migrate legacy top-level "Apple Speech" provider into Local.
         if self.config["speech"] == "Apple Speech":
             self.config["speech"] = "Local"
@@ -100,6 +99,34 @@ class Store:
         url = p.get("url") if provider in ("Custom", "Ollama") else api.CONTROLLERS.get(provider)
         return provider, url or api.CONTROLLERS.get(provider, ""), p.get("key", ""), p.get("model", "")
 
+    def update_budgets(self, provider, choices):
+        self.controller_choices[provider] = choices
+        # Retire an invalid setting even if the next session skips Settings.
+        saved = self.profile("controller", provider).get("budgets", {})
+        changed = False
+        for model in saved.keys() & choices.keys():
+            options = choices[model]
+            if saved[model]["value"] not in options:
+                del saved[model]
+                changed = True
+            elif tuple(saved[model]["options"]) != options:
+                saved[model]["options"] = options
+                changed = True
+        if changed:
+            self.save()
+
+    def thinking_budget(self):
+        provider, _, _, model = self.connection("controller")
+        saved = self.profile("controller").get("budgets", {}).get(model, {})
+        # A session can start before Settings fetches the provider catalog again.
+        options = self.controller_choices.get(provider, {}).get(model)
+        if options is None:
+            options = saved.get("options") or thinking.known_choices(provider, model)
+        value = saved.get("value", "")
+        if value not in options:
+            value = "none" if provider == "Local" and options else ""
+        return dict(options=options, value=value)
+
     def change(self, name, value):
         if name.startswith("tool/") and name[5:] in self.permissions:
             self.permissions[name[5:]] = bool(value)
@@ -117,6 +144,17 @@ class Store:
             if name == "panelStyle" and value not in ("solid", "transparent"):
                 raise ValueError("Invalid panel background.")
             self.config[name] = value
+        elif name == f"controller/{self.config['controller']}/thinking":
+            profile = self.profile("controller")
+            options = self.thinking_budget()["options"]
+            if not options or (value != "" and value not in options):
+                raise ValueError("Invalid thinking budget for this model.")
+            budgets = profile.setdefault("budgets", {})
+            model = profile["model"]
+            if value:
+                budgets[model] = dict(value=value, options=options)
+            else:
+                budgets.pop(model, None)
         else:
             kind, provider, field = name.split("/", 2)
             if provider not in PROVIDERS[kind] or field not in ("key", "model", "url"):
@@ -125,6 +163,8 @@ class Store:
                 raise ValueError("Invalid field.")
             p = self.profile(kind, provider)
             value = value.strip()
+            if kind == "controller" and field in ("key", "url"):
+                self.controller_choices.pop(provider, None)
             if field == "url":
                 value = api.endpoint(value)
                 if p.get("url") != value:
@@ -141,6 +181,7 @@ class Store:
     def public(self):
         return dict(
             options=self.config,
+            thinking=self.thinking_budget(),
             tools=self.permissions,
             access=api.TOOL_ACCESS,
             toolGroups=api.TOOL_GROUPS,

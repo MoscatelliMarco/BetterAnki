@@ -152,7 +152,7 @@ button:disabled {
   .lookupMenu { animation: menuIn 145ms cubic-bezier(.2,.8,.2,1); }
   @keyframes menuIn { from { opacity: 0; transform: scale(.94); } }
 }
-:is([data-drop="period"], .vProvider, [data-drop="voice:speaker"]) + .dropmenu {
+:is([data-drop="period"], .vProvider) + .dropmenu {
   padding: 12px;
 }
 .dropmenu button {
@@ -161,6 +161,9 @@ button:disabled {
   justify-content: start;
   padding: 11px;
   font-size: 15px;
+}
+.dropmenu button,
+:is([data-drop="period"], .vThinking .vDropBtn) + .dropmenu > button {
   font-weight: 550;
 }
 #swiss .dropmenu .selected,

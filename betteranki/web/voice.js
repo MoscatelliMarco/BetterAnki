@@ -1,6 +1,5 @@
 // Desktop only. The profile returns key presence, never the stored secret.
 let voiceTab = "Models",
-  voiceVoices = [],
   voiceLog = [],
   voiceProblem = null;
 const voiceLists = new Map();
@@ -100,22 +99,16 @@ function voiceSwitch(key, title, checked, tip = "") {
   return `<div class="prefToggle">${voiceLabel(title, tip, id)}
     <input id="${esc(id)}" type="checkbox" role="switch" data-voice="${esc(key)}" ${checked ? "checked" : ""}></div>${voiceErr(key)}`;
 }
-function voiceDropdown(key, title, selected, choices, disabled = false, tip = "") {
-  const provider = key === "controller" || key === "speech";
-  const current = choices.find(row => (Array.isArray(row) ? row[0] : row) === selected);
-  const fallback = choices[0] ? (Array.isArray(choices[0]) ? choices[0][1] : choices[0]) : "None";
-  const currentLabel = current ? (Array.isArray(current) ? current[1] : current) : fallback;
+function voiceProviderDropdown(key, title, selected, choices, tip) {
+  const currentLabel = choices.includes(selected) ? selected : choices[0] || "None";
   return `<div class="vLine">${voiceLabel(title, tip)}
     <div class="dropdown vDrop">
-      <button type="button" class="range ${provider ? "vProvider" : "vDropBtn"}" data-drop="voice:${esc(key)}" aria-expanded="false" ${
-        disabled ? "disabled" : ""
-      }><span>${esc(currentLabel)}</span>${ic(provider ? "right" : "down")}</button>
+      <button type="button" class="range vProvider" data-drop="voice:${esc(key)}" aria-expanded="false"><span>${esc(currentLabel)}</span>${ic("right")}</button>
       <div class="dropmenu" popover="manual" hidden>${choices
-        .map(row => {
-          const [value, name] = Array.isArray(row) ? row : [row, row];
+        .map(value => {
           return `<button type="button" data-vchoice="${esc(key)}" data-value="${esc(value)}" class="${
             value === selected ? "selected" : ""
-          }">${esc(name)}</button>`;
+          }">${esc(value)}</button>`;
         })
         .join("")}</div>
     </div>
@@ -261,6 +254,9 @@ function updateVoicePicker(kind, group) {
   row.querySelector(".vDrop").replaceWith(replacement.content.querySelector(".vDrop"));
   const error = replacement.content.querySelector(".vFieldError");
   if (error) row.after(error);
+  if (kind === "controller") {
+    row.closest(".vGroup").querySelector(".vThinking").outerHTML = voiceThinking(group);
+  }
 }
 async function loadVoiceModels(kind, group, { force = false } = {}) {
   if (group !== kind + "/" + prefs.voice.options[kind] || voiceLoading.has(group)) return;
@@ -271,8 +267,11 @@ async function loadVoiceModels(kind, group, { force = false } = {}) {
   if (voiceProblem?.target === group + "/model") voiceProblem = null;
   updateVoicePicker(kind, group);
   try {
-    const models = await voiceRPC("models", { kind });
+    const result = await voiceRPC("models", { kind });
     if (voiceLoading.get(group) !== request) return;
+    const models = kind === "controller" ? result.models : result;
+    if (group !== kind + "/" + prefs.voice.options[kind]) return;
+    if (kind === "controller") prefs.voice.thinking = result.thinking;
     voiceLists.set(group, models);
     if (!models.length) voiceModelErrors.set(group, { message: "No models available." });
   } catch (error) {
@@ -346,6 +345,34 @@ function voiceModelPicker(kind, provider, group, p) {
     </div>
   </div>${modelErrorHtml}`;
 }
+function voiceThinking(group) {
+  const key = group + "/thinking";
+  const local = group === "controller/Local";
+  const model = prefs.voice.profiles[group]?.model;
+  const { options, value } = prefs.voice.thinking;
+  const ready = model && (local ? prefs.voice.catalog[model]?.ready :
+    !voiceLoading.has(group) && voiceLists.get(group)?.includes(model));
+  const choices = ready && options.length ? (local ? options : ["", ...options]) : [];
+  const label = v => {
+    if (!v) return "Model default";
+    if (v === "none") return "Off";
+    if (v === "enabled") return "On";
+    if (v === "xhigh") return "Extra high";
+    if (/^\d+$/.test(v)) return Number(v).toLocaleString() + " tokens";
+    return v[0].toUpperCase() + v.slice(1);
+  };
+  return `<div class="vLine vThinking">${voiceLabel("Thinking budget")}
+    <div class="dropdown vDrop">
+      <button type="button" class="range vDropBtn" data-drop="voice:${esc(key)}" aria-label="Thinking budget"
+        aria-expanded="false" ${choices.length ? "" : "disabled"}>
+        <span>${choices.length ? esc(label(value)) : "Unavailable"}</span>${ic("down")}</button>
+      <div class="dropmenu" popover="manual" hidden>${choices.map(v =>
+        `<button type="button" data-vchoice="${esc(key)}" data-value="${esc(v)}"
+          class="${v === value ? "selected" : ""}">${esc(label(v))}</button>`
+      ).join("")}</div>
+    </div>
+  </div>${voiceErr(key)}`;
+}
 function voiceProvider(kind) {
   const v = prefs.voice,
     provider = v.options[kind],
@@ -394,7 +421,8 @@ function voiceProvider(kind) {
       });
     }
   }
-  return `<section class="vGroup">${voiceDropdown(kind, label, provider, v.providers[kind], false, tip)}${body}</section>`;
+  if (kind === "controller") body += voiceThinking(group);
+  return `<section class="vGroup">${voiceProviderDropdown(kind, label, provider, v.providers[kind], tip)}${body}</section>`;
 }
 async function refreshVoiceHistory() {
   const visible = () => category === "Voice" && voiceTab === "History" && $("#preferences")?.open;
@@ -501,7 +529,7 @@ function voiceSettings() {
   const v = prefs.voice,
     o = v.options,
     sites = assistants.filter(a => prefs.askAI && prefs["also" + a]);
-  const tabs = ["Models", "Behavior", "Speech", "Tools", "History"];
+  const tabs = ["Models", "Behavior", "Tools", "History"];
   let body = "";
   if (voiceTab === "Models") {
     body =
@@ -569,29 +597,6 @@ function voiceSettings() {
         ["solid", "Solid"],
         ["transparent", "Transparent"],
       ]);
-  } else if (voiceTab === "Speech") {
-    const selectedVoice = voiceVoices.includes(o.speaker) ? o.speaker : "";
-    body =
-      voiceDropdown(
-        "speaker",
-        "System voice",
-        selectedVoice,
-        [["", "System default"], ...voiceVoices],
-        false,
-        "System default uses Samantha. Selecting a voice plays a sample sentence. Card audio plays first."
-      ) +
-      voiceSwitch(
-        "replies",
-        "Read AI replies",
-        o.replies,
-        "Speak assistant replies aloud using the selected voice."
-      ) +
-      voiceSwitch(
-        "feedback",
-        "Read tool results",
-        o.feedback,
-        "Successful commands are silent when this is off."
-      );
   } else if (voiceTab === "Tools") {
     const access = v.access || {};
     const groups = v.toolGroups || [["Tools", Object.keys(v.tools)]];
@@ -746,17 +751,9 @@ document.addEventListener("click", async e => {
   if (d.vchoice) {
     closeMenus();
     const key = d.vchoice;
+    if (key === "controller/Ollama/model") voiceLists.delete("controller/Ollama");
     const value = key === "timeout" ? Number(d.value) : d.value;
-    await voiceDo("set", { name: key, value }, key);
-    if (key === "speaker") {
-      try {
-        await voiceRPC("previewVoice", { voice: value });
-      } catch (error) {
-        voiceSetProblem("speaker", error.message);
-        if (category === "Voice" && $("#preferences")?.open) drawSettings();
-      }
-    }
-    return;
+    return voiceDo("set", { name: key, value }, key);
   }
   if (d.vopt) {
     const key = d.vopt;
@@ -766,7 +763,6 @@ document.addEventListener("click", async e => {
   if (d.vtab) {
     voiceTab = d.vtab;
     if (voiceTab === "History") voiceLog = await voiceRPC("history");
-    if (voiceTab === "Speech") voiceVoices = (await voiceRPC("options")).voices;
     if (category === "Voice" && $("#preferences")?.open) drawSettings(true);
     return;
   }

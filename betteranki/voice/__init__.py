@@ -9,9 +9,9 @@ from aqt.qt import QDesktopServices, QTimer, QUrl
 
 from . import providers, study_stats
 from .actions import Actions, LABELS, check_lookup, direct
-from .audio import Audio, encode, normalized, remove_echo
+from .audio import Audio, encode, normalized
 from .commands import fold, grammar
-from .panel import Panel, spoken_text
+from .panel import Panel
 from .runtime import Install, Runtime, reveal_label
 from .store import Store
 
@@ -101,17 +101,12 @@ class Voice(Actions):
 
     def rpc(self, p, reply):
         action = p["op"]
-        if action == "options":
-            return reply(dict(**self.public(), voices=self.audio.voices()))
-        if action == "previewVoice":
-            self.audio.preview_voice(p.get("voice", ""))
-            return reply({"ok": True})
         if action == "set":
             if p["name"] in ("speech/Local/model", "controller/Local/model"):
                 if not self.runtime.available(p["value"]):
                     raise ValueError("Download the selected model first.")
             self.store.change(p["name"], p["value"])
-            if p["name"] == "controller" or p["name"].startswith("controller/Local/"):
+            if p["name"] in ("controller", "controller/Local/model"):
                 self.runtime.stop_controller()
             if p["name"] == "speech" or p["name"].startswith("speech/Local/"):
                 self.runtime.stop_speech()
@@ -120,13 +115,10 @@ class Voice(Actions):
                 self.selection_request = None
                 if self.active and not self.pending:
                     self.panel.update_text("Listening")
-            if not p["name"].startswith("tool/") and p["name"] not in (
+            if not p["name"].endswith("/thinking") and not p["name"].startswith("tool/") and p["name"] not in (
                 "wake",
                 "phrase",
                 "timeout",
-                "speaker",
-                "replies",
-                "feedback",
                 "panelStyle",
                 "askDefault",
             ):
@@ -147,9 +139,21 @@ class Voice(Actions):
             return reply(self.public())
         if action == "models":
             kind = p["kind"]
-            provider, url, key, _ = self.store.connection(kind)
-            fetch = providers.speech_models if kind == "speech" else providers.list_models
-            return self.work(lambda: fetch(provider, url, key), reply, lambda msg: reply(error=msg))
+            provider, url, key, selected = self.store.connection(kind)
+            if kind == "speech":
+                return self.work(lambda: providers.speech_models(provider, url, key), reply, lambda msg: reply(error=msg))
+            budgets = {}
+
+            def loaded(models):
+                current = self.store.connection(kind)
+                if current[:3] == (provider, url, key) and (provider != "Ollama" or current[3] == selected):
+                    self.store.update_budgets(provider, budgets)
+                reply(dict(models=models, thinking=self.store.thinking_budget()))
+
+            return self.work(
+                lambda: providers.list_models(provider, url, key, budgets=budgets, selected=selected),
+                loaded, lambda msg: reply(error=msg),
+            )
         if action == "install":
             name = p["id"]
             model = self.runtime.catalog().get(name)
@@ -297,7 +301,6 @@ class Voice(Actions):
         self.listen()
 
     def interrupt(self, *, keep_audio=False):
-        self.audio.interrupt()
         self.cancel_processing(keep_audio=keep_audio)
         self.touch()
         self.panel.update_text("Listening")
@@ -327,7 +330,6 @@ class Voice(Actions):
         self.cancel_processing()
         self.active = False
         self.selection_request = None
-        self.audio.interrupt()
         self.decks = []
         self.panel.choices([])
         self.panel.hide()
@@ -355,7 +357,6 @@ class Voice(Actions):
     def leaving_page(self, new, old):
         if self.active and new != old:
             self.touch()
-            self.audio.interrupt()
             self.audio.reset()
             if not self.processing and self.panel.status in ("Transcribing…", "Loading the model…"):
                 self.panel.update_text("Listening")
@@ -371,15 +372,10 @@ class Voice(Actions):
         if self.installs:
             self.app.send("voiceProgress", self.downloads())
         if self.active:
-            if self.thinking and self.panel.status == "Thinking…" and not (self.thinking.get("preview") or self.thinking.get("phase")):
-                elapsed = time.time() - self.thinking["time"]
-                self.panel.set_status_text(f"Thinking…  {elapsed:.1f}s")
             self.panel.raise_()
             if (
                 self.processing
                 or self.pending
-                or self.audio.speaking()
-                or self.audio.queue
                 or self.audio.loud
                 or self.audio.card_audio()
             ):
@@ -406,15 +402,15 @@ class Voice(Actions):
 
         return progress
 
-    def preview(self, pcm, echo):
+    def preview(self, pcm):
         if self.previewing or self.processing or self.pending:
             return
         provider, _, _, model = self.store.connection("speech")
         if provider != "Local" or not model:
             return
         self.previewing = True
-        progress = None if echo else self.model_progress(pcm=pcm)
-        if not echo and model == "mac":
+        progress = self.model_progress(pcm=pcm)
+        if model == "mac":
             self.panel.update_text("Transcribing…", self.panel.transcript.text())
         epoch = self.epoch
         wave = encode(pcm)
@@ -427,10 +423,10 @@ class Voice(Actions):
                 return
             finalizing = self.finalizing is pcm
             if self.active and (finalizing or (self.audio.pcm is pcm and not self.processing)):
-                text = remove_echo(text.strip(), echo)
+                text = text.strip()
                 if text:
                     self.panel.update_text("Transcribing…", text)
-                elif not echo and not finalizing:
+                elif not finalizing:
                     self.panel.update_text("Listening", self.panel.transcript.text())
 
         self.work(
@@ -439,7 +435,7 @@ class Voice(Actions):
             lambda _msg: done(""),
         )
 
-    def utterance(self, wav, echo, snapshot=None, *, playback=False):
+    def utterance(self, wav, snapshot=None, *, playback=False):
         if self.processing or self.pending or not self.listening():
             return
         epoch = self.epoch
@@ -456,7 +452,7 @@ class Voice(Actions):
         if active:
             self.finalizing = self.audio.pcm
             progress = self.model_progress(pcm=self.finalizing)
-            if provider != "Local" or model == "mac" or echo:
+            if provider != "Local" or model == "mac":
                 self.panel.update_text("Transcribing…", self.panel.transcript.text())
         self.processing = True
 
@@ -478,7 +474,7 @@ class Voice(Actions):
                 if not active:
                     self.audio.stop()
                 return self.error(error)
-            text = remove_echo(text.strip(), echo)
+            text = text.strip()
             if active:
                 if playback and direct(text, False, language) != ("pause_audio", {}):
                     self.panel.update_text("Listening")
@@ -510,7 +506,6 @@ class Voice(Actions):
         if value == "Stop":
             return self.interrupt()
         if self.decks and not self.pending and not self.processing:
-            self.audio.interrupt()
             self.touch()
             self.panel.add_trace(self.log("user", value), place=False)
             self.selection_request = None
@@ -526,7 +521,6 @@ class Voice(Actions):
                 return self.interrupt()
         if not self.active or self.pending or self.processing:
             return
-        self.audio.interrupt()
         self.last = time.monotonic()
         self.panel.add_trace(self.log("user", text), place=False)
         self.panel.update_text("Listening")
@@ -560,6 +554,7 @@ class Voice(Actions):
 
     def answer(self, text, *, stats=None):
         provider, url, key, model = self.store.connection("controller")
+        budget = self.store.thinking_budget()["value"]
         epoch, snapshot = self.epoch, self.snapshot()
         try:
             state = self.context(text, stats=stats)
@@ -661,7 +656,7 @@ class Voice(Actions):
                 return
             return providers.control(
                 provider, base, secret, model, text, state, tools,
-                progress=progress, on_thinking=on_thinking,
+                progress=progress, on_thinking=on_thinking, budget=budget,
             )
 
         def done(result=None, error=None):
@@ -707,8 +702,6 @@ class Voice(Actions):
     def respond(self, text):
         self.panel.add_trace(self.log("assistant", text), place=False)
         self.panel.update_text("Listening")
-        if self.config["replies"]:
-            self.audio.say(spoken_text(text))
 
     def error(self, text):
         if self.dead:
@@ -733,7 +726,7 @@ class Voice(Actions):
             self.panel.refresh()
         return entry
 
-    def finish(self, entry, detail="", *, failed=False, read=False, display=False, answered=False):
+    def finish(self, entry, detail="", *, failed=False, display=False, answered=False):
         if self.dead or (entry.get("status") != "running" and not (failed and entry.get("status") == "done")):
             return
         if self.pending is entry:
@@ -744,19 +737,13 @@ class Voice(Actions):
         self.record(entry)
         if self.active and (failed or (self.panel.calls.entries and self.panel.calls.entries[0] is entry)):
             self.last = time.monotonic()
-            if not failed and (display or read) and detail:
+            if not failed and display and detail:
                 entry["answered"] = True
                 self.panel.add_trace(self.log("assistant", str(detail)), place=False)
             else:
                 self.panel.trace.render(place=False)
             self.panel.calls.render(place=False)
             self.panel.update_text("Error" if failed else "Listening")
-            if (
-                (failed and entry["tool"] == "rate")
-                or (read and self.config["replies"])
-                or (self.config["feedback"] and not read and not answered)
-            ):
-                self.audio.say(str(detail) if read or failed else entry["label"] + " " + str(detail))
         else:
             self.panel.refresh()
 
