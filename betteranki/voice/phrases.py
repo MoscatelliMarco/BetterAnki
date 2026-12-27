@@ -1108,6 +1108,43 @@ INTERRUPT = {
     "pl": ("zatrzymaj sie", "przestan mowic"),
 }
 
+BROWSER_CLOSE = {
+    "en": ("close browser", "close side browser", "close side panel", "close panel",
+           "close the browser", "close the side browser", "close the side panel", "close the panel"),
+    "it": ("chiudi browser", "chiudi pannello laterale", "chiudi pannello",
+           "chiudi il browser", "chiudi il pannello laterale", "chiudi il pannello"),
+    "es": ("cierra navegador", "cierra panel lateral", "cierra panel",
+           "cierra el navegador", "cierra el panel lateral", "cierra el panel"),
+    "fr": ("ferme le navigateur", "ferme le panneau latéral", "ferme le panneau",
+           "fermer le navigateur", "fermer le panneau latéral", "fermer le panneau"),
+    "pt": ("feche o navegador", "feche o painel lateral", "feche o painel",
+           "fecha o navegador", "fecha o painel lateral", "fecha o painel"),
+    "de": ("Browser schließen", "Seitenleiste schließen", "Seitenpanel schließen", "Panel schließen",
+           "schließe den Browser", "schließe die Seitenleiste", "schließe das Seitenpanel", "schließe das Panel"),
+    "hu": ("zárd be a böngészőt", "zárd be az oldalsávot", "zárd be az oldalpanelt", "zárd be a panelt"),
+    "pl": ("zamknij przeglądarkę", "zamknij panel boczny", "zamknij panel"),
+}
+
+# Up/down wording followed by study-page and side-browser templates.
+SCROLL_PHRASES = {
+    "en": (("up", "down"), ("scroll {}",),
+           ("scroll browser {}", "scroll the browser {}", "scroll side browser {}", "scroll the side browser {}")),
+    "it": (("su", "giù"), ("scorri {}", "scorri in {}"),
+           ("scorri il browser {}", "scorri il browser in {}", "scorri nel browser {}", "scorri nel browser in {}", "scorri {} nel browser", "scorri browser {}")),
+    "es": (("arriba", "abajo"), ("desplázate hacia {}", "desplázate {}"),
+           ("desplázate hacia {} en el navegador", "desplázate en el navegador hacia {}")),
+    "fr": (("le haut", "le bas"), ("fais défiler vers {}", "défile vers {}"),
+           ("fais défiler le navigateur vers {}", "fais défiler vers {} dans le navigateur")),
+    "pt": (("cima", "baixo"), ("role para {}", "role a página para {}", "rola para {}"),
+           ("role o navegador para {}", "role para {} no navegador", "rola para {} no navegador")),
+    "de": (("oben", "unten"), ("scroll nach {}", "scrolle nach {}"),
+           ("scroll im Browser nach {}", "scrolle im Browser nach {}", "scroll den Browser nach {}")),
+    "hu": (("fel", "le"), ("görgess {}",),
+           ("görgess {} a böngészőben", "görgess a böngészőben {}")),
+    "pl": (("w górę", "w dół"), ("przewiń {}",),
+           ("przewiń {} w przeglądarce", "przewiń w przeglądarce {}", "przewiń przeglądarkę {}")),
+}
+
 REPLAY_AUDIO = {
     "it": ("riproduci audio", "riproduci l audio", "riproduci di nuovo l audio"),
     "es": ("repetir audio", "repite el audio"),

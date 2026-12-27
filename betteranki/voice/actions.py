@@ -246,6 +246,13 @@ def card_command(words):
         return "set_flag", dict(color=flag[1], **args)
 
 
+_SWE = re.compile(r"\b(?:it(?: s|s| is) (?:v|vee)|s w e|swe)\b")
+
+
+def _deck_terms(text):
+    return _SWE.sub("software engineering", normalized(text))
+
+
 def direct(text, choosing, language=""):
     commands = grammar(language_base(language))
     if commands.english:
@@ -260,7 +267,6 @@ def direct(text, choosing, language=""):
         ):
             return card
         simple = {
-            "close browser": "browser_close",
             "stop listening": "close",
             "close voice assistant": "close",
             "close assistant": "close",
@@ -276,11 +282,20 @@ def direct(text, choosing, language=""):
             return "decks", {"query": ""}
         if words in ("find deck", "find a deck", "open deck finder", "deck finder"):
             return "find_deck", {}
+        if not _is_question_or_quote(text) and re.fullmatch(
+            rf"(?:(?:open|study|find|switch to|go to) (?:the |my )?)?{_SWE.pattern}(?: deck)?", words
+        ):
+            return "decks", {"query": "software engineering"}
     raw_words = commands.strip_polite(normalized(text))
     folded = commands.strip_polite(fold(text))
     if commands.english and folded.startswith("stop show "):
         folded = folded.removeprefix("stop ")
     if not _is_question_or_quote(text):
+        if folded in commands.browser_close:
+            return "browser_close", {}
+        if folded in commands.scroll:
+            tool, direction = commands.scroll[folded]
+            return tool, {"direction": direction, "amount": "small"}
         if folded in commands.resume_audio:
             return "pause_audio", {}
         if folded in commands.audio:
@@ -320,20 +335,18 @@ def direct(text, choosing, language=""):
             "name": "passFail",
             "value": "false" if words.startswith(("disable", "turn off")) else "true",
         }
-    if re.fullmatch(r"scroll (?:(?:the )?(?:side )?browser )?(up|down)", words):
-        return ("browser_scroll" if "browser" in words else "scroll"), {"direction": words.split()[-1]}
 
 
 def matches(query, decks):
-    norm_query = normalized(query)
+    norm_query = _deck_terms(query)
     parts = norm_query.split()
     if not parts:
         return decks if not query.strip() else []
 
     def score(name):
-        norm_name = normalized(name)
+        norm_name = _deck_terms(name)
         tokens = norm_name.split()
-        leaf = normalized(name.rsplit("::", 1)[-1])
+        leaf = _deck_terms(name.rsplit("::", 1)[-1])
         coverage = sum(any(t == p if len(p) == 1 else t.startswith(p) for t in tokens) for p in parts) / len(
             parts
         )
@@ -429,16 +442,16 @@ class Actions:
                 budget -= size
             if len(data["choices"]) < len(self.decks):
                 data["choice_count"] = len(self.decks)
-            terms = {t for t in normalized(text).split() if len(t) >= 3}
+            terms = {t for t in _deck_terms(text).split() if len(t) >= 3}
             names = [d.name for d in mw.col.decks.all_names_and_ids()]
-            deck_match = any(terms.intersection(normalized(name).split()) for name in names) if terms else False
+            deck_match = any(terms.intersection(_deck_terms(name).split()) for name in names) if terms else False
             if (
                 re.search(r"\b(decks?|subdecks?|study|practice|revise|find|learn|review)\b", text, re.I)
                 or self.decks
                 or deck_match
             ):
                 # Prioritize spoken terms so large collections fit local context windows.
-                names.sort(key=lambda name: len(terms.intersection(normalized(name).split())), reverse=True)
+                names.sort(key=lambda name: len(terms.intersection(_deck_terms(name).split())), reverse=True)
                 budget = 4800
                 data["available_decks"] = []
                 for name in names:
@@ -513,7 +526,6 @@ class Actions:
                 if scale[rating] > mw.col.sched.answerButtons(mw.reviewer.card):
                     raise ValueError("That rating is not available on this card.")
                 self.wait_for(entry, "rate")
-                self.audio.interrupt()
                 mw.reviewer._answerCard(scale[rating])
                 return
             if name == "undo":
@@ -530,7 +542,7 @@ class Actions:
                     if self.pending is not entry or not self.allowed("stats"):
                         return
                     if not spoken or not args:
-                        self.finish(entry, message, read=True)
+                        self.finish(entry, message, display=True)
                         self.exchange = (self.snapshot(), spoken, message[:420])
                         return
                     self.finish(entry, message, answered=True)
@@ -594,7 +606,11 @@ class Actions:
                             (e===root || /auto|scroll/.test(getComputedStyle(e).overflowY)));
                         const el=list.sort((a,b)=>b.clientHeight-a.clientHeight)[0];
                         if(!el)return false;
-                        const old=el.scrollTop;el.scrollTop={target_js};return el.scrollTop!==old;
+                        const top=Math.max(0,Math.min(el.scrollHeight-el.clientHeight,{target_js}));
+                        // Smooth scrolling starts after this script returns.
+                        if(Math.abs(top-el.scrollTop)<1)return false;
+                        el.scrollTo({{top,behavior:'smooth'}});
+                        return true;
                         }})()""",
                         1,
                         lambda ok: self.finish(entry, desc if ok else "Scroll limit reached"),
@@ -606,9 +622,9 @@ class Actions:
                 if key:
                     if key not in available:
                         raise ValueError("That BetterAnki setting is unavailable.")
-                    return self.finish(entry, f"{key} · {prefs[key]}", read=True)
+                    return self.finish(entry, f"{key} · {prefs[key]}", display=True)
                 summary = ", ".join(f"{k}: {prefs[k]}" for k in available)
-                return self.finish(entry, summary, read=True)
+                return self.finish(entry, summary, display=True)
             if name == "update_settings":
                 key = args["name"]
                 if key == "mcpEnabled":
@@ -657,18 +673,18 @@ class Actions:
             current = FLAGS[card.user_flag()]
             detail = "No flag" if current == "none" else current.title() + " flag"
             if name == "get_flag":
-                return self.finish(entry, detail, read=True)
+                return self.finish(entry, detail, display=True)
             expected = args["if_flag"]
             if expected != current and not (expected == "flagged" and current != "none"):
                 if name == "set_flag" and args["color"] == "none" and expected in FLAGS[1:]:
                     if current == "none":
                         return self.finish(
-                            entry, f"{expected.title()} flag is already removed · No change", display=True, read=True
+                            entry, f"{expected.title()} flag is already removed · No change", display=True
                         )
                     return self.finish(
-                        entry, f"{detail} · No {expected} flag · No change", display=True, read=True
+                        entry, f"{detail} · No {expected} flag · No change", display=True
                     )
-                return self.finish(entry, f"{detail} · No change", read=True)
+                return self.finish(entry, f"{detail} · No change", display=True)
         if name == "set_flag":
             color = args["color"]
             flag = FLAGS.index(color)
@@ -869,7 +885,6 @@ class Actions:
 
     def side(self, side, card):
         self.touch()
-        self.audio.interrupt()
         if self.awaiting:
             kind, entry = self.awaiting
             if kind == "show" and side == "answer":
@@ -939,17 +954,36 @@ class Actions:
             if int(did) in decks:
                 name = decks[int(did)]
                 if self.current_page() == page and (page != "Deck" or self.dashboard_deck == int(did)):
-                    return self.finish(entry, f"Back to {name}.", read=True, display=True)
-                return self.study(entry, did)
+                    return self.finish(entry, f"Back to {name}.", display=True)
+                return self.study(entry, did, preview=page != "review")
         if self.current_page() != "Decks" and not self.secondary_page and not self.app.settings_open:
             self.app.go("Decks")
-        return self.finish(entry, "Back to the deck list.", read=True, display=True)
+        return self.finish(entry, "Back to the deck list.", display=True)
 
-    def study(self, entry, did):
+    def study(self, entry, did, *, preview=False):
         if self.secondary_page or self.app.settings_open or self.app.pending_page or self.app.selecting_deck:
             raise ValueError("Close Settings or finish opening the deck first.")
         name = mw.col.decks.name(int(did))
         self._clear_decks(selected=did)
+
+        if preview and self.app.prefs().get("showDeckOverview"):
+            # A themed overview lives on the dashboard. Anki selects the deck
+            # only when Study is pressed, so check the visible deck instead.
+            self.wait_for(entry, "overview")
+            self.app.go(f"overview:{did}")
+
+            def check_page():
+                if self.dead or self.pending is not entry:
+                    return
+                page = self.current_page()
+                if ((page == "Deck" and self.dashboard_deck == int(did))
+                        or (page == "overview" and self.app.is_native()
+                            and not self.app.selecting_deck and mw.col.decks.get_current_id() == int(did))):
+                    return self.finish(entry, name)
+                QTimer.singleShot(50, check_page)
+
+            check_page()
+            return
 
         def opened(error=None):
             if self.dead:
@@ -959,6 +993,9 @@ class Actions:
             self.finish(entry, name)
 
         self.app.study(str(did), opened, valid=lambda: self.pending is entry and self.allowed(entry["tool"]))
+
+    def deck_prompt(self):
+        return "Open this deck?" if self.app.prefs().get("showDeckOverview") else "Study this deck?"
 
     def choose_deck(self, entry, query, spoken="", suggestions=None):
         decks = [(d.id, d.name) for d in mw.col.decks.all_names_and_ids()]
@@ -990,33 +1027,23 @@ class Actions:
                         )
                     )
                     detail = "Okay, got it." if forget else "Okay, got it. Which deck should I look for?"
-                    return self.finish(entry, detail, read=True, display=True)
+                    return self.finish(entry, detail, display=True)
                 if kind == "previous":
                     return self._restore_previous_view(entry, getattr(self, "_decks_previous", None))
                 if kind == "open_deck":
                     if len(self.decks) == 1:
-                        return self.study(entry, self.decks[0][0])
+                        return self.study(entry, self.decks[0][0], preview=True)
                     return self._restore_previous_view(entry, getattr(self, "_decks_previous", None))
                 if kind == "more":
                     excluded = set(getattr(self, "_decks_excluded", set()))
                     excluded.update(did for did, _ in self.decks)
                     remaining = [d for d in decks if d[0] not in excluded]
                     base_query = getattr(self, "_decks_query", "")
-                    more = matches(base_query, remaining) if base_query else []
-                    if not more and remaining:
-                        terms = set(normalized(base_query).split())
-                        more = sorted(
-                            remaining,
-                            key=lambda item: (
-                                len(terms.intersection(normalized(item[1]).split())),
-                                SequenceMatcher(None, normalized(item[1]), normalized(base_query)).ratio(),
-                            ),
-                            reverse=True,
-                        )
+                    more = matches(base_query, remaining)
                     if not more:
                         self._clear_decks()
                         return self.finish(
-                            entry, "No more decks to show. Say another deck name or topic.", read=True, display=True
+                            entry, "No more decks to show. Say another deck name or topic.", display=True
                         )
                     self.decks = more[:5]
                     self._decks_excluded = excluded | {did for did, _ in self.decks}
@@ -1025,8 +1052,7 @@ class Actions:
                     self.panel.choices(self.decks)
                     return self.finish(
                         entry,
-                        "Study this deck?" if len(self.decks) == 1 else "Here are some more decks. Which one did you mean?",
-                        read=True,
+                        self.deck_prompt() if len(self.decks) == 1 else "Here are some more decks. Which one did you mean?",
                         display=True,
                     )
                 if kind == "confirm":
@@ -1039,7 +1065,7 @@ class Actions:
                     if len(self.decks) != 1:
                         entry["options"] = [f"{i}. {n}" for i, (_, n) in enumerate(self.decks, 1)]
                         return self.finish(
-                            entry, "Which deck did you mean? Say a number or name.", read=True, display=True
+                            entry, "Which deck did you mean? Say a number or name.", display=True
                         )
                     idx = 0
                 elif kind == "index":
@@ -1065,7 +1091,7 @@ class Actions:
                         self._decks_context = current_context
                         entry["options"] = [f"1. {self.decks[0][1]}"]
                         self.panel.choices(self.decks)
-                        return self.finish(entry, "Study this deck?", read=True, display=True)
+                        return self.finish(entry, self.deck_prompt(), display=True)
                     idx = exact[0]
             if idx is not None:
                 if not set(self.decks).issubset(decks):
@@ -1073,7 +1099,7 @@ class Actions:
                     raise ValueError("The deck list changed. Say the deck name again.")
                 if not 0 <= idx < len(self.decks):
                     raise ValueError("That deck number is unavailable.")
-                return self.study(entry, self.decks[idx][0])
+                return self.study(entry, self.decks[idx][0], preview=True)
         refined, is_negation = _refine_deck_query(query, exact_exists=bool(exact_query))
         if is_negation:
             raise ValueError("Say which deck you want instead.")
@@ -1086,7 +1112,16 @@ class Actions:
             narrowed = []
         available = {name: (did, name) for did, name in decks}
         proposed = [available[name] for name in dict.fromkeys(suggestions or []) if name in available]
-        results = narrowed or proposed or matches(refined, decks)
+        # A named deck takes precedence over loosely related model suggestions.
+        # Keep duplicate leaf names so the user can choose the right parent.
+        exact = []
+        if refined and (spoken or suggestions is not None or not exact_query):
+            target = _deck_terms(refined)
+            exact = [
+                d for d in decks
+                if target in (_deck_terms(d[1]), _deck_terms(d[1].rsplit("::", 1)[-1]))
+            ]
+        results = narrowed or exact or proposed or matches(refined, decks)
         if not results and self.decks:
             raise ValueError("No matching decks. Say a displayed number or try another name.")
         if not self.decks:
@@ -1102,7 +1137,7 @@ class Actions:
         if not self.decks:
             raise ValueError("No matching decks. Try another name.")
         self.finish(
-            entry, "Study this deck?" if len(self.decks) == 1 else "Which deck did you mean?", read=True, display=True
+            entry, self.deck_prompt() if len(self.decks) == 1 else "Which deck did you mean?", display=True
         )
 
     def lookup_card(self, entry, name, args, spoken=""):

@@ -167,6 +167,15 @@ class Grammar:
         self.interrupt = terms(p.INTERRUPT)
         self.resume_audio = terms(p.RESUME_AUDIO)
         self.audio = mapping({"pause_audio": p.PAUSE_AUDIO, "replay_audio": p.REPLAY_AUDIO})
+        self.browser_close = {fold(word) for word in terms(p.BROWSER_CLOSE)}
+        self.scroll = {
+            fold(template.format(word)): (tool, direction)
+            for lang, (directions, study, browser) in p.SCROLL_PHRASES.items()
+            if not code or lang == code
+            for tool, templates in (("scroll", study), ("browser_scroll", browser))
+            for template in templates
+            for direction, word in zip(("up", "down"), directions)
+        }
         self.deck_phrases = mapping({
             "cancel": p.DECK_CANCEL, "previous": p.DECK_PREVIOUS, "open_deck": p.DECK_OPEN,
             "more": p.DECK_MORE, "confirm": p.DECK_CONFIRM,
@@ -567,9 +576,20 @@ class Grammar:
     def match_undo(self, words):
         if words in self.undo_phrases:
             return "undo", {}
-        if self.english and re.fullmatch(
-            r"undo(?: (?:that|it|(?:my |the )?(?:last |previous )?(?:action|answer|rating|grade|review|card)))?",
+        if not self.english:
+            return None
+        # Keep the entire request anchored. A mention of undo alone is insufficient.
+        request = re.sub(
+            r"^(?:(?:no )?(?:please )?(?:i (?:m|am) )+saying (?:to you )?(?:that )?)?"
+            r"(?:i want you to |i d like you to |can you |could you |would you )?(?:please )?",
+            "",
             words,
+        )
+        if re.fullmatch(
+            r"undo(?: (?:that|it|what i (?:just|previously) said|"
+            r"(?:my |the )?(?:last |previous )?(?:action|answer|rating|grade|review|card)))?"
+            r"|(?:(?:go back|take me back|return) to (?:the )?(?:previous|last)|previous) (?:flash ?card|card)",
+            request,
         ):
             return "undo", {}
         return None
