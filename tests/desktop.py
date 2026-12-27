@@ -1562,7 +1562,7 @@ def check_finder(addon):
 
 
 def check_voice_capture(addon):
-    """Open from wake mode with a packaged but silent Apple input available."""
+    """Exercise the microphone callback, short commands and stalled-device recovery."""
     from unittest.mock import patch
     from aqt.qt import Qt
     from betteranki.voice import audio as module
@@ -1594,7 +1594,7 @@ def check_voice_capture(addon):
             device.readAll.return_value = raw
             ready()
 
-        # Ordinary speech below the playback threshold still reaches the model.
+        # Even a quiet word immediately after a matching reply must reach the command parser.
         quiet = b"\x00\x02" * 4800
         silence = bytes(36000)
         feed(quiet + silence)
@@ -1602,25 +1602,18 @@ def check_voice_capture(addon):
         answer.assert_called_once_with("What is the capital of Italy?")
         job.reset_mock()
         answer.reset_mock()
-        audio.spoken = "The capital is Rome."
-        with patch.object(audio, "speaking", return_value=True):
-            feed(quiet)
-        feed(quiet)
-        job.assert_not_called()
-        audio.last_sound -= 1
-        feed(silence)
-        job.assert_not_called()
-        with patch.object(audio, "speaking", return_value=True):
-            feed(b"\x00\x08" * 4800)
-        feed(silence)
-        job.call_args.args[1]("The capital is Rome.")
-        answer.assert_not_called()
-        assert not module.remove_echo("The capital is roam.", audio.spoken)
-        assert module.remove_echo("The capital is Rome. Why?", audio.spoken) == "Why?"
-        audio.last_sound -= 1
-        feed(quiet + silence)
-        job.call_args.args[1]("And what about France?")
-        answer.assert_called_once_with("And what about France?")
+        voice.respond("Show, good, easy.")
+        with patch.object(voice, "execute") as execute:
+            for word, action, args in (
+                ("Show.", "show", {}), ("Good!", "rate", {"rating": "good"}), ("Easy", "rate", {"rating": "easy"})
+            ):
+                feed(quiet[:2560] + silence)
+                job.assert_called_once()
+                job.call_args.args[1](word)
+                execute.assert_called_once_with(action, args, word)
+                job.reset_mock()
+                execute.reset_mock()
+            answer.assert_not_called()
 
         # A stalled stream gets one fallback, then a visible error, never a loop.
         assert audio.watchdog.isActive()
@@ -1637,8 +1630,48 @@ def check_voice_capture(addon):
         assert audio.device is device and audio.watchdog.isActive()
         voice.close()
         assert not audio.watchdog.isActive()
-        audio.spoken = ""
-    print("Voice microphone, echo and recovery checks passed")
+    print("Voice microphone, quick commands and recovery checks passed")
+
+
+def check_quick_voice_review(addon, directory):
+    """Run short WAVs through the packaged recognizer and real review actions."""
+    import wave
+    from unittest.mock import patch
+
+    voice = addon.voice
+    addon.study(str(mw.col.decks.by_name("Knowledge Base")["id"]), lambda: None)
+    pump(2000)
+    assert mw.state == "review"
+    voice.config.update(enabled=True, controller="Ollama", speech="Local", language="en-US")
+    voice.store.profile("controller")["model"] = "test"
+    voice.store.profile("speech")["model"] = "mac"
+    with patch.object(voice.audio, "start"), patch.object(voice, "answer") as fallback:
+        voice.open()
+        for rating in ("good", "easy", "hard", "again"):
+            assert mw.reviewer.state == "question"
+            card_id = mw.reviewer.card.id
+            for word in ("show", rating):
+                with wave.open(str(Path(directory) / (word + ".wav"))) as clip:
+                    assert clip.getparams()[:3] == (1, 2, 16000)
+                    pcm = clip.readframes(clip.getnframes())
+                voice.audio.capture(pcm + bytes(16000))
+                assert voice.processing, word
+                for _ in range(250):
+                    pump(40)
+                    if not voice.processing and not voice.pending:
+                        break
+                fallback.assert_not_called()
+                entry = voice.panel.calls.entries[0]
+                assert entry["status"] == "done", entry
+                if word == "show":
+                    assert entry["tool"] == "show" and mw.reviewer.state == "answer", entry
+                    assert mw.reviewer.card.id == card_id
+                else:
+                    assert entry["tool"] == "rate" and entry["detail"].lower() == rating, entry
+                    assert voice.last_grade[1] == card_id
+                    pump(450)
+        voice.close()
+    print("Recorded quick commands passed for Show, Good, Easy, Hard and Again")
 
 
 def check_voice_pages(addon):
@@ -1651,7 +1684,7 @@ def check_voice_pages(addon):
     panel = voice.panel
     audio = voice.audio
     voice.config.update(enabled=True, controller="Ollama", speech="Local", language="en-US",
-                        timeout=0, replies=False, feedback=False, wake=False)
+                        timeout=0, wake=False)
     voice.store.profile("controller")["model"] = "test"
     voice.store.profile("speech")["model"] = "mac"
     with wave.open(os.environ["BA_VOICE_AUDIO"]) as clip:
@@ -1761,7 +1794,7 @@ def check_voice_pages(addon):
             assert panel.calls.entries[0]["status"] == "failed"
         else:
             assert mw.reviewer.state == "answer"
-    with patch.object(audio, "start"), patch.object(audio, "say"):
+    with patch.object(audio, "start"):
         for design in os.getenv("BA_PAGE_THEMES", "swiss still native").split():
             addon.conf.update(design=design, showPet=True, petPages="all", pet="cat")
             addon.appearance()
@@ -3609,15 +3642,61 @@ def check_voice_downloads(addon):
     print("Concurrent model downloads and Stop passed")
 
 
+def check_voice_budgets(addon):
+    from unittest.mock import patch
+
+    voice = addon.voice
+    addon.conf.update(design="swiss", theme="dark")
+    addon.appearance()
+    pump(350)
+    with patch.object(voice.runtime, "available", return_value=True):
+        click(".brand")
+        click("[data-category=Voice]")
+        click("[data-vchoice=controller][data-value=Local]")
+        assert js("document.querySelector('.vThinking .vDropBtn').disabled")
+        assert js("getComputedStyle(document.querySelector('.vGroup + .vGroup')).marginTop") == "16px"
+        click('[data-vpick][data-id=q4]')
+        js("document.querySelector('.vThinking').scrollIntoView({block:'center'})")
+        pump(200)
+        click(".vThinking .vDropBtn")
+        assert js("!!document.querySelector('.vThinking .dropmenu:popover-open')")
+        click('.vThinking [data-value="512"]')
+        assert voice.store.thinking_budget()["value"] == "512"
+        click('[data-vpick][data-id=lfm]')
+        assert js("document.querySelector('.vThinking .vDropBtn').disabled")
+        click('[data-vpick][data-id=q4]')
+        assert js("document.querySelector('.vThinking .vDropBtn span').textContent") == "512 tokens"
+        shot("voice-local-budget")
+    model = "deepseek/deepseek-v4.1-flash-1017"
+    data = {"data": [{"id": model, "reasoning": {"supported_efforts": ["max", "high", "low", "none"], "mandatory": False}}]}
+    with patch("betteranki.voice.providers.request", return_value=data):
+        click("[data-vchoice=controller][data-value=OpenRouter]")
+        js("document.getElementById('v-controller/OpenRouter/key').value='test-key'")
+        click('[data-vsave="controller/OpenRouter/key"]', wait=500)
+        click(".vDropList button")
+        js("document.querySelector('#preferences .settings').scrollTop = 0")
+        pump(200)
+        click(".vThinking .vDropBtn")
+        assert js("Array.from(document.querySelectorAll('.vThinking .dropmenu:popover-open button'), b => b.dataset.value)") == [
+            "", "none", "low", "high", "max"
+        ]
+        shot("voice-online-budget-menu")
+        click(".vThinking [data-value=low]")
+        assert voice.store.thinking_budget()["value"] == "low"
+        shot("voice-online-budget")
+        data["data"] = [{"id": model, "supported_parameters": ["tools"]}]
+        click("[data-vrefresh=controller]", wait=500)
+        assert js("document.querySelector('.vThinking .vDropBtn').disabled")
+        assert voice.store.thinking_budget()["value"] == ""
+    print("Voice thinking budgets passed")
+
+
 def check_voice(addon):
     from unittest.mock import patch
     from urllib.parse import quote_plus
     from betteranki import lookup
-    from betteranki.voice.audio import remove_echo
 
     voice = addon.voice
-    assert not remove_echo("Show answer", "The command is show answer.")
-    assert remove_echo("item added. Stop, show answer.", "The last item added.") == "Stop, show answer."
     click(".brand")
     # Verify Voice sits directly under Study and above Shortcuts.
     assert js(
@@ -3851,26 +3930,10 @@ def check_voice(addon):
     pump(120)
     js("document.querySelector('[data-vchoice=controller][data-value=Local]').click()")
     pump(150)
-    # Check Speech tab: no Read questions/answers, custom dropdown + sample playback
-    click("[data-vtab=Speech]")
-    pump(200)
-    assert not js("document.querySelector('.vRoot').textContent.includes('Read questions')")
-    assert not js("document.querySelector('.vRoot').textContent.includes('Read answers')")
-    click('[data-drop="voice:speaker"]')
-    pump(150)
-    assert js("document.querySelectorAll('.dropmenu:not([hidden]) button').length") >= 1
-    assert js("""(() => {
-        const picker = document.querySelector('[data-drop="voice:speaker"]');
-        const selected = getComputedStyle(picker.nextElementSibling.querySelector('.selected'));
-        return picker.offsetWidth <= 300 && selected.borderTopLeftRadius !== "0px" &&
-            selected.borderTopLeftRadius === selected.borderTopRightRadius &&
-            document.querySelector('label[for="v-replies"]').textContent === "Read AI replies";
-    })()""")
-    shot("voice-speech")
-    with patch.object(voice.audio, "preview_voice") as prev_voice:
-        js("document.querySelector('.dropmenu:not([hidden]) button').click()")
-        pump(200)
-        prev_voice.assert_called_once()
+    assert js("Array.from(document.querySelectorAll('[data-vtab]'), el => el.dataset.vtab)") == [
+        "Models", "Behavior", "Tools", "History"
+    ]
+    assert not {"speaker", "replies", "feedback"}.intersection(voice.public()["options"])
     # Check Behavior tab: Default Ask AI buttons, expandable wake phrase, compact choices
     click("[data-vtab=Behavior]")
     pump(200)
@@ -3954,7 +4017,7 @@ def check_voice(addon):
     shot("voice-tools")
     click("[data-vtab=History]")
     click("[data-close-settings]")
-    voice.config.update(enabled=True, controller="Ollama", speech="Local", replies=False)
+    voice.config.update(enabled=True, controller="Ollama", speech="Local")
     voice.store.profile("controller")["model"] = "test"
     voice.store.profile("speech")["model"] = "base"
 
@@ -3969,7 +4032,6 @@ def check_voice(addon):
     with (
         patch.object(voice.runtime, "available", return_value=True),
         patch.object(voice.audio, "start"),
-        patch.object(voice.audio, "say"),
     ):
         from aqt.qt import QEvent, QKeyEvent, Qt
 
@@ -3991,10 +4053,16 @@ def check_voice(addon):
         progress(False)
         pump(50)
         assert voice.panel.state.text() == "Transcribing…"
+        panel = voice.panel
+        spinner_size = panel.indicator.size()
+        text_left = panel.toggle.x() + panel.toggle_label.x()
+        assert panel.indicator.spinning and panel.header.x() + panel.state.x() == text_left
         voice.interrupt()
         progress(True)
         pump(50)
         assert voice.panel.state.text() == "Listening"
+        assert not panel.indicator.spinning and panel.indicator.size() == spinner_size
+        assert panel.header.x() + panel.state.x() == text_left
         # Verify voice panel stays raised above non-study pages (Decks) and shows study-only errors.
         assert mw.state == "deckBrowser"
         assert voice.panel.isVisible()
@@ -4055,7 +4123,7 @@ def check_voice(addon):
         voice.panel.toggle.click()
         pump(260)
         action("stats")
-        from betteranki.voice.panel import ReplyView, spoken_text
+        from betteranki.voice.panel import ReplyView
         from betteranki.voice import study_stats
         # The temporary profile has 18 new cards and no reviews. Check that the
         # tool reports the same current totals and forecast horizon as Stats.
@@ -4096,8 +4164,8 @@ def check_voice(addon):
             pump(300)
             view = voice.panel.trace.scroll.findChildren(ReplyView)[-1]
             assert any(isinstance(frame, QTextTable) for frame in view.document().rootFrame().childFrames())
-            assert "if n < 20" in view.toPlainText() and "**" not in spoken_text(sample)
-            assert "Reviews 12" in spoken_text(sample)
+            assert "if n < 20" in view.toPlainText() and "**" not in view.toPlainText()
+            assert "Reviews" in view.toPlainText() and "12" in view.toPlainText()
             assert view.verticalScrollBar().maximum() == 0, (view.size(), view.document().size())
             voice.panel.resize_trace.click()
             pump(300)
@@ -4136,12 +4204,17 @@ def check_voice(addon):
             assert voice.store.history()[0]["cancelled"]
         with patch.object(voice, "work") as job, patch("betteranki.voice.providers.control") as controller:
             voice.command("Can you answer me?")
+            voice.tick()
+            pump(50)
+            assert panel.state.text() == "Thinking…" and panel.stop_reply.isVisible()
+            assert panel.stop_reply.x() == panel.state.x() + panel.state.sizeHint().width() + 8
             run, done, _ = job.call_args.args
             run()
             stream = controller.call_args.kwargs["progress"]
             stream("Yes, I can", "")
             pump(120)
             assert voice.thinking["preview"] == "Yes, I can"
+            assert panel.state.text() == "Replying…"
             assert voice.panel.stop_reply.isVisible()
             voice.panel.stop_reply.click()
             assert not voice.processing and voice.active
@@ -4149,21 +4222,20 @@ def check_voice(addon):
             done(("show", {}))
             assert voice.store.history()[0]["cancelled"]
         # A new spoken instruction must displace a streamed answer. No delayed
-        # completion from the old turn can speak or run its tool.
+        # completion from the old turn can display a reply or run its tool.
         with patch.object(voice, "work") as job, patch.object(voice.audio, "card_audio", return_value=False):
-            voice.audio.say.reset_mock()
             voice.command("Can you tell me a fact?")
             stale = job.call_args.args[1]
             voice.audio.capture(b"\x00\x08" * 4800)
             assert not voice.processing and voice.audio.loud
             stale(("reply", {"text": "Obsolete answer"}))
-            voice.audio.say.assert_not_called()
+            assert all(e.get("text") != "Obsolete answer" for e in voice.panel.trace.entries)
             voice.audio.capture(bytes(36000))
             assert voice.processing
             job.call_args.args[1]("How am I doing?")
             pump(350)
             assert not voice.pending and voice.panel.calls.entries[0]["tool"] == "stats"
-            voice.audio.say.assert_not_called()
+            assert all(e.get("text") != "Obsolete answer" for e in voice.panel.trace.entries)
         voice.store.permissions["update_settings"] = True
         addon.mcp.port = 0
         action("update_settings", name="mcpEnabled", value="true")
@@ -4182,7 +4254,7 @@ def check_voice(addon):
             try:
                 with patch.object(voice, "runtime", runtime):
                     voice.utterance(
-                        Path(os.environ["BA_VOICE_DECK_AUDIO"]).read_bytes(), "", voice.snapshot()
+                        Path(os.environ["BA_VOICE_DECK_AUDIO"]).read_bytes(), voice.snapshot()
                     )
                     for _ in range(1200):
                         pump(100)
@@ -4220,6 +4292,8 @@ def check_voice(addon):
         action("decks", query="Italian")
         assert len(voice.decks) == 1 and mw.state == "deckBrowser"
         action("decks", query="yes")
+        if addon.prefs()["showDeckOverview"]:
+            action("start")
         pump(1000)
         assert mw.state == "review"
         card = mw.reviewer.card
@@ -4310,12 +4384,12 @@ def check_voice(addon):
 
         verify_searches(False)
         voice.command("Easy")
-        voice.audio.say.assert_called_with("Unavailable — show the answer first.")
+        assert voice.panel.calls.entries[0]["detail"] == "Unavailable — show the answer first."
         assert voice.panel.calls.entries[0]["status"] == "failed" and mw.reviewer.state == "question"
         if clip := os.getenv("BA_VOICE_AUDIO"):
             voice.config.update(speech="Local", language="en-US")
             voice.store.profile("speech", "Local")["model"] = "mac"
-            voice.utterance(Path(clip).read_bytes(), "", voice.snapshot())
+            voice.utterance(Path(clip).read_bytes(), voice.snapshot())
             for _ in range(160):
                 pump(100)
                 if mw.reviewer.state == "answer" and not voice.pending:
@@ -4341,6 +4415,7 @@ def check_voice(addon):
         assert panel.calls.scroll.verticalScrollBar().maximum() > 0
         # Expand a tool in the drawer and verify parameters + error detail appear.
         from PyQt6.QtWidgets import QPushButton, QLabel
+        assert not any(b.text() == "×" for b in panel.calls.scroll.findChildren(QPushButton))
         failed_heads = [w for w in panel.calls.scroll.findChildren(QPushButton, "toolHeadFailed") if w.isVisible()]
         assert failed_heads
         failed_tool = failed_heads[0].parentWidget()
@@ -4441,7 +4516,9 @@ def check_voice(addon):
         voice.command("This was good")
         pump(800)
         assert voice.last_grade and mw.reviewer.card.id != card.id
-        action("undo")
+        voice.command("No, please, I'm I'm saying to you that I want you to undo what I previously said.")
+        pump(800)
+        assert voice.panel.calls.entries[0]["status"] == "done", voice.panel.calls.entries[0]
         assert mw.reviewer.card.id == card.id and mw.reviewer.state == "question"
         action("show")
         voice.store.permissions["update_settings"] = True
@@ -4483,7 +4560,7 @@ def check_voice(addon):
         assert not voice.active
         voice.open()
         with patch.object(voice, "work") as job:
-            voice.utterance(b"demo", "")
+            voice.utterance(b"demo")
             callback = job.call_args.args[1]
             voice.close()
             voice.open()
@@ -4493,6 +4570,9 @@ def check_voice(addon):
         pos = next(i for i, (_, name) in enumerate(voice.decks, 1) if name.endswith("Portuguese"))
         voice.command("number " + str(pos))
         pump(1250)
+        if addon.prefs()["showDeckOverview"]:
+            action("start")
+            pump(1250)
         assert mw.state == "review" and mw.col.decks.name(mw.reviewer.card.did).endswith("Portuguese")
         # Run card commands through the live reviewer and temporary collection.
         from aqt.sound import av_player
@@ -4502,10 +4582,10 @@ def check_voice(addon):
             replay.assert_called_once_with()
         with patch.object(av_player, "current_player") as player:
             with patch.object(voice, "work") as job:
-                voice.utterance(b"card audio", "", voice.snapshot(), playback=True)
+                voice.utterance(b"card audio", voice.snapshot(), playback=True)
                 job.call_args.args[1]("Bury this card")
                 assert not voice.pending and voice.panel.calls.entries[0]["tool"] == "replay_audio"
-                voice.utterance(b"interrupt", "", voice.snapshot(), playback=True)
+                voice.utterance(b"interrupt", voice.snapshot(), playback=True)
                 job.call_args.args[1]("Pause audio")
             player.toggle_pause.assert_called_once_with()
             assert voice.audio.paused
@@ -4564,11 +4644,7 @@ def check_voice(addon):
         voice.command("Undo my last answer")
         pump(400)
         assert voice.panel.calls.entries[0]["status"] == "failed" and step == mw.col.undo_status().last_step
-        previous = voice.store.history()
-        voice.panel.calls.remove(voice.panel.calls.entries[0])
-        assert previous == voice.store.history() and all(
-            row["kind"] == "tool" for row in voice.panel.calls.entries
-        )
+        assert all(row["kind"] == "tool" for row in voice.panel.calls.entries)
         voice.close()
         voice.config.update(wake=True, speech="OpenAI")
         voice.store.profile("speech").update(model="whisper-1", key="dummy")
@@ -4580,21 +4656,21 @@ def check_voice(addon):
         ):
             voice.open()
             with patch.object(voice, "work") as job:
-                voice.utterance(b"cancelled", "")
+                voice.utterance(b"cancelled")
                 voice.close()
                 job.call_args.args[0]()
                 cloud.assert_not_called()
-            voice.utterance(b"wake", "")
+            voice.utterance(b"wake")
             pump(400)
             assert not voice.active and not wake.called and not cloud.called
             voice.config.update(speech="Local")
             voice.store.profile("speech", "Local")["model"] = "base"
             assert voice.listening()
-            voice.utterance(b"wake", "")
+            voice.utterance(b"wake")
             pump(400)
             assert voice.active and wake.call_args.args[0] == "base" and not cloud.called
             voice.config.update(speech="OpenAI")
-            voice.utterance(b"command", "")
+            voice.utterance(b"command")
             pump(400)
             assert not voice.active and cloud.call_count == 1 and wake.call_count == 1
         voice.config.update(wake=False, speech="Local")
@@ -4686,8 +4762,48 @@ def check():
         assert mw.col.note_count() == 18
         print("Browse tags passed")
         return
+    if directory := os.getenv("BA_VOICE_QUICK_AUDIO"):
+        return check_quick_voice_review(addon, directory)
+    if os.getenv("BA_TEST_VOICE_BUDGETS"):
+        return check_voice_budgets(addon)
     if os.getenv("BA_TEST_VOICE_CAPTURE"):
         return check_voice_capture(addon)
+    if os.getenv("BA_TEST_VOICE_DECK"):
+        from unittest.mock import patch
+        voice = addon.voice
+        voice.config.update(enabled=True, controller="Ollama", speech="Local")
+        voice.store.profile("controller")["model"] = "test"
+        voice.store.profile("speech")["model"] = "base"
+        did = mw.col.decks.id("Knowledge Base::SWE")
+        with patch.object(voice.runtime, "available", return_value=True), patch.object(voice.audio, "start"):
+            for design in ("swiss", "still", "native"):
+                addon.conf.update(design=design, showDeckOverview=True)
+                addon.appearance()
+                pump(750)
+                voice.open()
+                voice.execute("decks", {"query": "Knowledge Base::SWE"}, "Go to my SWE deck")
+                assert voice.decks == [(did, "Knowledge Base::SWE")], voice.decks
+                voice.command("Yes.")
+                for _ in range(100):
+                    pump(50)
+                    if not voice.pending:
+                        break
+                pump(500)
+                assert voice.panel.calls.entries[0]["status"] == "done", voice.panel.calls.entries[0]
+                if design == "native":
+                    assert mw.state == "overview" and mw.col.decks.get_current_id() == did
+                    assert js("!!document.querySelector('#ba-native-overview-slot #study')", mw.web)
+                else:
+                    assert voice.current_page() == "Deck" and voice.dashboard_deck == did
+                    assert int(js("document.querySelector('.deckStudy [data-start]').dataset.start")) == did
+                voice.command("Start studying")
+                pump(1200)
+                assert mw.state == "review" and mw.col.decks.get_current_id() == did
+                voice.close()
+                addon.go("Decks")
+                pump(1000)
+                print("Voice deck passed", design)
+        return
     if os.getenv("BA_TEST_VOICE"):
         return check_voice(addon)
     if os.getenv("BA_TEST_REVEAL"):

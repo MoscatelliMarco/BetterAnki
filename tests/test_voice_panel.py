@@ -1,0 +1,138 @@
+"""Offscreen checks for the voice panel using Anki's PyQt6 environment."""
+
+import importlib.util
+import os
+from pathlib import Path
+import unittest
+
+
+@unittest.skipUnless(importlib.util.find_spec("PyQt6"), "requires PyQt6")
+class VoicePanelTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        path = Path(__file__).resolve().parents[1] / "betteranki/voice/panel.py"
+        spec = importlib.util.spec_from_file_location("voice_panel", path)
+        cls.ui = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.ui)
+        cls.app = cls.ui.QApplication.instance() or cls.ui.QApplication([])
+
+    def setUp(self):
+        self.host = self.ui.QWidget()
+        self.host.resize(900, 850)
+        self.host.show()
+        self.addCleanup(self.host.close)
+        self.answers = []
+        self.reduced = False
+        self.panel = self.ui.Panel(self.host, self.host.close, self.answers.append, None, lambda: self.reduced)
+        self.panel.theme("swiss", False, "#2266ab")
+        self.panel.update_text("Listening")
+        self.app.processEvents()
+
+    def test_slide_and_deck_rows(self):
+        panel = self.panel
+        name = "Very long parent " * 8 + "::" + "Long deck title " * 8
+        start = panel.geometry()
+        panel.choices([(1, name), (2, "Other")])
+        panel.slide.setCurrentTime(60)
+        middle = panel.geometry()
+        panel.update_text("Listening")
+        self.assertEqual(panel.slide.currentTime(), 60)
+        panel.slide.setCurrentTime(panel.slide.duration())
+        self.app.processEvents()
+        self.assertLess(start.height(), middle.height())
+        self.assertLess(middle.height(), panel.height())
+        for rect in (middle, panel.geometry()):
+            self.assertEqual((rect.width(), rect.bottom()), (start.width(), start.bottom()))
+        row = panel.choice_buttons[1]
+        self.assertFalse(row.toolTip())
+        self.assertIn(name, row.accessibleName())
+        self.assertEqual(row.layout().contentsMargins().left(), 10)
+        labels = row.findChildren(self.ui.ElidedLabel)
+        self.assertEqual(len(labels), 2)
+        for width in (panel.MIN_WIDTH, panel.MAX_WIDTH):
+            panel.custom_width = width
+            panel.refresh(animate=False)
+            self.app.processEvents()
+            for label in labels:
+                self.assertFalse(label.wordWrap())
+                self.assertLess(label.width(), label.fontMetrics().horizontalAdvance(label.text()))
+                self.assertLess(label.width(), panel.width())
+            self.assertEqual(panel.scroll.horizontalScrollBar().maximum(), 0)
+        row.click()
+        self.assertEqual(self.answers, ["1"])
+        self.reduced = True
+        panel.choices([(1, name)])
+        self.assertEqual(panel.slide.state(), panel.slide.State.Stopped)
+        for control in panel.choice_buttons.values():
+            self.assertFalse(control.toolTip())
+        panel.choices([])
+        self.assertTrue(panel.scroll.isHidden())
+
+    def test_live_transcript_geometry(self):
+        panel = self.panel
+        self.reduced = True
+        for width in (panel.MIN_WIDTH, panel.DEFAULT_WIDTH, panel.MAX_WIDTH):
+            panel.reset()
+            panel.custom_width = width
+            panel.update_text("Transcribing…", "One")
+            initial = panel.geometry()
+            panel.update_text("Transcribing…", "An extended partial transcript " * 8)
+            self.assertEqual(panel.geometry(), initial)
+            for i in range(8):
+                panel.add_trace({"kind": "user", "text": str(i)}, place=False)
+            panel.update_text("Listening")
+            full = panel.geometry()
+            for text in ("One", "A longer partial transcript " * 8, "Short", ""):
+                panel.update_text("Transcribing…" if text else "Listening", text)
+                self.app.processEvents()
+                self.assertEqual(panel.geometry(), full)
+                bar = panel.trace.scroll.verticalScrollBar()
+                self.assertEqual(bar.value(), bar.maximum())
+
+    def test_bubble_stays_put_during_streaming(self):
+        panel = self.panel
+        self.reduced = True
+        panel.add_trace({"kind": "user", "text": "Open the science deck"})
+        turn = {"kind": "thinking", "text": "Thinking"}
+        panel.add_trace(turn)
+        panel.update_text("Replying…")
+        scroll = panel.trace.scroll
+        positions, scrollbar_states = set(), set()
+        for length in (1, 50, 1, 50):
+            turn["preview"] = "A simple sentence. " * length
+            panel.trace.render()
+            for _ in range(3):
+                label = scroll.findChild(self.ui.QLabel, "userText")
+                positions.add(label.mapTo(panel, self.ui.QPoint()).x())
+                self.app.processEvents()
+            scrollbar_states.add(scroll.verticalScrollBar().isVisible())
+        self.assertEqual(scrollbar_states, {False, True})
+        self.assertEqual(len(positions), 1, positions)
+
+    def test_stop_matches_close_hover(self):
+        from PyQt6.QtTest import QTest
+
+        panel = self.panel
+        panel.update_text("Thinking…")
+        stop = panel.stop_reply
+        close = next(b for b in panel.header.findChildren(self.ui.QPushButton) if b.text() == "×")
+        self.assertEqual(stop.size(), close.size())
+        self.assertFalse(stop.text())
+        self.assertFalse(stop.icon().isNull())
+
+        def background(target, button):
+            QTest.mouseMove(self.host.windowHandle(), target.mapTo(self.host, target.rect().center()))
+            self.app.processEvents()
+            image = panel.grab().toImage()
+            point = button.mapTo(panel, self.ui.QPoint(4, 10))
+            return image.pixelColor(point * image.devicePixelRatio())
+
+        for design in ("swiss", "still", "native"):
+            for dark in (True, False):
+                panel.theme(design, dark, "#2266ab")
+                self.app.processEvents()
+                normal = background(panel.state, stop)
+                hovered = background(stop, stop)
+                self.assertNotEqual(normal, hovered)
+                self.assertEqual(hovered, background(close, close))

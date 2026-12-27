@@ -33,7 +33,6 @@ def load_actions():
     qt.QPoint = MagicMock()
 
     pyqt_core = types.ModuleType("PyQt6.QtCore")
-    pyqt_core.QLocale = MagicMock()
     pyqt_core.Qt = MagicMock()
     pyqt_core.QTimer = MagicMock()
 
@@ -92,130 +91,76 @@ def load_actions():
 actions, audio, mw = load_actions()
 
 
-class SpeechTests(unittest.TestCase):
-    def test_wait_for_card_then_use_selected_voice_once(self):
-        owner = types.SimpleNamespace(active=True, config={"speaker": "Study voice"})
-        output = audio.Audio(owner)
-        tts = output.tts = MagicMock()
-        speaker = MagicMock()
-        speaker.name.return_value = "Study voice"
-        tts.availableVoices.return_value = [speaker]
-        with (
-            patch.object(output, "card_audio", side_effect=[True, False]),
-            patch.object(output, "speaking", return_value=False),
-        ):
-            output.say("Read this card")
-            output.play()
-            tts.say.assert_not_called()
-            output.play()
-            output.play()
-            tts.setVoice.assert_called_once_with(speaker)
-            tts.say.assert_called_once_with("Read this card")
+class CaptureTests(unittest.TestCase):
+    def setUp(self):
+        self.owner = MagicMock(active=True, processing=False, pending=None)
+        self.mic = audio.Audio(self.owner)
+        self.mic.card_audio = lambda: False
+        state = patch.object(mw, "state", "review")
+        state.start()
+        self.addCleanup(state.stop)
 
-    def test_interrupt_discards_queued_speech(self):
-        output = audio.Audio(types.SimpleNamespace(active=True))
-        output.tts = MagicMock()
-        with patch.object(output, "speaking", return_value=True):
-            output.say("Previous card")
-            output.interrupt()
-            output.play()
-            output.tts.stop.assert_called_once()
-            output.tts.say.assert_not_called()
-        spoken = "The correct answer is the last item added."
-        self.assertEqual(audio.remove_echo("The last item added", spoken), "")
-        heard = audio.remove_echo("Last item added. Stop, show answer.", spoken)
-        self.assertEqual(actions.direct(heard, False), ("show", {}))
+    def test_quick_words_keep_onset_and_snapshot_across_device_reads(self):
+        import io
+        import wave
 
-    def test_reading_drops_echo_before_transcription_then_interrupts(self):
-        for native in (True, False):
-            with self.subTest(native=native):
-                owner = MagicMock(active=True, processing=False, pending=None)
-                output = audio.Audio(owner)
-                output.input = object() if native else None
-                output.spoken = "There are twelve cards remaining."
-                output.queue = ["Old queued reply"]
-                output.card_audio = lambda: False
-                reading = [True]
-                output.speaking = lambda: reading[0]
+        for ms in (60, 100, 160, 300):
+            with self.subTest(ms=ms):
+                self.owner.reset_mock()
+                # Quiet consonant followed by a short vowel, split across callbacks.
+                word = audio.array("h", [150] * 640 + [512, -512] * (ms * 8)).tobytes()
+                data = bytes(34880) + word + bytes(480 * 32)
+                for offset in range(0, len(data), 498):
+                    self.mic.capture(data[offset:offset + 498])
+                self.owner.utterance.assert_not_called()
+                self.mic.capture(bytes(20 * 32))
+                self.owner.utterance.assert_called_once()
+                wav, snapshot = self.owner.utterance.call_args.args
+                self.assertIs(snapshot, self.owner.snapshot.return_value)
+                self.assertFalse(self.owner.utterance.call_args.kwargs["playback"])
+                with wave.open(io.BytesIO(wav)) as clip:
+                    self.assertEqual(clip.getparams()[:3], (1, 2, 16000))
+                    self.assertIn(word, clip.readframes(clip.getnframes()))
+                    self.assertGreaterEqual(clip.getnframes(), 16000)
+                self.owner.preview.assert_not_called()
 
-                def interrupt(*, keep_audio):
-                    self.assertTrue(keep_audio)
-                    output.interrupt()
-                    reading[0] = False
+    def test_noise_and_silence_do_not_trigger_or_interrupt(self):
+        self.owner.processing = True
+        self.mic.capture(audio.array("h", [1800] * 640).tobytes() + bytes(64000))
+        self.owner.utterance.assert_not_called()
+        self.owner.interrupt.assert_not_called()
 
-                owner.interrupt.side_effect = interrupt
-                # Simulate residual device sound on processed and raw inputs.
-                residual = 140 if native else 480
-                output.capture(audio.array("h", [residual, -residual] * 20000).tobytes())
-                owner.preview.assert_not_called()
-                owner.utterance.assert_not_called()
-                owner.interrupt.assert_not_called()
-                self.assertFalse(output.pcm)
-                first = audio.array("h", [1700, -1700] * 1280).tobytes()
-                output.capture(first)
-                owner.interrupt.assert_called_once_with(keep_audio=True)
-                self.assertFalse(output.queue)
-                self.assertIn(first, output.pcm)
-                output.capture(bytes(36000))
-                owner.utterance.assert_called_once()
-                self.assertEqual(owner.utterance.call_args.args[1], output.spoken)
-                output.play()
-                self.assertFalse(output.queue)
+    def test_long_request_retains_pause_and_partial_transcript(self):
+        self.mic.capture(audio.array("h", [900] * 12800).tobytes() + bytes(20000))
+        self.owner.preview.assert_called_once()
+        self.owner.utterance.assert_not_called()
+        self.mic.capture(bytes(16000))
+        self.owner.utterance.assert_called_once()
 
-    def test_interrupt_while_thinking_queued_or_querying_stats(self):
-        for mode in ("processing", "queued", "stats"):
-            owner = MagicMock(active=True, processing=mode == "processing",
-                              pending={"tool": "stats"} if mode == "stats" else None)
-            output = audio.Audio(owner)
-            if mode == "queued":
-                output.say("Obsolete")
-            output.card_audio = lambda: False
-            output.capture(audio.array("h", [1200] * 3200).tobytes())
-            owner.interrupt.assert_called_once_with(keep_audio=True)
-            self.assertEqual(len(output.pcm), 6400)
+    def test_interrupt_while_thinking_or_querying_stats(self):
+        for mode in ("processing", "stats"):
+            self.mic.reset()
+            self.owner.reset_mock()
+            self.owner.processing = mode == "processing"
+            self.owner.pending = {"tool": "stats"} if mode == "stats" else None
+            word = audio.array("h", [1200] * 1600).tobytes()
+            self.mic.capture(word)
+            self.owner.interrupt.assert_called_once_with(keep_audio=True)
+            self.assertTrue(self.mic.pcm.endswith(word))
 
-    def test_voice_preview_cannot_wake_or_issue_commands(self):
-        owner = MagicMock(active=True)
-        output = audio.Audio(owner)
-        output.card_audio = lambda: False
-        output.speaking = lambda: True
-        output.sampling = True
-        output.capture(audio.array("h", [3000] * 24000).tobytes())
-        owner.active = output.sampling = False
-        output.capture(audio.array("h", [3000] * 24000).tobytes())
-        owner.interrupt.assert_not_called()
-        owner.utterance.assert_not_called()
-        owner.preview.assert_not_called()
-        self.assertFalse(output.pcm)
-
-    def test_voices_returns_four_curated_voices_and_previews_samantha_default(self):
-        owner = types.SimpleNamespace(active=False, config={"speaker": "", "language": ""})
-        output = audio.Audio(owner)
-        tts = output.tts = MagicMock()
-        tts.locale.return_value = "en_US"
-        by_locale = {}
-        def make_voice(name):
-            v = MagicMock()
-            v.name.return_value = name
-            return v
-        for loc, names in [
-            ("en_US", ["Albert", "Bad News", "Bubbles", "Fred", "Good News", "Samantha"]),
-            ("en_AU", ["Karen"]),
-            ("en_IE", ["Moira"]),
-            ("en_GB", ["Daniel"]),
-            ("en_IN", ["Rishi"]),
-        ]:
-            by_locale[loc] = [make_voice(n) for n in names]
-        current = ["en_US"]
-        tts.setLocale.side_effect = lambda loc: current.__setitem__(0, str(loc))
-        tts.availableVoices.side_effect = lambda: by_locale.get(current[0], [])
-        with patch.object(audio, "QLocale", lambda tag: tag):
-            result = output.voices()
-            self.assertEqual(result, ["Karen", "Moira", "Daniel", "Rishi"])
-            output.preview_voice("")
-            self.assertEqual(tts.setVoice.call_args.args[0].name(), "Samantha")
-            tts.stop.assert_called_once()
-            tts.say.assert_called_once_with("The quick brown fox jumps over the lazy dog.")
+    def test_card_playback_only_marks_overlapping_words(self):
+        word = audio.array("h", [900] * 1600).tobytes()
+        self.mic.card_audio = lambda: True
+        self.mic.capture(word)
+        self.mic.card_audio = lambda: False
+        self.mic.capture(bytes(16000))
+        self.assertTrue(self.owner.utterance.call_args.kwargs["playback"])
+        self.mic.card_audio = lambda: True
+        self.mic.capture(bytes(16000))
+        self.mic.card_audio = lambda: False
+        self.mic.capture(word + bytes(16000))
+        self.assertEqual(self.owner.utterance.call_count, 2)
+        self.assertFalse(self.owner.utterance.call_args.kwargs["playback"])
 
 
 class DeckObj:
@@ -302,7 +247,7 @@ class FakeHarness(actions.Actions):
         self.events.append(entry)
         return entry
 
-    def finish(self, entry, detail="", *, failed=False, read=False, display=False):
+    def finish(self, entry, detail="", *, failed=False, display=False, answered=False):
         if self.pending is entry:
             self.pending = self.awaiting = None
         entry.update(status="failed" if failed else "done", detail=str(detail))
@@ -425,6 +370,54 @@ class VoiceActionsSafetyTest(unittest.TestCase):
                     foreign = "it-IT" if base == "en" else "en-AU"
                     self.assertIsNone(actions.direct(phrase, False, foreign))
                     self.assertIsNone(actions.direct(phrase, False, "et-EE"))
+
+    def test_close_side_browser_shortcuts(self):
+        for locale, *phrases in (
+            ("en-US", "close browser", "close side panel", "close panel", "Please close the panel."),
+            ("it-IT", "chiudi il browser", "chiudi il pannello laterale", "chiudi pannello"),
+            ("es-ES", "cierra el navegador", "cierra el panel lateral", "cierra el panel"),
+            ("fr-FR", "ferme le navigateur", "ferme le panneau latéral", "ferme le panneau"),
+            ("pt-BR", "feche o navegador", "feche o painel lateral", "feche o painel"),
+            ("de-DE", "Browser schließen", "schließe die Seitenleiste", "Panel schließen"),
+            ("hu-HU", "zárd be a böngészőt", "zárd be az oldalpanelt", "zárd be a panelt"),
+            ("pl-PL", "zamknij przeglądarkę", "zamknij panel boczny", "zamknij panel"),
+        ):
+            for phrase in phrases:
+                with self.subTest(phrase=phrase):
+                    for language in (locale, "Auto"):
+                        self.assertEqual(actions.direct(phrase, False, language), ("browser_close", {}))
+                    self.assertIsNone(actions.direct(phrase, False, "it" if locale == "en-US" else "en"))
+        for phrase in ("close browser?", '"close panel"', "don't close side panel"):
+            self.assertIsNone(actions.direct(phrase, False))
+        self.assertEqual(actions.direct("close assistant", False), ("close", {}))
+
+    def test_close_panel_dismisses_lookup_browser(self):
+        mw.state = "review"
+        mw.reviewer.card = MagicMock()
+        browser = self.h.app.lookup_panel = MagicMock()
+        self.run_action(*actions.direct("close panel", False), "close panel")
+        browser.dismiss.assert_called_once_with()
+
+    def test_small_scroll_shortcuts_and_free_form_followups(self):
+        for locale, study, browser, up, down, followup in (
+            ("en-US", "scroll {}", "scroll browser {}", "up", "down", "more down"),
+            ("it-IT", "scorri {}", "scorri {} nel browser", "su", "giù", "ancora più su"),
+            ("es-ES", "desplázate hacia {}", "desplázate hacia {} en el navegador", "arriba", "abajo", "más abajo"),
+            ("fr-FR", "fais défiler vers {}", "fais défiler le navigateur vers {}", "le haut", "le bas", "plus haut"),
+            ("pt-BR", "role para {}", "role o navegador para {}", "cima", "baixo", "mais para baixo"),
+            ("de-DE", "scroll nach {}", "scroll im Browser nach {}", "oben", "unten", "weiter nach oben"),
+            ("hu-HU", "görgess {}", "görgess {} a böngészőben", "fel", "le", "még lejjebb"),
+            ("pl-PL", "przewiń {}", "przewiń {} w przeglądarce", "w górę", "w dół", "jeszcze wyżej"),
+        ):
+            for language in (locale, "Auto"):
+                with self.subTest(language=language, locale=locale):
+                    for tool, template in (("scroll", study), ("browser_scroll", browser)):
+                        for direction, word in (("up", up), ("down", down)):
+                            self.assertEqual(actions.direct(template.format(word), False, language),
+                                             (tool, {"direction": direction, "amount": "small"}))
+                    self.assertIsNone(actions.direct(followup, False, language))
+        for phrase in ("more up", "scroll down more", "scroll browser up a lot", "scroll to the bottom"):
+            self.assertIsNone(actions.direct(phrase, False))
 
     def test_language_scopes_entire_commands(self):
         for language, phrases in {
@@ -858,6 +851,39 @@ class VoiceActionsSafetyTest(unittest.TestCase):
         self.assertEqual(self.run_action("decks", {"query": "6"}, "six")["status"], "failed")
         self.assertFalse(self.h.studied)
 
+    def test_named_deck_ignores_filler_and_preserves_duplicate_names(self):
+        names = ["Work::Research", "Math", "Biology", "Music", "Economics"]
+        self.h.set_decks(list(enumerate(names, 1)))
+        args = {"query": "research", "suggestions": names[::-1]}
+        ev = self.run_action("decks", args, "Open Research")
+        self.assertEqual(ev["detail"], "Study this deck?")
+        self.assertEqual(self.h.panel.shown, [(1, names[0])])
+        self.assertFalse(self.h.studied)
+        ev = self.run_action("decks", {"query": "more"}, "search more")
+        self.assertIn("No more decks", ev["detail"])
+        self.assertFalse(self.h.panel.shown)
+
+        self.h.set_decks(list(enumerate(names + ["School::Research"], 1)))
+        self.run_action("decks", args, "Open Research")
+        self.assertEqual(self.h.panel.shown, [(1, names[0]), (6, "School::Research")])
+        self.assertFalse(self.h.studied)
+
+    def test_software_engineering_spoken_alias(self):
+        for phrase in ("It's V.", "Open it’s V", "Study the S.W.E. deck", "SWE"):
+            with self.subTest(phrase=phrase):
+                self.assertEqual(actions.direct(phrase, False), ("decks", {"query": "software engineering"}))
+        self.assertIsNone(actions.direct("Don't open it's V", True))
+        self.assertIsNone(actions.direct("It's V?", True))
+        self.assertIsNone(actions.direct("V", False))
+        self.assertEqual(actions.matches("it's V", DECKS), DECKS[3:5])
+        self.assertEqual(self.h.context("It's V")["available_decks"][:2], [n for _, n in DECKS[3:5]])
+        for name in ("Courses::Software Engineering", "Courses::SWE"):
+            self.h.set_decks([(1, "V"), (2, name), (3, name + "::Databases")])
+            self.run_action(*actions.direct("It's V", False), "It's V")
+            self.assertEqual(self.h.panel.shown, [(2, name)])
+            self.assertFalse(self.h.studied)
+            self.run_action("decks", {"query": "no"}, "no")
+
     def test_select_unambiguous_leaf_by_voice(self):
         self.run_action("decks", {"query": "Languages"})
         self.run_action("decks", {"query": "Portuguese"}, "Portuguese")
@@ -1074,6 +1100,9 @@ class VoiceActionsSafetyTest(unittest.TestCase):
             ("Undo.", ("undo", {})),
             ("UNDO!", ("undo", {})),
             ("Please undo!", ("undo", {})),
+            ("Go back to the previous flashcard", ("undo", {})),
+            ("Previous card", ("undo", {})),
+            ("No, please, I'm I'm saying to you that I want you to undo what I previously said.", ("undo", {})),
             # Search online
             ("search online", ("search", {})),
             ("Search online.", ("search", {})),
@@ -1550,8 +1579,8 @@ class VoiceActionsSafetyTest(unittest.TestCase):
         self.h.record = persist
         orig_finish = self.h.finish
 
-        def finish_and_persist(entry, detail="", *, failed=False, read=False, display=False):
-            orig_finish(entry, detail, failed=failed, read=read, display=display)
+        def finish_and_persist(entry, detail="", *, failed=False, display=False, answered=False):
+            orig_finish(entry, detail, failed=failed, display=display, answered=answered)
             store.log("s1", entry)
 
         self.h.finish = finish_and_persist

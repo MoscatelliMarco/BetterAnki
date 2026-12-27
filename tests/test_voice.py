@@ -18,6 +18,101 @@ from voice import providers as api, runtime, store, study_stats  # noqa: E402
 
 
 class Providers(unittest.TestCase):
+    def test_budget_discovery_and_persistence(self):
+        rows = [
+            {"id": "vendor/chat", "supported_parameters": ["tools"]},
+            {"id": "vendor/reasoner", "reasoning": {"supported_efforts": ["high", "low"], "mandatory": True}},
+            {"id": "vendor/tokens", "reasoning": {"supports_max_tokens": True}},
+        ]
+        with tempfile.TemporaryDirectory() as folder, patch.object(api, "request", return_value={"data": rows}):
+            s = store.Store(folder)
+            s.change("controller", "OpenRouter")
+            choices = {}
+            api.list_models("OpenRouter", api.CONTROLLERS["OpenRouter"], "key", budgets=choices)
+            s.update_budgets("OpenRouter", choices)
+            self.assertEqual(choices["vendor/chat"], ())
+            self.assertIn("2048", choices["vendor/tokens"])
+            self.assertEqual(choices["vendor/reasoner"], ("low", "high"))
+            s.change("controller/OpenRouter/model", "vendor/reasoner")
+            with self.assertRaises(ValueError):
+                s.change("controller/OpenRouter/thinking", "none")
+            s.change("controller/OpenRouter/thinking", "low")
+            s.change("controller/OpenRouter/model", "vendor/chat")
+            self.assertFalse(s.public()["thinking"]["options"])
+            self.assertFalse(s.thinking_budget()["value"])
+            s.change("controller/OpenRouter/model", "vendor/reasoner")
+            s.db.close()
+            s = store.Store(folder)
+            self.assertEqual(s.thinking_budget()["value"], "low")
+            s.change("controller/OpenRouter/thinking", "")
+            self.assertFalse(s.thinking_budget()["value"])
+            s.update_budgets("OpenRouter", choices)
+            s.change("controller/OpenRouter/thinking", "high")
+            s.update_budgets("OpenRouter", {"vendor/reasoner": ("low",)})
+            s.db.close()
+            s = store.Store(folder)
+            self.assertFalse(s.thinking_budget()["value"])
+            s.change("controller", "Local")
+            s.change("controller/Local/model", "q4")
+            self.assertEqual(s.thinking_budget()["value"], "none")
+            s.change("controller/Local/thinking", "512")
+            s.change("controller/Local/model", "lfm")
+            self.assertFalse(s.thinking_budget()["options"])
+            with self.assertRaises(ValueError):
+                s.change("controller/Local/thinking", "512")
+            s.db.close()
+
+    def test_budget_capabilities(self):
+        choices = api.thinking.choices
+        self.assertEqual(choices("OpenAI", "gpt-4.1-mini", {}), ())
+        self.assertEqual(choices("OpenAI", "o4-mini-2025-04-16", {}), ("low", "medium", "high"))
+        self.assertEqual(choices("Custom", "unknown", {}), ())
+        self.assertEqual(choices("OpenRouter", "unknown", {"reasoning": {"supported": False}}), ())
+        self.assertEqual(choices("OpenRouter", "unknown", {"reasoning": {"mandatory": True}}), ())
+        self.assertEqual(choices("Claude", "claude-sonnet-4-6", {
+            "capabilities": {"thinking": {"supported": False}}
+        }), ())
+        self.assertEqual(choices("Claude", "m", {"capabilities": {
+            "thinking": {"supported": True, "types": {"adaptive": {"supported": True}}},
+            "effort": {"high": {"supported": True}, "max": {"supported": False}},
+        }}), ("high",))
+
+    def test_ollama_model_levels(self):
+        with patch.object(api, "request", side_effect=[
+            {"models": [{"name": "first"}, {"name": "second"}]},
+            {"thinking": {"values": [False, "medium", "high"]}},
+        ]) as request:
+            choices = {}
+            api.list_models("Ollama", api.CONTROLLERS["Ollama"], "", budgets=choices, selected="second")
+            self.assertEqual(request.call_args.kwargs["json"], {"model": "second"})
+            self.assertEqual(choices, {"second": ("none", "medium", "high")})
+
+    def test_budget_requests(self):
+        for provider, model, value, expected in (
+            ("Local", "bot", "", dict(chat_template_kwargs={"enable_thinking": False}, max_tokens=768)),
+            ("Local", "q4", "512", dict(chat_template_kwargs={"enable_thinking": True},
+                                        reasoning_budget_tokens=512, max_tokens=1280)),
+            ("OpenAI", "o4-mini", "low", dict(reasoning_effort="low")),
+            ("OpenRouter", "vendor/m", "high", dict(reasoning={"effort": "high"})),
+            ("OpenRouter", "vendor/m", "2048", dict(reasoning={"max_tokens": 2048})),
+            ("Claude", "m", "1024", dict(thinking={"type": "enabled", "budget_tokens": 1024}, max_tokens=2048)),
+            ("Claude", "m", "low", dict(thinking={"type": "adaptive"}, output_config={"effort": "low"})),
+            ("Gemini", "gemini-2.5-flash", "none", dict(reasoning_effort="none")),
+            ("DeepSeek", "deepseek-v4-pro", "max", dict(thinking={"type": "enabled"}, reasoning_effort="max")),
+            ("Kimi", "kimi-k2.5", "none", dict(thinking={"type": "disabled"})),
+            ("Ollama", "m", "none", dict(think=False)),
+            ("Ollama", "m", "high", dict(think="high")),
+            ("Custom", "m", "medium", dict(reasoning_effort="medium")),
+        ):
+            msg = {"content": "OK"}
+            data = dict(content=[dict(type="text", text="OK")], choices=[dict(message=msg)], message=msg)
+            with self.subTest(provider=provider, value=value), patch.object(api, "request", return_value=data) as req:
+                api.control(provider, api.CONTROLLERS[provider] or "http://localhost:9000/v1",
+                            "", model, "question", {}, [], budget=value)
+                payload = req.call_args.kwargs["json"]
+                for key, setting in expected.items():
+                    self.assertEqual(payload[key], setting)
+
     def test_controller_routes(self):
         for provider, base in api.CONTROLLERS.items():
             base = base or "http://localhost:9000/v1"
@@ -124,7 +219,7 @@ class Providers(unittest.TestCase):
             payload = request.call_args.kwargs["json"]
             self.assertNotIn("tools", payload)
             prompt = payload["messages"][0]["content"]
-            for phrase in ("2026-01-01", "2025-12-31", "13 reviews", "without Markdown", "read aloud"):
+            for phrase in ("2026-01-01", "2025-12-31", "13 reviews", "without Markdown", "metric and units"):
                 self.assertIn(phrase, prompt)
 
     def test_models(self):
@@ -166,7 +261,7 @@ class Providers(unittest.TestCase):
         self.assertTrue(removed.isdisjoint(api.vocabulary()))
         auto = api.vocabulary()
         self.assertEqual(auto, api.vocabulary(language="Auto"))
-        self.assertTrue({"good", "bene", "bien", "correct", "bom", "gut", "jó", "dobra"}.issubset(auto))
+        self.assertTrue({"show", "good", "easy", "bene", "bien", "correct", "bom", "gut", "jó", "dobra"}.issubset(auto))
         self.assertNotIn("good", api.vocabulary(language="et-EE"))
         self.assertIn("Bocconi", api.speech_prompt(("Bocconi",)))
         for language, phrase in [
@@ -176,7 +271,8 @@ class Providers(unittest.TestCase):
         ]:
             with self.subTest(language=language):
                 hints = api.vocabulary(("Bocconi", "BOCCONI"), language=language)
-                self.assertEqual(len(hints), 52)
+                self.assertEqual(len(hints), 53)
+                self.assertIn(api.SHOW_PHRASES[language[:2]][0], hints)
                 self.assertIn(phrase, hints)
                 if language != "en-US":
                     self.assertNotIn("open the deck", hints)
@@ -437,7 +533,10 @@ class Local(unittest.TestCase):
             (path / "settings.json").write_text(
                 json.dumps(
                     {
-                        "options": {"speech": "Apple Speech", "questions": True, "answers": True},
+                        "options": {
+                            "speech": "Apple Speech", "questions": True, "answers": True,
+                            "speaker": "Old voice", "replies": True, "feedback": True,
+                        },
                         "tools": {"settings": True},
                     }
                 ),
@@ -446,8 +545,8 @@ class Local(unittest.TestCase):
             s = store.Store(folder)
             try:
                 self.assertEqual(s.config["speech"], "Local")
-                self.assertNotIn("questions", s.config)
-                self.assertNotIn("answers", s.config)
+                for key in ("questions", "answers", "speaker", "replies", "feedback"):
+                    self.assertNotIn(key, s.public()["options"])
                 self.assertTrue(s.permissions["get_settings"])
                 self.assertTrue(s.permissions["update_settings"])
                 if runtime.MAC:
