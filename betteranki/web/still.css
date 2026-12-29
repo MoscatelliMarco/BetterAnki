@@ -306,14 +306,13 @@
   .browser aside .sideDot { background: var(--fg); }
   .browser aside .sideHeading { color: var(--sub); }
   .browser aside .sideHeading:hover { color: var(--fg); }
+  /* The review viewport starts below the navigation bar. */
+  #studyEditor .studyEditScroll { container-type: size; }
   #studyEditor .studyEditTop {
-    width: min(1040px, 94%);
-    padding-top: clamp(18px, 4vh, 38px);
+    width: min(1040px, 94vw);
+    padding-top: clamp(18px, 4cqh, 38px);
     font-weight: 500;
     font-size: 14px;
-  }
-  @media (max-width: 1099px) {
-    #studyEditor .studyEditTop { width: min(1040px, calc(100% - 24px)); }
   }
   #studyEditor .studyEditBack { color: var(--fg); font-size: 16px; }
   #studyEditor .studyEditBack:hover,

@@ -59,6 +59,7 @@ body.card {
   background: none;
   color: inherit;
   font: inherit;
+  line-height: 1.25;
   white-space: nowrap;
   padding: 10px 0;
   cursor: pointer;

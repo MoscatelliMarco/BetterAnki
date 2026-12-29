@@ -1732,7 +1732,8 @@ button:disabled {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  width: min(936px, calc(100% - clamp(24px, 5vw, 64px)));
+  /* Match the reviewer’s full viewport even with reserved scrollbar gutters. */
+  width: min(936px, calc(100vw - clamp(24px, 5vw, 64px)));
   min-height: 68px;
   margin: 0 auto;
   padding-top: 20px;
@@ -1760,7 +1761,7 @@ button:disabled {
   gap: 5px;
 }
 #studyEditor .studyEditBack svg {
-  margin: 1px 0 0;
+  margin: 2px 0 0;
   width: 1em;
   height: 1em;
   stroke-width: 1.8;
@@ -1775,11 +1776,6 @@ button:disabled {
 #studyEditor .studyEditNative:hover {
   color: var(--red);
   opacity: 1;
-}
-@media (max-width: 1099px) {
-  #studyEditor .studyEditTop {
-    width: min(988px, calc(100% - 24px));
-  }
 }
 @media (max-width: 540px) {
   #studyEditor .studyEditTop { font-size: 13px; }
