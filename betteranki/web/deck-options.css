@@ -84,10 +84,14 @@ html[data-ba] .button-bar .select-container .inner .label {
   transform: translateY(-50%);
 }
 html[data-ba] .button-bar .select-container .chevron {
-  height: auto;
+  /* Override Anki's percentage height so flex stretches the divider. */
+  height: auto !important;
   align-self: stretch;
   display: flex;
   align-items: center;
+}
+html[data-ba] .button-bar button.chevron {
+  margin-inline-start: 5px;
 }
 html[data-ba] .deck-options-page li.active > button {
   color: var(--ba-fg);

@@ -20,6 +20,7 @@ from aqt.operations.deck import add_deck, set_deck_collapsed
 from aqt.qt import (
     QColor,
     QCursor,
+    QDialog,
     QEasingCurve,
     QEvent,
     QGraphicsOpacityEffect,
@@ -60,6 +61,7 @@ from aqt.progress import ProgressDialog
 from aqt.reviewer import Reviewer, ReviewerBottomBar
 from aqt.sync import full_sync, sync_login
 from aqt.toolbar import TopToolbar
+from aqt.sound import RecordDialog
 from aqt.utils import GetTextDialog, no_bundled_libs, shortcut, showText, tr
 from aqt.webview import AnkiWebView
 
@@ -401,7 +403,7 @@ class BetterAnki(QObject):
                 if self.prepare_finished_page(direct):
                     return
             show_finished()
-            if self.open and not self.is_native() and previous.path() == "/congrats" and previous == mw.web.url():
+            if self.open and previous.path() == "/congrats" and previous == mw.web.url():
                 # With the same #night fragment Chromium can skip navigation
                 # entirely. Anki has already queued its new-document callbacks.
                 mw.web.reload()
@@ -1402,7 +1404,12 @@ class BetterAnki(QObject):
             )
             if is_card_info(obj):
                 self.style_card_info(obj)
-            elif is_export or isinstance(obj, (AddonsDialog, Preferences, ProgressDialog, CustomStudy)):
+            elif type(obj) is QDialog and any(
+                label.text() == tr.deck_config_which_deck() for label in obj.findChildren(QLabel)
+            ):
+                # Anki builds the deck chooser as a plain QDialog.
+                self.style_dialog(obj)
+            elif is_export or isinstance(obj, (AddonsDialog, Preferences, ProgressDialog, CustomStudy, RecordDialog)):
                 self.style_dialog(obj)
             elif isinstance(obj, GetTextDialog) and obj.question == tr.decks_new_deck_name():
                 self.style_dialog(obj)
@@ -1597,6 +1604,9 @@ class BetterAnki(QObject):
         was_native = self.active_design == "native"
         now_native = self.is_native()
         crossed_native = was_native != now_native
+        if crossed_native and now_native:
+            # Document-creation scripts survive navigation back to Decks.
+            self.clear_finished_script()
         if now_native:
             self.sync_native_theme(explicit=explicit_theme)
         if mw.state == "deckBrowser":
@@ -1674,16 +1684,12 @@ class BetterAnki(QObject):
                     self.visible(True)
                     self.send("leaveNativeSettings", None)
                     self.refresh()
-            elif mw.state == "overview" and mw.web.url().path() == "/congrats":
-                previous = mw.web.url()
+            elif mw.state == "overview":
                 if now_native:
-                    scripts = mw.web.page().scripts()
-                    for previous_script in scripts.find("betteranki-finished"):
-                        scripts.remove(previous_script)
-                    mw.overview._show_finished_screen()
-                    if previous == mw.web.url():
-                        mw.web.reload()
-                else:
+                    # The fast completion screen uses stdHtml, not /congrats.
+                    # Let Anki rebuild both the page and its native bottom bar.
+                    mw.overview.refresh()
+                elif mw.web.url().path() == "/congrats":
                     self.prepare_finished_page(False)
                     mw.web.reload()
             mw.toolbar.draw()
@@ -3038,12 +3044,15 @@ class BetterAnki(QObject):
         link = f"""<a href="#" onclick="pycmd('customStudy');return false">{label}</a>"""
         return f'<div class="container"><div class="congrats"><h1>{title}</h1><p>{hint.replace("__BA_LINK__", link)}</p></div></div>'
 
-    def prepare_finished_page(self, direct):
-        # Style the native page during creation, before Anki's content can paint.
-        self.pet_overlay = self.pet_enabled(studying=False)
+    def clear_finished_script(self):
         scripts = mw.web.page().scripts()
         for previous in scripts.find("betteranki-finished"):
             scripts.remove(previous)
+
+    def prepare_finished_page(self, direct):
+        # Style the native page during creation, before Anki's content can paint.
+        self.pet_overlay = self.pet_enabled(studying=False)
+        self.clear_finished_script()
         finished = QWebEngineScript()
         finished.setName("betteranki-finished")
         finished.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
@@ -3100,7 +3109,7 @@ class BetterAnki(QObject):
             mw.web.eval(setup)
             return True
         finished.setSourceCode('if (location.pathname === "/congrats") {' + setup + '}')
-        scripts.insert(finished)
+        mw.web.page().scripts().insert(finished)
         return False
 
     def decorate(self, content, context):
