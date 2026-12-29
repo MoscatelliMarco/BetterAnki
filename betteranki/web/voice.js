@@ -592,6 +592,15 @@ function voiceSettings() {
             o.phrase
           )}${bindingRow("voiceWake")}</div></div>`
         : "") +
+      voiceSwitch(
+        "visibleOnly",
+        "Listen only when Anki is visible",
+        o.visibleOnly !== false,
+        "Pause the microphone and wake detection when Anki is hidden, minimized, fully covered or on another workspace. Listening resumes when Anki is visible again." +
+          (v.linux
+            ? " On Linux, visibility detection depends on your desktop configuration. The microphone may stay active when Anki is covered or on another workspace."
+            : "")
+      ) +
       voiceChoiceGroup("timeout", "Close when idle", o.timeout, [
         [0, "Off"],
         [30, "30s"],

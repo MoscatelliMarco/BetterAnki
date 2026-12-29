@@ -601,6 +601,12 @@ class Grammar:
                             return "rate", {"rating": self.rating_words[rest2]}
         return None
 
+    def mentions_show(self, text):
+        words = " " + fold(text) + " "
+        return any(f" {phrase} " in words for phrase in self.show_phrases) or (
+            self.english and bool(set(words.split()).intersection({"flip", "turn", "back", "see"}))
+        )
+
     def match_show(self, words):
         if words in self.show_phrases:
             return "show", {}

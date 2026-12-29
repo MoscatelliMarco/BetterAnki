@@ -78,6 +78,59 @@ _REJECT_DECKS = re.compile(
 )
 
 
+# Match a rejection of deck navigation, not a rejection of one particular deck.
+# Patterns operate on folded transcripts, including speech without punctuation.
+_DECK_EXIT = {
+    "en": r"(?:(?:wait|no|stop|actually|hold on) )*(?:i )?(?:(?:do|did)(?: not|n t)|dont|didnt) "
+          r"(?:want|mean)(?: to (?:go (?:to|into)|switch to|open|choose|select|study|enter|find|search for))? "
+          r"(?:(?:a|any|another|the|some|new) )*decks?",
+    "it": r"(?:(?:aspetta|no) )*non (?:voglio|volevo) (?:(?:andare|entrare) (?:in|su)|aprire|scegliere)?"
+          r" ?(?:(?:un|nessun|alcun|il) )?mazzo",
+    "es": r"(?:(?:espera|no) )*no (?:quiero|queria) (?:(?:ir a|entrar en|abrir|elegir) )?(?:(?:un|ningun|el) )?mazo",
+    "fr": r"(?:(?:attends|non) )*je (?:ne )?(?:veux|voulais) pas (?:(?:aller dans|ouvrir|choisir) )?(?:(?:de|un|le) )?paquet",
+    "pt": r"(?:(?:espera|nao) )*nao (?:quero|queria) (?:(?:ir para|abrir|escolher) )?(?:(?:um|nenhum|o) )?baralho",
+    "de": r"(?:(?:warte|nein) )*ich (?:will|wollte|mochte) (?:nicht (?:zu einem|in einen)|keinen) stapel(?: offnen| wechseln)?",
+    "hu": r"(?:varj )?nem (?:akarok|akartam) paklit (?:nyitni|valasztani)",
+    "pl": r"(?:poczekaj )?nie chce (?:otwierac talii|wybierac talii|przejsc do talii)",
+}
+
+
+def deck_correction(text, choosing, language=""):
+    """Return the replacement request, an empty dismissal, or None for normal routing."""
+    if _is_question_or_quote(text):
+        return None
+    code = language_base(language)
+    words = fold(text)
+    for lang, pattern in _DECK_EXIT.items():
+        if code and code != lang:
+            continue
+        match = re.match(pattern + r"\b", words)
+        if match:
+            break
+    else:
+        if not choosing or code not in ("", "en"):
+            return None
+        match = _REJECT_DECKS.match(words) or re.match(r"^(?:no|wait|nope)\b", words)
+        if not match:
+            return None
+        if match.group() == "no" and not re.match(r"no[,!.:]", text.strip(), re.I):
+            return None
+        # "No, Portuguese" and "none of those, try again" are still deck refinements.
+        tail = words[match.end():].strip()
+        if not tail or not (direct(tail, False, language) or explicit_rating(tail, language)
+                            or re.match(r"i (?:actually |just )?(?:want|wanted|meant) (?:you )?to ", tail)):
+            return None
+    count = len(match.group().split())
+    end = list(re.finditer(r"\w+", text))[count - 1].end()
+    request = text[end:].lstrip(" ,.!;:–—-")
+    if code in ("", "en"):
+        request = re.sub(
+            r"^(?:instead |actually |but )*(?:i (?:just |actually )?(?:want|wanted|meant) (?:you )?to )?",
+            "", request, flags=re.I,
+        )
+    return request
+
+
 def retry_decks(text, language=""):
     """A rejection with a follow-up needs a new search, never a numbered selection."""
     commands = grammar(language_base(language))
@@ -368,6 +421,9 @@ def explicit_rating(text, language=""):
         return direct_rating[1]["rating"]
     if not commands.english:
         return None
+    # A clipped final consonant is only repairable inside an explicit rating request.
+    if re.fullmatch(r"answer (?:good|goo) (?:to |for )?(?:this|the) (?:question|card)", words):
+        return "good"
     # Accept a request for a specific button, never a mention in conversation,
     # a conditional or an assessment inferred from what the learner answered.
     target = r"(?:it|this|that|(?:this|that|the|the current|my) (?:one|card|flash ?card|answer|review))"
@@ -465,7 +521,7 @@ class Actions:
             self.app.conf.get("passFail"),
         )
 
-    def context(self, text="", *, stats=None):
+    def context(self, text="", *, stats=None, deck_rejected=False):
         local = date.today()
         data = {
             "local_date": str(local),
@@ -480,7 +536,7 @@ class Actions:
             "side": mw.reviewer.state if self.current_page() == "review" else "",
             "ratings": list(BINARY if p["passFail"] else RATINGS),
         })
-        if self.allowed("decks"):
+        if not deck_rejected and self.allowed("decks"):
             data["choices"] = []
             retry = self.decks and retry_decks(text, self.config.get("language"))
             if self.decks:

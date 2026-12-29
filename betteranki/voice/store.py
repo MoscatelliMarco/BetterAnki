@@ -5,6 +5,7 @@ import os
 import re
 from pathlib import Path
 import sqlite3
+import sys
 import time
 import unicodedata
 
@@ -15,6 +16,7 @@ from .runtime import MAC, MODELS
 DEFAULT = dict(
     enabled=False,
     wake=False,
+    visibleOnly=True,
     phrase="Hey Anki",
     timeout=0,
     language="",
@@ -53,6 +55,9 @@ class Store:
         self.file = self.path / "settings.json"
         saved = json.loads(self.file.read_text("utf8")) if self.file.exists() else {}
         saved_opts = {k: v for k, v in saved.get("options", {}).items() if k in DEFAULT}
+        # Older profiles saved the macOS-only full-screen preference.
+        if "visibleOnly" not in saved_opts and sys.platform == "darwin":
+            saved_opts["visibleOnly"] = saved.get("options", {}).get("activeSpaceOnly") is not False
         self.config = {**DEFAULT, **saved_opts}
         try:
             self.config["language"] = language_code(self.config["language"])

@@ -163,7 +163,7 @@ SHOW_PHRASES = {
     ),
     "es": (
         "muestra", "mostrar", "ensena", "ensenar", "revela", "revelar", "voltea la carta", "gira la carta",
-        "muestra respuesta", "muestra la respuesta", "mostrar respuesta", "mostrar la respuesta",
+        "muestra respuesta", "muestra la respuesta", "mostra la respuesta", "mostrar respuesta", "mostrar la respuesta",
         "muestrame respuesta", "muestrame la respuesta", "ensename la respuesta", "ensenar la respuesta",
         "revela respuesta", "revela la respuesta", "revelar respuesta", "revelar la respuesta",
         "muestra resultado", "muestra el resultado", "mostrar resultado", "mostrar el resultado",

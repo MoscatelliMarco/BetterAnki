@@ -61,6 +61,7 @@ class Audio:
         self.peak = 0
         self.low = 32768
         self.detected = False
+        self.ringing_only = True
         self.snapshot = None
         self.partial_at = 24000
 
@@ -152,6 +153,8 @@ class Audio:
         self.capture(samples.tobytes())
 
     def capture(self, raw):
+        if not self.owner.check_visibility(capture=True):
+            return
         # Quiet rooms still produce frames. Only a missing stream is a failure.
         if raw and (self.source or self.input):
             self.watchdog.start()
@@ -221,7 +224,13 @@ class Audio:
             self.silence = 0
             self.peak = max(self.peak, level)
             self.low = min(self.low, level)
-            if not self.detected and self.loud >= MIN_SPEECH and self.peak > self.low * 1.4:
+            # A clink can ring across several loud frames. Only suppress a
+            # burst if every loud 20 ms frame crosses zero at a rate typical
+            # of high ringing (1.8–6 kHz). Keep consonants with their vowel.
+            if self.ringing_only:
+                crossings = sum((a < 0) != (b < 0) for a, b in zip(samples, samples[1:]))
+                self.ringing_only = 72 <= crossings <= 240
+            if not self.ringing_only and not self.detected and self.loud >= MIN_SPEECH and self.peak > self.low * 1.4:
                 self.detected = True
                 if self.owner.active and not self.playback:
                     if self.owner.processing or (self.owner.pending and self.owner.pending["tool"] == "stats"):
@@ -240,7 +249,7 @@ class Audio:
         else:
             pause = NORMAL_PAUSE
         if self.silence >= pause or len(self.pcm) > 960000:
-            if self.loud >= MIN_SPEECH:
+            if not self.ringing_only and self.loud >= MIN_SPEECH:
                 # Give recognizers context on both sides without waiting for more input.
                 pcm = self.pcm
                 if short:
@@ -248,7 +257,8 @@ class Audio:
                     pcm = bytes(200 * BYTES_PER_MS) + pcm + bytes(2 * tail)
                 self.owner.utterance(encode(pcm), self.snapshot, playback=self.playback)
             self.reset()
-        elif not self.playback and self.owner.active and len(self.pcm) >= self.partial_at and not self.silence:
+        elif (not self.ringing_only and not self.playback and self.owner.active
+              and len(self.pcm) >= self.partial_at and not self.silence):
             self.partial_at = len(self.pcm) + 24000
             self.owner.preview(self.pcm)
 

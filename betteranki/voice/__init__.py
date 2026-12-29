@@ -1,6 +1,7 @@
 """Profile lifecycle, voice sessions and the dashboard bridge."""
 
 from collections import deque
+import sys
 import time
 import uuid
 
@@ -8,12 +9,13 @@ from aqt import mw, gui_hooks
 from aqt.qt import QDesktopServices, QTimer, QUrl
 
 from . import providers, study_stats
-from .actions import Actions, LABELS, check_lookup, direct, explicit_rating, retry_decks
+from .actions import Actions, LABELS, check_lookup, deck_correction, direct, explicit_rating, retry_decks
 from .audio import Audio, encode, normalized
 from .commands import fold, grammar
 from .panel import Panel
 from .runtime import Install, Runtime, reveal_label
 from .store import Store
+from .visibility import window_visible
 
 
 class Voice(Actions):
@@ -41,6 +43,8 @@ class Voice(Actions):
         self.session = ""
         self.epoch = 0
         self.panel = Panel(mw, self.close, self.panel_command, self.undo_button, lambda: app.reduce_motion)
+        self.visibility_paused = False
+        self.next_visibility_check = 0.0
         self.audio = Audio(self)
         self.timer = QTimer(self.panel)
         self.timer.timeout.connect(self.tick)
@@ -63,11 +67,44 @@ class Voice(Actions):
         self.secondary_page = None if host is mw else type(host).__name__
         self.panel.attach(host)
 
+    def visible_window(self):
+        platform = mw.app.platformName()
+        if self.active:
+            host = self.panel.parentWidget()
+            return host if window_visible(host, platform) else None
+        if window_visible(mw, platform):
+            return mw
+        # Wake detection can also start a session in a separate Browse or Add window.
+        from ..desktop import voice_window
+        return next((
+            host for host in mw.app.topLevelWidgets()
+            if host is not mw and voice_window(host) and window_visible(host, platform)
+        ), None)
+
+    def can_listen_here(self):
+        return not self.config["visibleOnly"] or self.visible_window() is not None
+
+    def check_visibility(self, *, capture=False):
+        """Check every command and response, but throttle native queries during audio capture."""
+        if self.visibility_paused:
+            return False
+        now = time.monotonic()
+        if capture and now < self.next_visibility_check:
+            return True
+        self.next_visibility_check = now + 0.15
+        if self.can_listen_here():
+            return True
+        self.visibility_paused = True
+        self.audio.stop()
+        self.cancel_processing(keep_audio=True)
+        return False
+
     def listening(self):
         return (
             not self.dead
             and self.config["enabled"]
             and (self.active or (self.config["wake"] and self.store.connection("speech")[0] == "Local"))
+            and self.check_visibility()
         )
 
     def allowed(self, name):
@@ -93,6 +130,7 @@ class Voice(Actions):
             setup = str(exc)
         return dict(
             **self.store.public(),
+            linux=sys.platform.startswith("linux"),
             setup=setup,
             catalog=self.runtime.catalog(),
             revealLabel=reveal_label(),
@@ -123,6 +161,7 @@ class Voice(Actions):
                 "wake",
                 "phrase",
                 "timeout",
+                "visibleOnly",
                 "panelStyle",
                 "askDefault",
             ):
@@ -257,8 +296,15 @@ class Voice(Actions):
         return providers.expand_deck_terms(d.name for d in mw.col.decks.all_names_and_ids())
 
     def listen(self):
+        resuming = self.visibility_paused
+        self.visibility_paused = False
         if not self.listening():
-            return self.audio.stop()
+            if not self.visibility_paused:
+                self.audio.stop()
+            return
+        if resuming and self.active:
+            self.touch()
+            self.panel.update_text("Listening")
         try:
             self.check("speech")
             self.check("controller")
@@ -293,14 +339,16 @@ class Voice(Actions):
             self.check("controller")
         except ValueError as exc:
             return self.error(str(exc))
+        from ..desktop import voice_window
+        host = mw.app.activeWindow()
+        if not voice_window(host) and self.config["visibleOnly"]:
+            host = self.visible_window()
         self.cancel_processing()
         self.last = time.monotonic()
         self.session = uuid.uuid4().hex
         self.active = True
         self.panel.pos_saved = None
         self.panel.bottom_pinned = False
-        from ..desktop import voice_window
-        host = mw.app.activeWindow()
         if voice_window(host):
             self.attach(host)
         self.panel.reset()
@@ -379,6 +427,12 @@ class Voice(Actions):
             self.app.view.eval("window.BA?.voiceRefresh()")
         if self.installs:
             self.app.send("voiceProgress", self.downloads())
+        if self.visibility_paused:
+            if self.can_listen_here():
+                self.listen()
+            return
+        if not self.listening():
+            return
         if self.active:
             self.panel.raise_()
             if (
@@ -410,6 +464,13 @@ class Voice(Actions):
 
         return progress
 
+    def noise_transcript(self, text):
+        # Match the entire transcript so "Good, thank you" and requested
+        # selections still reach the command parser.
+        return not self.selection_request and (normalized(text) in {
+            "thank you", "thanks", "thank you thank you", "thanks for watching", "thank you for watching",
+        } or text.casefold() in {"[music]", "[silence]", "[background noise]"})
+
     def preview(self, pcm):
         if self.previewing or self.processing or self.pending:
             return
@@ -432,7 +493,7 @@ class Voice(Actions):
             finalizing = self.finalizing is pcm
             if self.active and (finalizing or (self.audio.pcm is pcm and not self.processing)):
                 text = text.strip()
-                if text:
+                if text and not self.noise_transcript(text):
                     self.panel.update_text("Transcribing…", text)
                 elif not finalizing:
                     self.panel.update_text("Listening", self.panel.transcript.text())
@@ -492,11 +553,7 @@ class Voice(Actions):
                 return self.error(error)
             text = text.strip()
             if active:
-                # Common non-speech transcriptions. Don't discard a longer
-                # instruction such as "Good, thank you" or a requested selection.
-                if not self.selection_request and (normalized(text) in {
-                    "thank you", "thanks", "thank you thank you", "thanks for watching", "thank you for watching",
-                } or text.casefold() in {"[music]", "[silence]", "[background noise]"}):
+                if self.noise_transcript(text):
                     self.panel.update_text("Listening")
                     return
                 if playback and direct(text, False, language) != ("pause_audio", {}):
@@ -557,8 +614,23 @@ class Voice(Actions):
         if self.decks and not self.deck_reply_pending:
             self._clear_decks()
         self.deck_reply_pending = False
+        replacement = deck_correction(text, bool(self.decks), language)
+        if replacement is not None:
+            self._clear_decks()
+            self.selection_request = None
+            if not replacement:
+                return
+            text = replacement
+            words = fold(text)
         choosing = bool(self.decks)
         action = direct(text, choosing, language)
+        # "Good" can also be a deck affirmation. On a revealed card it is a grade.
+        if (replacement is not None and not action) or (
+            choosing and self.current_page() == "review" and mw.reviewer.state == "answer"
+        ):
+            rating = explicit_rating(text, language)
+            if rating:
+                action = ("rate", {"rating": rating})
         # A known shortcut in another language must not be reinterpreted as a
         # tool call, deck name or selected card text. Free-form requests still use the controller.
         if language and not action and (words in grammar("").interrupt or direct(text, choosing)):
@@ -570,7 +642,11 @@ class Voice(Actions):
                 return self.error("The card changed. Ask again.")
             return self.execute(tool, dict(args, selection=text.strip(" .?!")), text)
         if action:
+            if choosing and action[0] != "decks":
+                self._clear_decks()
             return self.execute(*action, text)
+        if replacement is not None:
+            return self.answer(text, deck_rejected=True)
         if choosing and retry_decks(text, language):
             return self.answer(text)
         if len(self.decks) > 1:
@@ -587,20 +663,22 @@ class Voice(Actions):
                 return self.execute("stats", query, text)
         self.answer(text)
 
-    def answer(self, text, *, stats=None):
+    def answer(self, text, *, stats=None, deck_rejected=False):
         provider, url, key, model = self.store.connection("controller")
         budget = self.store.thinking_budget()["value"]
         epoch, snapshot = self.epoch, self.snapshot()
         try:
-            state = self.context(text, stats=stats)
+            state = self.context(text, stats=stats, deck_rejected=deck_rejected)
         except Exception:
             return self.error("Couldn’t read the current screen. Try the command again.")
-        if self.recent and not stats:
+        if self.recent and not stats and not deck_rejected:
             state["recent"] = [
                 (e["tool"], e["status"]) for e in self.recent if self.allowed(e["tool"])
             ]
-        history = tuple(self.conversation)
+        history = () if deck_rejected else tuple(self.conversation)
         tools = [k for k in LABELS if self.allowed(k)]
+        if deck_rejected:
+            tools = [tool for tool in tools if tool not in ("decks", "find_deck", "start")]
         if state.get("retry_deck_search"):
             tools = ["decks"]
         elif state.get("side") == "answer" and explicit_rating(text, self.config["language"]):
@@ -697,7 +775,7 @@ class Voice(Actions):
             )
 
         def done(result=None, error=None):
-            if not self.active or epoch != self.epoch:
+            if not self.active or epoch != self.epoch or not self.check_visibility():
                 return
             if self.thinking:
                 self.thinking.pop("phase", None)
@@ -726,9 +804,7 @@ class Voice(Actions):
                     check_lookup(*result, text)
                 except ValueError as exc:
                     return self.fail(self.begin(*result), exc)
-            if result[0] == "show" and not set(normalized(text).split()).intersection(
-                {"show", "reveal", "flip", "turn", "back", "see"}
-            ):
+            if result[0] == "show" and not grammar(providers.language_base(self.config["language"])).mentions_show(text):
                 return self.respond("Do you want me to reveal the card, or answer a question?")
             if result[0] == "reply" and state.get("retry_deck_search"):
                 self._clear_decks(selected="no")
