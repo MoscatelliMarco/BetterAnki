@@ -29,6 +29,19 @@ class VoicePanelTests(unittest.TestCase):
         self.panel.update_text("Listening")
         self.app.processEvents()
 
+    def test_transparency_preserves_foreground_colors(self):
+        for design in ("swiss", "still", "native"):
+            for dark in (True, False):
+                self.panel.theme(design, dark, "#2266ab")
+                fill, border, *_ = self.panel.frame_colors
+                self.assertEqual((fill.alpha(), border.alpha()), (255, 255))
+                colors = self.panel.palette_tokens.copy()
+                self.panel.theme(design, dark, "#2266ab", transparent=True)
+                fill, border, *_ = self.panel.frame_colors
+                self.assertEqual((fill.alpha(), border.alpha()), (198, 190))
+                self.assertEqual(self.panel.palette_tokens, colors)
+                self.assertEqual(self.panel.windowOpacity(), 1.0)
+
     def test_slide_and_deck_rows(self):
         panel = self.panel
         name = "Very long parent " * 8 + "::" + "Long deck title " * 8
@@ -68,6 +81,26 @@ class VoicePanelTests(unittest.TestCase):
             self.assertFalse(control.toolTip())
         panel.choices([])
         self.assertTrue(panel.scroll.isHidden())
+
+    def test_swiss_number_badges_leave_whole_row_clickable(self):
+        panel = self.panel
+        panel.theme("swiss", True, "#ff6122")
+        self.reduced = True
+        panel.choices([(i, f"Parent::Deck {i}") for i in range(1, 6)])
+        self.app.processEvents()
+        answer = panel.choice_buttons["no"]
+        for i in range(1, 6):
+            row = panel.choice_buttons[i]
+            number = row.findChild(self.ui.QLabel, "deckNumber")
+            self.assertEqual(number.text(), str(i))
+            self.assertEqual(number.width(), number.height())
+            self.assertEqual(number.font().pixelSize(), answer.font().pixelSize())
+            self.assertEqual(number.palette().windowText().color(), answer.palette().buttonText().color())
+            for child in (number, *row.findChildren(self.ui.ElidedLabel)):
+                point = child.mapTo(panel, child.rect().center())
+                self.assertIs(panel.childAt(point), row)
+            row.click()
+        self.assertEqual(self.answers, list("12345"))
 
     def test_live_transcript_geometry(self):
         panel = self.panel

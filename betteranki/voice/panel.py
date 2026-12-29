@@ -1037,6 +1037,13 @@ class Panel(QFrame):
         def rgba(color, alpha):
             return f"rgba({color.red()}, {color.green()}, {color.blue()}, {alpha})"
 
+        if transparent:
+            bg_c.setAlpha(198)
+            edge_c.setAlpha(190)
+            edge = rgba(QColor(edge), 190)
+            box_bg = rgba(QColor(box_bg), 198)
+            bubble_bg = rgba(QColor(bubble_bg), 198)
+
         self.palette_tokens = {
             "fg": fg_hex,
             "muted": muted_css,
@@ -1044,10 +1051,14 @@ class Panel(QFrame):
             "edge": edge_hex,
             "accent": accent,
         }
+
+        number_css = (
+            f"background:{box_bg};border-radius:{box_r}px;"
+            "min-width:26px;max-width:26px;min-height:26px;max-height:26px"
+            if design == "swiss" else f"color:{accent};font-weight:500"
+        )
         self.indicator.set_color(error if self.status == "Error" else accent)
 
-        if transparent:
-            bg_c.setAlpha(222)
         self.frame_colors = (bg_c, edge_c, radius, still)
         self.update()
         hover_bg = box_bg
@@ -1056,7 +1067,7 @@ class Panel(QFrame):
         stop_icon.addPixmap(render_icon("stop", fg_hex, 12), QIcon.Mode.Active)
         self.stop_reply.setIcon(stop_icon)
         err_box_bg = box_bg if still else rgba(err_c, 28 if dark else 16)
-        err_box_edge = edge_hex if still else rgba(err_c, 84 if dark else 64)
+        err_box_edge = rgba(edge_c, edge_c.alpha()) if still else rgba(err_c, 84 if dark else 64)
         thumb = rgba(fg_c, 68 if dark else 56)
         thumb_hover = rgba(fg_c, 122 if dark else 104)
         self.setProperty("panelStyle", "transparent" if transparent else "solid")
@@ -1098,7 +1109,7 @@ class Panel(QFrame):
             QScrollArea#deckMenu {{border-top:1px solid {edge}}}
             QPushButton#deckRow {{padding:0;border-radius:{box_r}px}}
             QPushButton#deckRow:checked, QPushButton#deckRow:checked:disabled {{background:{bubble_bg};color:{accent}}}
-            QLabel#deckNumber {{color:{accent};font-weight:500}}
+            QLabel#deckNumber {{{number_css}}}
             QPushButton#deckAnswer {{background:{box_bg};text-align:center;border-radius:{box_r}px}}
             QPushButton#deckAnswer:hover {{background:{hover_bg};color:{accent}}}
             QPushButton#deckAnswer:checked, QPushButton#deckAnswer:checked:disabled {{background:{bubble_bg};color:{accent};font-weight:600}}
@@ -1218,7 +1229,7 @@ class Panel(QFrame):
                 chosen.setChecked(True)
                 accent = self.palette_tokens["accent"]
                 for child in chosen.findChildren(QLabel):
-                    if child.objectName() != "muted":
+                    if child.objectName() not in ("muted", "deckNumber"):
                         child.setStyleSheet(f"color:{accent};font-weight:500")
                 self.scroll.ensureWidgetVisible(chosen, 0, 2)
                 self.choice_delay.start(240)
@@ -1245,6 +1256,7 @@ class Panel(QFrame):
             if not single:
                 choice.setAccessibleName(f"{i}. {name}")
                 number = label(str(i), name="deckNumber", wrap=False)
+                number.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 number.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
                 layout.addWidget(number)
                 self.choice_buttons[did] = choice
