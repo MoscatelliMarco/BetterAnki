@@ -178,7 +178,7 @@ class Providers(unittest.TestCase):
                         return response
 
                     http.side_effect = respond
-                    state = {"side": "question"}
+                    state = {"side": "answer" if name == "rate" else "question"}
                     if "suggestions" in args:
                         state["available_decks"] = ["Italian", "Portuguese", "Algebra"]
                     self.assertEqual(
@@ -192,6 +192,45 @@ class Providers(unittest.TestCase):
                     self.assertEqual(
                         [x["content"] for x in payload["messages"] if x["role"] == "user"], ["command"]
                     )
+
+    def test_deepseek_streamed_grade_and_history(self):
+        state = {"side": "answer", "ratings": ["again", "hard", "good", "easy"]}
+        history = (("What is a stack?", "Last in, first out."), ("Example?", "A pile of plates."))
+        response = MagicMock(status_code=200, headers={"Content-Type": "text/event-stream"})
+        response.iter_lines.return_value = [
+            b'data: {"choices":[{"delta":{"reasoning_content":"identifying grade"}}]}',
+            b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"rate","arguments":"{"}}]}}]}',
+            b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\\"rating\\":\\"Good\\"}"}}]},"finish_reason":"tool_calls"}]}',
+        ]
+        with patch.object(api.requests, "request", return_value=response) as http:
+            result = api.control("DeepSeek", api.CONTROLLERS["DeepSeek"], "token", "model",
+                                 "Give this flashcard a good", state, ["show", "rate"],
+                                 progress=lambda *_: True, history=history)
+            self.assertEqual(result, ("rate", {"rating": "good"}))
+            payload = http.call_args.kwargs["json"]
+            self.assertEqual([item["role"] for item in payload["messages"]],
+                             ["system", "user", "assistant", "user", "assistant", "user"])
+            self.assertTrue(payload["messages"][0]["content"].startswith(api.PROMPT))
+            self.assertEqual(payload["messages"][-1]["content"], "Give this flashcard a good")
+            self.assertEqual([t["function"]["name"] for t in payload["tools"]], ["rate"])
+            spec = payload["tools"][0]["function"]["parameters"]
+            self.assertEqual(spec["properties"]["rating"]["enum"], state["ratings"])
+        self.assertEqual(api.schema("rate", {"ratings": ["pass", "fail"]})["properties"]["rating"]["enum"],
+                         ["pass", "fail"])
+
+    def test_history_keeps_system_prompt_without_tools(self):
+        for provider in ("Claude", "DeepSeek"):
+            msg = {"choices": [{"message": {"content": "Hello"}}], "content": [{"type": "text", "text": "Hello"}]}
+            with patch.object(api, "request", return_value=msg) as request:
+                api.control(provider, api.CONTROLLERS[provider], "token", "model", "hello", {},
+                            ["rate"], history=(("some question", "some reply"),))
+                payload = request.call_args.kwargs["json"]
+                system = payload.get("system") or payload["messages"][0]["content"]
+                self.assertTrue(system.startswith(api.PROMPT))
+                self.assertNotIn("some question", system)
+                self.assertEqual([m["content"] for m in payload["messages"][-3:]],
+                                 ["some question", "some reply", "hello"])
+                self.assertFalse(payload.get("tools"))
 
     def test_stats_dates_and_style(self):
         from datetime import date
@@ -264,6 +303,8 @@ class Providers(unittest.TestCase):
         self.assertTrue({"show", "good", "easy", "bene", "bien", "correct", "bom", "gut", "jó", "dobra"}.issubset(auto))
         self.assertNotIn("good", api.vocabulary(language="et-EE"))
         self.assertIn("Bocconi", api.speech_prompt(("Bocconi",)))
+        for phrase in ("show answer", "show the answer"):
+            self.assertIn(phrase, api.speech_prompt().rstrip(".").split(", "))
         for language, phrase in [
             ("en-US", "open the deck"), ("it-IT", "apri il mazzo"), ("fr-CA", "ouvre le paquet"),
             ("de-DE", "öffne den Stapel"), ("es-ES", "abre el mazo"), ("pt-BR", "abra o baralho"),
@@ -271,7 +312,10 @@ class Providers(unittest.TestCase):
         ]:
             with self.subTest(language=language):
                 hints = api.vocabulary(("Bocconi", "BOCCONI"), language=language)
-                self.assertEqual(len(hints), 53)
+                self.assertEqual(len(hints), 66 if language == "en-US" else 53)
+                if language == "en-US":
+                    self.assertTrue(set(api.REVIEW_TERMS).issubset(hints))
+                    self.assertTrue(set(api.REVIEW_TERMS).issubset(auto))
                 self.assertIn(api.SHOW_PHRASES[language[:2]][0], hints)
                 self.assertIn(phrase, hints)
                 if language != "en-US":
@@ -599,8 +643,8 @@ class Local(unittest.TestCase):
             if runtime.MAC:
                 self.assertEqual(keys[0], "mac")
             controllers = []
-            downloadable_speech = []
-            for model in models.values():
+            downloadable_speech = set()
+            for name, model in models.items():
                 self.assertTrue(model["description"])
                 if model.get("builtin"):
                     self.assertTrue(model["ready"])
@@ -611,10 +655,20 @@ class Local(unittest.TestCase):
                 if model["kind"] == "controller":
                     controllers.append(model["size"] / 1e9)
                 elif not model.get("approximate"):
-                    downloadable_speech.append(model["size"] / 1e9)
-                    self.assertLess(model["size"], 1.1e9)
+                    downloadable_speech.add(name)
+                    if name == "large-v3":
+                        self.assertEqual(model["size"], 3_095_033_483)
+                        self.assertEqual(rt.file(name).name, "ggml-large-v3.bin")
+                    else:
+                        self.assertLess(model["size"], 1.1e9)
             self.assertEqual(len(controllers), 4)
-            self.assertEqual(len(downloadable_speech), 3)
+            self.assertEqual(downloadable_speech, {"base", "small", "turbo", "large-v3"})
+            profile = store.Store(folder)
+            try:
+                profile.change("speech/Local/model", "large-v3")
+                self.assertEqual(profile.connection("speech")[3], "large-v3")
+            finally:
+                profile.db.close()
             for size, (low, high) in zip(controllers, [(0.5, 1), (1, 2), (3, 4), (4, 8)]):
                 self.assertTrue(low <= size <= high)
             # Removing a model deletes both finished file and .part file.

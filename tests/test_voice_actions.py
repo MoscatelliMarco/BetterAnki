@@ -1,6 +1,7 @@
 """Targeted unit tests for voice action safety and deck selection logic."""
 
 from pathlib import Path
+import math
 import sys
 import types
 import unittest
@@ -131,7 +132,7 @@ class CaptureTests(unittest.TestCase):
         self.owner.interrupt.assert_not_called()
 
     def test_long_request_retains_pause_and_partial_transcript(self):
-        self.mic.capture(audio.array("h", [900] * 12800).tobytes() + bytes(20000))
+        self.mic.capture(audio.array("h", ([900] * 640 + [1800] * 640) * 10).tobytes() + bytes(20000))
         self.owner.preview.assert_called_once()
         self.owner.utterance.assert_not_called()
         self.mic.capture(bytes(16000))
@@ -143,10 +144,32 @@ class CaptureTests(unittest.TestCase):
             self.owner.reset_mock()
             self.owner.processing = mode == "processing"
             self.owner.pending = {"tool": "stats"} if mode == "stats" else None
-            word = audio.array("h", [1200] * 1600).tobytes()
+            word = audio.array("h", [600] * 640 + [1200] * 960).tobytes()
             self.mic.capture(word)
             self.owner.interrupt.assert_called_once_with(keep_audio=True)
             self.assertTrue(self.mic.pcm.endswith(word))
+
+    def test_sustained_motor_noise_then_short_speech(self):
+        import io
+        import wave
+
+        self.owner.processing = True
+        motor = audio.array("h", (int(2800 * math.sin(2 * math.pi * 50 * i / 16000)
+                                    + 350 * math.sin(2 * math.pi * 400 * i / 16000))
+                                  for i in range(16000)))
+        self.mic.capture(motor.tobytes() * 2)
+        self.owner.interrupt.assert_not_called()
+        self.owner.utterance.assert_not_called()
+        self.owner.preview.assert_not_called()
+        speech = audio.array("h", (x + int((1300 if i < 960 else 2500) * math.sin(2 * math.pi * 310 * i / 16000))
+                                   for i, x in enumerate(motor[:2560])))
+        self.mic.capture(speech.tobytes() + motor.tobytes())
+        self.owner.interrupt.assert_called_once_with(keep_audio=True)
+        self.owner.utterance.assert_called_once()
+        with wave.open(io.BytesIO(self.owner.utterance.call_args.args[0])) as clip:
+            samples = memoryview(clip.readframes(clip.getnframes())).cast("h")
+            self.assertLess(max(map(abs, samples[4000:6000])), 1000)
+            self.assertGreater(max(map(abs, samples[6400:9000])), 1600)
 
     def test_card_playback_only_marks_overlapping_words(self):
         word = audio.array("h", [900] * 1600).tobytes()
@@ -190,6 +213,8 @@ class FakeHarness(actions.Actions):
         self.pending = None
         self.awaiting = None
         self.last_grade = None
+        self.browser_history = []
+        self.grade_time = 0
         self.restoring = None
         self.selection_request = None
         self.permissions = {k: True for k in actions.LABELS}
@@ -401,6 +426,7 @@ class VoiceActionsSafetyTest(unittest.TestCase):
     def test_small_scroll_shortcuts_and_free_form_followups(self):
         for locale, study, browser, up, down, followup in (
             ("en-US", "scroll {}", "scroll browser {}", "up", "down", "more down"),
+            ("en-US", "scroll {}", "scroll browser {}", "above", "below", "more above"),
             ("it-IT", "scorri {}", "scorri {} nel browser", "su", "giù", "ancora più su"),
             ("es-ES", "desplázate hacia {}", "desplázate hacia {} en el navegador", "arriba", "abajo", "más abajo"),
             ("fr-FR", "fais défiler vers {}", "fais défiler le navigateur vers {}", "le haut", "le bas", "plus haut"),
@@ -851,6 +877,27 @@ class VoiceActionsSafetyTest(unittest.TestCase):
         self.assertEqual(self.run_action("decks", {"query": "6"}, "six")["status"], "failed")
         self.assertFalse(self.h.studied)
 
+    def test_none_of_those_dismisses_or_replaces_suggestions(self):
+        for phrase in ("No, it's none of those.", "None of these", "No, none of them"):
+            self.run_action("decks", {"query": "Languages"})
+            self.assertEqual(actions.direct(phrase, True), ("decks", {"query": "no"}))
+            self.run_action(*actions.direct(phrase, True), phrase)
+            self.assertFalse(self.h.panel.shown)
+        self.run_action("decks", {"query": "Languages"})
+        phrase = "No, it's none of those, you actually try to search something else"
+        self.assertIsNone(actions.direct(phrase, True))
+        state = self.h.context(phrase)
+        self.assertTrue(state["retry_deck_search"])
+        self.assertEqual(state["deck_query"], "languages")
+        self.assertTrue(set(state["choices"]).isdisjoint(state["available_decks"]))
+        self.run_action("decks", {"query": "math", "suggestions": [
+            "Languages::Italian", "Knowledge Base::Linear Algebra"
+        ]}, phrase)
+        self.assertEqual(self.h.panel.shown, [(22, "Knowledge Base::Linear Algebra")])
+        self.run_action("decks", {"query": "yes"}, "None of those, search for Python")
+        self.assertFalse(self.h.studied)
+        self.assertFalse(self.h.panel.shown)
+
     def test_named_deck_ignores_filler_and_preserves_duplicate_names(self):
         names = ["Work::Research", "Math", "Biology", "Music", "Economics"]
         self.h.set_decks(list(enumerate(names, 1)))
@@ -939,6 +986,20 @@ class VoiceActionsSafetyTest(unittest.TestCase):
 
     # --- Ratings & undo guards ---
 
+    def test_spoken_grading_and_controller_fallback(self):
+        self.assertEqual(actions.direct("Show answered.", False), ("show", {}))
+        for phrase in ("E.Z.", "Grade this flashcard as easy", "Score it easy"):
+            self.assertEqual(actions.direct(phrase, False), ("rate", {"rating": "easy"}))
+        mw.state = "review"
+        mw.reviewer.card = types.SimpleNamespace(id=1)
+        mw.reviewer.state = "answer"
+        for phrase, rating in (("Give this flashcard a good", "good"), ("Please score this one as easy", "easy"),
+                               ("Could you press the good button for me", "good")):
+            self.assertIsNone(actions.direct(phrase, False))
+            self.run_action("rate", {"rating": rating}, phrase)
+            mw.reviewer._answerCard.assert_called_with(actions.RATINGS[rating])
+            mw.reviewer._answerCard.reset_mock()
+
     def test_rate_guards_reveal_scale_negation_and_invention(self):
         mw.state = "review"
         mw.reviewer.card = types.SimpleNamespace(id=1)
@@ -952,6 +1013,12 @@ class VoiceActionsSafetyTest(unittest.TestCase):
         mw.reviewer.state = "answer"
         for args, spoken in [
             ({"rating": "easy"}, "Don't mark it easy"),
+            ({"rating": "easy"}, "Give this flashcard a good"),
+            ({"rating": "good"}, "Maybe give this a good"),
+            ({"rating": "good"}, "Explain good and easy"),
+            ({"rating": "good"}, "Give this a good or easy"),
+            ({"rating": "good"}, "If I got that right press good"),
+            ({"rating": "good"}, "Same as before"),
             ({"rating": "good"}, "good?"),
             ({"rating": "good"}, '"good"'),
             ({"rating": "easy"}, "good"),
@@ -1045,6 +1112,28 @@ class VoiceActionsSafetyTest(unittest.TestCase):
         self.assertEqual(self.h.events[-1]["status"], "failed")
         self.h.app.lookup.assert_not_called()
 
+    def test_search_phrase_with_chat_provider(self):
+        text = "Search major bottleneck with such chat GPT."
+        name, args = actions.direct(text, False, "en")
+        self.assertEqual((name, args), ("ask", {
+            "provider": "ChatGPT", "scope": "selection", "selection": "major bottleneck",
+        }))
+        mw.state = "review"
+        mw.reviewer.card = types.SimpleNamespace(id=7)
+        mw.reviewer.state = "question"
+        mw.web.page.return_value.runJavaScript.side_effect = lambda code, world, cb: cb("major bottleneck")
+        self.run_action(name, args, text)
+        self.h.app.lookup.assert_called_once_with(
+            "ChatGPT", "major bottleneck", mw.reviewer.card, scope="selection", voice=True
+        )
+        self.assertEqual(actions.direct("Search for C++ with Claude.", False),
+                         ("ask", {"provider": "Claude", "scope": "selection", "selection": "C++"}))
+        self.assertEqual(actions.direct("Search major bottleneck using LLM", False),
+                         ("ask", {"scope": "selection", "selection": "major bottleneck"}))
+        for phrase in ("Search major bottleneck with Google", "Search ChatGPT on Google",
+                       "Search major bottleneck with Claude and ChatGPT", "Don't search this with Claude"):
+            self.assertIsNone(actions.direct(phrase, False), phrase)
+
     def test_ask_uses_default_ask_ai_when_provider_omitted(self):
         mw.state = "review"
         mw.reviewer.card = types.SimpleNamespace(id=7)
@@ -1089,6 +1178,7 @@ class VoiceActionsSafetyTest(unittest.TestCase):
             ("Show.", ("show", {})),
             ("SHOW!", ("show", {})),
             ("show answer", ("show", {})),
+            ("Show the answer", ("show", {})),
             ("Show, answer!", ("show", {})),
             ("show result", ("show", {})),
             ("Show the result.", ("show", {})),

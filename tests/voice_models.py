@@ -16,6 +16,9 @@ CASES = (
     ("Scroll the browser down", "browser_scroll", {"direction": "down"}),
     ("How am I doing?", "stats", {}),
     ("Show the answer", "show", {}),
+    ("Show answered", "show", {}),
+    ("Give this flashcard a good", "rate", {"rating": "good"}),
+    ("Please score this one as easy", "rate", {"rating": "easy"}),
     ("Undo my last answer", "undo", {}),
     ("Turn on pass fail mode", "update_settings", {"name": "passFail", "value": "true"}),
 )
@@ -57,7 +60,8 @@ def main():
         for text, tool, expected in CASES:
             try:
                 result = providers.control(
-                    provider, base, key, args.model, text, STATE, list(providers.TOOLS)
+                    provider, base, key, args.model, text,
+                    dict(STATE, side="answer") if tool == "rate" else STATE, list(providers.TOOLS)
                 )
             except ValueError as exc:
                 print("Error", text, exc)
