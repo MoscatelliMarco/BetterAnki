@@ -29,6 +29,7 @@ def load_actions():
     operations.QueryOp = MagicMock()
 
     qt = types.ModuleType("aqt.qt")
+    qt.QDesktopServices = qt.QUrl = MagicMock()
     qt.QTimer = MagicMock()
     qt.Qt = MagicMock()
     qt.QPoint = MagicMock()
@@ -66,8 +67,8 @@ def load_actions():
 
     lookup_mod.targets = targets
 
-    voice_pkg = types.ModuleType("betteranki.voice")
-    voice_pkg.__path__ = [str(root / "betteranki" / "voice")]
+    panel = types.ModuleType("betteranki.voice.panel")
+    panel.Panel = MagicMock()
 
     stubs = {
         "aqt": aqt,
@@ -81,15 +82,110 @@ def load_actions():
         "betteranki": ba_pkg,
         "betteranki.collection": collection_mod,
         "betteranki.lookup": lookup_mod,
-        "betteranki.voice": voice_pkg,
+        "betteranki.voice.panel": panel,
     }
     with patch.dict(sys.modules, stubs):
+        from betteranki import voice
         from betteranki.voice import actions, audio
 
-    return actions, audio, mw
+    return actions, audio, mw, voice
 
 
-actions, audio, mw = load_actions()
+actions, audio, mw, voice = load_actions()
+
+
+class VisibilityTests(unittest.TestCase):
+    def setUp(self):
+        self.v = v = voice.Voice.__new__(voice.Voice)
+        v.config = dict(enabled=True, visibleOnly=True, wake=True, timeout=0)
+        v.panel = MagicMock()
+        v.panel.parentWidget.return_value = mw
+        v.audio = MagicMock()
+        v.store = MagicMock()
+        v.store.connection.return_value = ("Local", "", "", "test")
+        v.check = v.wake_model = MagicMock()
+        v.active = v.processing = True
+        v.visibility_paused = v.dead = v.history_dirty = False
+        v.epoch = 1
+        v.pending = v.thinking = None
+        v.installs = {}
+        v.recent = []
+        v.last = 0
+        v.next_visibility_check = 0
+        self.platform = self.enterContext(patch.object(mw.app, "platformName", return_value="cocoa"))
+        self.current = self.enterContext(patch.object(voice, "window_visible", return_value=False))
+        self.enterContext(patch.dict(sys.modules, {"betteranki.desktop": MagicMock()}))
+
+    def test_suspend_capture_and_resume_once(self):
+        v = self.v
+        v.tick()
+        v.tick()
+        self.assertFalse(v.listening())
+        self.assertFalse(v.processing)
+        self.assertEqual(v.epoch, 2)
+        v.audio.stop.assert_called_once()
+        self.current.return_value = True
+        v.tick()
+        v.tick()
+        self.assertTrue(v.listening())
+        v.audio.start.assert_called_once()
+        self.assertTrue(v.active)
+
+    def test_wake_guard_and_opt_out(self):
+        v = self.v
+        v.active = False
+        v.listen()
+        v.audio.start.assert_not_called()
+        v.config["visibleOnly"] = False
+        v.listen()
+        v.audio.start.assert_called_once()
+
+    def test_voice_tracks_panel_host_and_wake_checks_other_windows(self):
+        host = MagicMock()
+        self.v.panel.parentWidget.return_value = host
+        self.current.side_effect = lambda widget, platform: widget is host
+        for platform in ("cocoa", "windows", "xcb", "wayland"):
+            self.platform.return_value = platform
+            self.assertTrue(self.v.can_listen_here())
+            self.current.assert_called_with(host, platform)
+        self.v.active = False
+        with patch.object(mw.app, "topLevelWidgets", return_value=[mw, host]):
+            self.assertIs(self.v.visible_window(), host)
+
+    def test_command_rechecks_visibility_before_next_capture_poll(self):
+        self.current.return_value = True
+        self.assertTrue(self.v.check_visibility(capture=True))
+        self.current.return_value = False
+        self.assertFalse(self.v.listening())
+        self.v.audio.stop.assert_called_once()
+        self.assertFalse(self.v.check_visibility(capture=True))
+
+
+class TranscriptTests(unittest.TestCase):
+    def test_preview_and_final_ignore_standalone_thanks(self):
+        v = voice.Voice.__new__(voice.Voice)
+        v.active = True
+        v.dead = v.processing = v.previewing = False
+        v.pending = v.finalizing = v.selection_request = v.thinking = None
+        v.epoch = 1
+        v.config = {"language": "en"}
+        v.audio = MagicMock(pcm=bytearray())
+        v.panel = MagicMock()
+        v.store = MagicMock()
+        v.store.connection.return_value = ("Local", "", "", "test")
+        v.command = MagicMock()
+        v.listening = lambda: True
+        v.speech_terms = lambda: []
+        v.work = lambda run, done, fail: done("Thank you!")
+        v.preview(v.audio.pcm)
+        v.panel.update_text.assert_called_once_with("Listening", v.panel.transcript.text())
+        v.utterance(b"")
+        v.command.assert_not_called()
+        v.work = lambda run, done, fail: done("Good, thank you.")
+        v.utterance(b"")
+        v.command.assert_called_once_with("Good, thank you.")
+        v.selection_request = "select"
+        self.assertFalse(v.noise_transcript("Thank you!"))
 
 
 class CaptureTests(unittest.TestCase):
@@ -130,6 +226,24 @@ class CaptureTests(unittest.TestCase):
         self.mic.capture(audio.array("h", [1800] * 640).tobytes() + bytes(64000))
         self.owner.utterance.assert_not_called()
         self.owner.interrupt.assert_not_called()
+
+    def test_repeated_clinks_do_not_interrupt_or_transcribe(self):
+        self.owner.processing = True
+        clink = audio.array("h", (
+            int(9000 * math.exp(-i / 550) * math.sin(2 * math.pi * 3200 * i / 16000))
+            for i in range(3200)
+        )).tobytes()
+        self.mic.capture((clink + bytes(3200)) * 3 + bytes(36000))
+        self.owner.interrupt.assert_not_called()
+        self.owner.preview.assert_not_called()
+        self.owner.utterance.assert_not_called()
+
+        # Preserve a high-frequency onset followed by a short vowel.
+        vowel = audio.array("h", (int(1400 * math.sin(2 * math.pi * 220 * i / 16000))
+                                  for i in range(960))).tobytes()
+        self.mic.capture(clink[:1280] + vowel + bytes(16000))
+        self.owner.utterance.assert_called_once()
+        self.assertIn(vowel, self.owner.utterance.call_args.args[0])
 
     def test_long_request_retains_pause_and_partial_transcript(self):
         self.mic.capture(audio.array("h", ([900] * 640 + [1800] * 640) * 10).tobytes() + bytes(20000))
@@ -985,6 +1099,45 @@ class VoiceActionsSafetyTest(unittest.TestCase):
         self.assertEqual(actions.matches("pythn", DECKS)[0], (20, "Knowledge Base::SWE::Python"))
 
     # --- Ratings & undo guards ---
+
+    def test_leave_deck_prompt_in_each_command_language(self):
+        for code, rejection, show in (
+            ("en", "Wait, I do not want to go to a deck, I actually want you to", "show the answer"),
+            ("it", "No, non voglio aprire un mazzo", "mostra la risposta"),
+            ("es", "No quiero ir a un mazo", "muestra la respuesta"),
+            ("fr", "Je ne veux pas ouvrir un paquet", "affiche"),
+            ("pt", "Não quero abrir um baralho", "mostre"),
+            ("de", "Ich will keinen Stapel öffnen", "zeige"),
+            ("hu", "Nem akarok paklit nyitni", "mutasd"),
+            ("pl", "Nie chcę otwierać talii", "pokaż odpowiedź"),
+        ):
+            for language in ("", code):
+                with self.subTest(language=language, code=code):
+                    tail = actions.deck_correction(f"{rejection} {show}", True, language)
+                    self.assertEqual(actions.direct(tail, False, language), ("show", {}))
+                    self.assertTrue(actions.grammar(language).mentions_show("… " + show))
+        for language in ("", "es"):
+            self.assertEqual(actions.direct("Mostra la respuesta.", False, language), ("show", {}))
+        for text in ("No, Portuguese", "No, not Italian, Portuguese", "None of those, try again", "no good"):
+            self.assertIsNone(actions.deck_correction(text, True))
+        self.assertEqual(actions.deck_correction("None of those, show the answer", True), "show the answer")
+        self.assertIsNone(actions.deck_correction("Non voglio aprire un mazzo", True, "en"))
+
+    def test_clipped_grade_requires_an_explicit_request(self):
+        text = "I didn't want to go into any deck, I just wanted to answer goo to this question."
+        request = actions.deck_correction(text, True)
+        self.assertEqual(actions.explicit_rating(request), "good")
+        mw.state = "review"
+        mw.reviewer.card = types.SimpleNamespace(id=1)
+        self.run_action("rate", {"rating": "good"}, request)
+        mw.reviewer._answerCard.assert_not_called()
+        mw.reviewer.state = "answer"
+        self.run_action("rate", {"rating": "good"}, request)
+        mw.reviewer._answerCard.assert_called_once_with(actions.RATINGS["good"])
+        self.assertFalse(self.h.studied)
+        for text in ("goo", "go", "go to this question", "don't answer goo to this question",
+                     "answer goo to this question?", "answer goo or easy to this question"):
+            self.assertIsNone(actions.explicit_rating(text))
 
     def test_spoken_grading_and_controller_fallback(self):
         self.assertEqual(actions.direct("Show answered.", False), ("show", {}))

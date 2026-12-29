@@ -18,6 +18,27 @@ from voice import providers as api, runtime, store, study_stats  # noqa: E402
 
 
 class Providers(unittest.TestCase):
+    def test_visible_only_default_and_persistence(self):
+        with tempfile.TemporaryDirectory() as folder:
+            s = store.Store(folder)
+            self.assertTrue(s.public()["options"]["visibleOnly"])
+            s.change("visibleOnly", False)
+            s.db.close()
+            reopened = store.Store(folder)
+            self.assertFalse(reopened.config["visibleOnly"])
+            reopened.db.close()
+
+    def test_legacy_full_screen_opt_out_only_migrates_on_mac(self):
+        for platform in ("darwin", "win32", "linux"):
+            with tempfile.TemporaryDirectory() as folder, patch.object(store.sys, "platform", platform):
+                path = Path(folder) / ".betteranki-voice"
+                path.mkdir()
+                (path / "settings.json").write_text(json.dumps({"options": {"activeSpaceOnly": False}}))
+                s = store.Store(folder)
+                self.assertEqual(s.config["visibleOnly"], platform != "darwin")
+                self.assertNotIn("activeSpaceOnly", s.config)
+                s.db.close()
+
     def test_budget_discovery_and_persistence(self):
         rows = [
             {"id": "vendor/chat", "supported_parameters": ["tools"]},

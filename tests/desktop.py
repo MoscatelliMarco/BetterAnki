@@ -987,6 +987,68 @@ def check_study_click(addon):
     print("Study Now mouse checks passed")
 
 
+def check_deck_today(addon):
+    from unittest.mock import patch
+    from betteranki import collection
+
+    did = mw.col.decks.by_name("Knowledge Base")["id"]
+    page = collection.deck_overview(mw.col, did)
+    for design, counts, due, captions in (
+        ("swiss", [969, 2, 2], [48, 2, 1], ["48 due today", "All due today", "1 to start today"]),
+        ("still", [969, 2, 2], [0, 1, 0], ["0 due today", "1 due today", "0 to start today"]),
+        ("swiss", [0, 0, 0], [0, 0, 0], ["0 due today", "0 due today", "0 to start today"]),
+    ):
+        addon.conf.update(design=design, theme="dark")
+        addon.appearance()
+        addon.refresh()
+        pump(500)
+        with patch.object(collection, "deck_overview", return_value=dict(page, counts=counts, due=due)):
+            click(f'.row .name[data-deck="{did}"]', wait=500)
+        assert js("document.querySelector('.deckHeading span').textContent") == f"{sum(counts)} cards · {sum(due)} today"
+        assert js("[...document.querySelectorAll('.deckDue')].map(e=>e.textContent)") == captions
+        assert js("""[...document.querySelectorAll('.deckDue')].every(e =>
+            getComputedStyle(e).color === getComputedStyle(e.previousElementSibling).color &&
+            e.getBoundingClientRect().top >= e.previousElementSibling.getBoundingClientRect().bottom)""")
+        shot(f"due-{design}-{sum(due)}")
+        click(".deckSummary .miniLink", wait=350)
+    print("Deck today checks passed")
+
+
+def check_review_dialogs(addon):
+    from unittest.mock import patch
+    from aqt.deckoptions import _deck_prompt_dialog
+    from aqt.qt import QDialog, QPushButton
+    from aqt.sound import RecordDialog
+
+    decks = [mw.col.decks.by_name(name) for name in ("Knowledge Base", "Knowledge Base::SWE")]
+    for design, theme, bg, accent in (
+        ("swiss", "dark", "#181917", "#ff603d"),
+        ("still", "light", "#fafafa", "#262626"),
+        ("native", "dark", None, None),
+    ):
+        addon.conf.update(design=design, theme=theme, accent="orange")
+        _deck_prompt_dialog(decks)
+        chooser = app.activeModalWidget()
+        assert type(chooser) is QDialog
+        chooser.reject()
+        with patch.object(RecordDialog, "_start_recording"):
+            recorder = RecordDialog(mw, mw, lambda path: None)
+        for dialog in (chooser, recorder):
+            if bg:
+                assert bg in dialog.styleSheet() and accent in dialog.styleSheet()
+                assert all(button.width() >= button.minimumSizeHint().width()
+                           for button in dialog.findChildren(QPushButton))
+            else:
+                assert not dialog.property("betterAnkiDialog")
+            dialog.hide()
+            dialog.deleteLater()
+        unrelated = QDialog(mw)
+        unrelated.show()
+        assert not unrelated.property("betterAnkiDialog")
+        unrelated.reject()
+    print("Review dialogs passed")
+
+
 def check_study_keys(addon):
     from unittest.mock import patch
     from aqt.qt import Qt, QTimer
@@ -1073,6 +1135,55 @@ def check_study_keys(addon):
             assert mw.bottomWeb.isVisible() and js("!!document.querySelector('#ba-decks')", mw.web)
             click("#ba-decks", mw.web, wait=800)
     print("Study shortcuts passed")
+
+
+def check_native_footer(selector):
+    def style(web, selector):
+        return js("""(() => {
+            const s = getComputedStyle(document.querySelector('%s button'));
+            return [s.backgroundColor, s.color, s.border, s.borderRadius, s.padding, s.fontSize, s.fontWeight, s.boxShadow];
+        })()""" % selector, web)
+    actual = style(mw.web, selector)
+    stock = style(mw.bottomWeb, "#header")
+    assert actual == stock, (actual, stock)
+
+
+def check_native_finished(addon):
+    empty = mw.col.decks.id("Empty")
+    addon.conf.update(design="swiss", showPet=True, pet="bird", petPages="all", theme="dark")
+    addon.appearance()
+    pump(350)
+    for direct in (True, False):
+        if direct:
+            addon.study(str(empty), lambda: None)
+            pump(1100)
+            assert js("!!document.querySelector('meta[name=ba-finished]')", mw.web)
+            click(".brand", mw.toolbarWeb, wait=500)
+        else:
+            mw.col.decks.select(empty)
+            mw.moveToState("overview")
+            pump(850)
+            assert mw.web.page().scripts().find("betteranki-finished")
+            mw.moveToState("deckBrowser")
+            pump(500)
+            click(".brand", wait=500)
+        click("[data-pref=design][data-value=native]", wait=800)
+        click("[data-close-settings]", wait=500)
+        if not direct:
+            mw.moveToState("overview")
+            pump(900)
+        assert mw.web.url().path() == "/congrats", mw.web.url()
+        assert js("!!document.querySelector('.congrats') && !document.querySelector('#ba-decks, meta[name=ba-finished]')", mw.web)
+        assert not mw.web.page().scripts().find("betteranki-finished")
+        check_native_footer("#ba-finished-actions")
+        shot(f"native-finished-{direct}")
+        if direct:
+            mw.moveToState("deckBrowser")
+            pump(500)
+            click(".ba-native-settings-link", mw.toolbarWeb, wait=500)
+            click("[data-pref=design][data-value=swiss]", wait=500)
+            click("[data-close-settings]", wait=500)
+    print("Native finished checks passed")
 
 
 def check_finished_back(addon):
@@ -1719,6 +1830,34 @@ def check_voice_capture(addon):
             assert [name for _, name in voice.decks] == ["Knowledge Base::Economics"]
             voice.command("No, it's none of those")
             assert not voice.decks
+            with patch.object(voice, "execute") as execute:
+                voice.decks = [(1, "Default"), (2, "Languages")]
+                voice.deck_reply_pending = True
+                voice.command("I didn't want to go into any deck, I just wanted to answer goo to this question.")
+                execute.assert_called_once_with("rate", {"rating": "good"}, "answer goo to this question.")
+                assert not voice.decks
+            voice.command("Wait, I do not want to go to a deck, I actually want you to explain my progress")
+            run, done, _ = job.call_args.args
+            run()
+            state, tools = controller.call_args.args[-2:]
+            assert not {"decks", "find_deck", "start"}.intersection(tools)
+            assert not {"choices", "available_decks", "deck_search"}.intersection(state)
+            assert not controller.call_args.kwargs["history"]
+            done(("reply", {"text": "OK"}))
+        # A late transcript must not act on the card after hiding and restoring Anki.
+        with patch.object(voice, "command") as command:
+            voice.utterance(b"test", voice.snapshot())
+            complete = job.call_args.args[1]
+            mw.hide()
+            voice.tick()
+            assert voice.active and voice.visibility_paused and not audio.source
+            assert not audio.watchdog.isActive()
+            mw.show()
+            pump(200)
+            voice.tick()
+            assert voice.active and not voice.visibility_paused and audio.source
+            complete("Good")
+            command.assert_not_called()
         voice.close()
         assert not voice.conversation
         assert not audio.watchdog.isActive()
@@ -2321,7 +2460,16 @@ def check_pets(addon):
     click("[data-category=Study]")
     click("[data-pref=pet][data-value=dog]")
     click("[data-pref=petPages][data-value=all]")
-    click("[data-close-settings]", wait=3100)
+    # Closing the dialog must not hide the sprite until the next paint.
+    assert js("""(() => {
+        const dog = document.querySelector('#ba-pet');
+        const before = dog.getBoundingClientRect();
+        document.querySelector('[data-close-settings]').click();
+        const after = dog.getBoundingClientRect();
+        return dog.parentNode === document.body && after.width === before.width &&
+            Math.abs(before.x-after.x)<1 && Math.abs(before.y-after.y)<1;
+    })()""")
+    pump(3100)
     for page in ("Stats", "Browse", "Add", "Decks"):
         click(f".tabs [data-view={page}]", wait=450)
         assert js(f"{box}.right > 0 && {box}.left < innerWidth && {pet}.offsetWidth === 58"), (
@@ -2549,7 +2697,21 @@ def check_pets(addon):
     assert js(f"Math.abs({box}.bottom-innerHeight+80)<2", mw.web)
     assert js(f"{REVIEW_ROOT}.querySelector('#ansbut').getBoundingClientRect().top === {box}.bottom", mw.web)
     shot("bird-show-answer")
-    click(".brand", mw.toolbarWeb, wait=650)
+    # The dialog covers the perch. Fly clear instead of instantly landing
+    # outside the dialog, and keep that flight when closing mid-climb.
+    click(".brand", mw.toolbarWeb, wait=350)
+    takeoff = js("window.BA.petPose().animation.motion")
+    assert takeoff["mode"] == "fly", takeoff
+    click("[data-close-settings]", wait=220)
+    continued = js("window.baPet.pose().animation.motion", mw.web)
+    assert continued["mode"] == "fly" and continued["start"] == takeoff["start"], continued
+    click(".brand", mw.toolbarWeb, wait=300)
+    assert js(mode) == "fly"
+    for _ in range(120):
+        if js(mode) == "rest":
+            break
+        pump(50)
+    assert js(mode) == "rest"
     assert js("""(() => {
         const dialog = document.querySelector('#preferences');
         const menu = dialog.getBoundingClientRect();
@@ -3250,6 +3412,7 @@ def check_native_theme(addon):
     assert max(geom["widths"]) - min(geom["widths"]) <= 2, geom
     assert max(geom["lefts"]) - min(geom["lefts"]) <= 2, geom
     assert geom["widths"][0] >= 700, geom
+    check_native_footer("#ba-native-deck-footer")
     shot("native-decks")
 
     # XP breakdown & Daily challenges dialogs + Fun fact refresh on native DeckBrowser.
@@ -3336,7 +3499,14 @@ def check_native_theme(addon):
     orig_vals = js("['new-count','learn-count','review-count'].map(c => document.querySelector('#ba-native-overview-orig .' + c)?.textContent.trim() || '0')", mw.web)
     assert due_vals == orig_vals == ["6", "2", "4"], (due_vals, orig_vals)
     assert all_vals == ["6", "2", "10"], all_vals
+    assert js("[...document.querySelectorAll('.ba-native-mix-due')].map(e=>e.textContent)", mw.web) == [
+        "6 to start today", "All due today", "4 due today"
+    ]
     assert js("document.querySelector('.ba-native-mix-head small')?.textContent.includes('18')", mw.web)
+    assert js("""[...document.querySelectorAll('.ba-native-mix-item')].every(item => {
+        const [label, percent, count, due] = [...item.children].map(e => e.getBoundingClientRect());
+        return count.left > percent.right && count.top < percent.bottom && due.top >= percent.bottom;
+    })""", mw.web)
     shot("native-overview-unified")
     # Return to Python deck for the rest of the checks.
     mw.col.decks.select(int(py_did))
@@ -4156,9 +4326,17 @@ def check_voice(addon):
         "Models", "Behavior", "Tools", "History"
     ]
     assert not {"speaker", "replies", "feedback"}.intersection(voice.public()["options"])
+    assert js("document.querySelector('#v-visibleOnly') === null")
     # Check Behavior tab: Default Ask AI buttons, expandable wake phrase, compact choices
     click("[data-vtab=Behavior]")
     pump(200)
+    assert js("document.querySelector('#v-visibleOnly').checked")
+    tip = js("document.querySelector('#v-visibleOnly').closest('.prefToggle').querySelector('[data-info]').dataset.info")
+    assert "wake detection" in tip and ("On Linux" in tip) == sys.platform.startswith("linux")
+    for value in (False, True):
+        click("#v-visibleOnly")
+        pump(150)
+        assert voice.config["visibleOnly"] is value
     assert js("document.querySelectorAll('.vSiteChoices button').length") >= 1
     assert not js("document.querySelector('.vRoot').textContent.includes('Solid is the default')")
     assert js("document.querySelector('[data-vopt=panelStyle][data-value=solid]').getAttribute('aria-pressed')") == "true"
@@ -5089,8 +5267,14 @@ def check():
         return
     if os.getenv("BA_TEST_STUDY_CLICK") or os.getenv("BA_TEST_STUDY_SPEED") or os.getenv("BA_TEST_EDIT_PET"):
         return check_study_click(addon)
+    if os.getenv("BA_TEST_DECK_TODAY"):
+        return check_deck_today(addon)
+    if os.getenv("BA_TEST_REVIEW_DIALOGS"):
+        return check_review_dialogs(addon)
     if os.getenv("BA_TEST_STUDY_KEYS"):
         return check_study_keys(addon)
+    if os.getenv("BA_TEST_NATIVE_FINISHED"):
+        return check_native_finished(addon)
     if os.getenv("BA_TEST_FINISHED_BACK"):
         return check_finished_back(addon)
     if os.getenv("BA_TEST_MOTION"):
@@ -5453,6 +5637,11 @@ def check():
     assert options._ready
     pump(300)
     assert js("document.documentElement.dataset.ba", options.web) == "dark"
+    assert js("""(() => {
+        const rect = selector => document.querySelector('.button-bar ' + selector).getBoundingClientRect();
+        const select = rect('.select-container'), divider = rect('.select-container .chevron');
+        return divider.height >= select.height - 2 && rect('button.chevron').left - rect('button.primary').right >= 4;
+    })()""", options.web)
     for tone, accent in [("dark", "rgb(255, 96, 61)"), ("light", "rgb(220, 73, 31)")]:
         js(f'document.documentElement.dataset.ba="{tone}"', options.web)
         pump(150)
