@@ -116,6 +116,10 @@ The controller interprets commands. Choose OpenAI, Claude, Gemini, Kimi, DeepSee
 
 Edit either binding under **Voice → Behavior** or **Shortcuts**. Wake detection runs only with a local transcriber selected. When the panel is closed and wake detection is inactive, BetterAnki releases the microphone. Set an idle timeout or say “Close voice assistant” to end a session.
 
+**Voice → Behavior → Listen only when Anki is visible** is on by default. When you hide, minimize or fully cover the voice panel’s window, or switch to another workspace, BetterAnki releases the microphone and cancels unfinished speech requests. Listening resumes when the window is visible again. A partially visible window counts, even on a second monitor. The same setting applies to wake detection while the panel is closed.
+
+On Linux, detection depends on the desktop and display backend. If the desktop does not report that a window is covered or on another workspace, the microphone can stay active. To stop listening manually, close the voice panel and turn off the wake phrase.
+
 The same voice panel follows you across Decks, Add, Browse, Stats, Settings, deck overview and review, including separate Native windows. Apple Speech and local models show partial text as you speak. Cloud transcription shows “Transcribing…” until the service returns the final text. If a command requires an active card, the panel explains why it cannot run outside review.
 
 The panel opens at the bottom left at 364 px wide. Drag it to move it or drag either side to adjust its width. Assistant replies, tool results and errors appear as text only. Click **Stop** or start a new command to cancel a response in progress.
