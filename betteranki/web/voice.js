@@ -68,8 +68,13 @@ function updateVoiceProgress(downloads) {
   if (!prefs.voice) return;
   prefs.voice.downloads = downloads;
   for (const [id, { text }] of Object.entries(downloads)) {
-    const box = $(`.vModel[data-model="${CSS.escape(id)}"] .vModelProgress`);
-    if (!box) continue;
+    const card = $(`.vModel[data-model="${CSS.escape(id)}"]`);
+    if (!card) continue;
+    const box = card.querySelector(".vModelProgress");
+    if (!box) {
+      updateVoiceInstall({ id, voice: prefs.voice });
+      continue;
+    }
     const label = box.querySelector(".vProgressText");
     if (label.textContent === text) continue;
     label.innerHTML = voiceProgressLabel(text);
@@ -187,6 +192,8 @@ function voiceCatalog(kind, onlyId) {
             }">${open ? "−" : "+" + (codes.length - 6)}</button>`
           : "";
       return `<div class="vModel" data-model="${esc(id)}">
+      <img class="vModelLogo" width="24" height="24" alt="${esc(m.maker)}" data-info="${esc(m.maker)}"
+        src="${prefs.providerIcons[m.maker === "OpenAI" ? "ChatGPT" : m.maker]}">
       <div class="vModelMain">
         <div class="vModelTitle"><b>${esc(m.name)}</b><span class="vModelSize">${esc(size)}</span></div>
         <div class="vModelDesc">${esc(m.description)}</div>
@@ -643,7 +650,19 @@ async function voiceDo(op, params = {}, errorTarget = "global") {
   } catch (error) {
     voiceSetProblem(errorTarget, error.message);
   }
-  if (category === "Voice" && $("#preferences")?.open) drawSettings();
+  if (category !== "Voice" || !$("#preferences")?.open) return;
+  drawSettings();
+  if (op === "set" && params.value === "Local" && ["controller", "speech"].includes(params.name)) {
+    const group = $(`[data-drop="voice:${params.name}"]`)?.closest(".vGroup");
+    const progress = group?.querySelector(".vModelProgress");
+    if (!progress) return;
+    const pane = $("#preferences .settings");
+    const bar = progress.getBoundingClientRect();
+    const top = $(".vHeader").getBoundingClientRect().bottom;
+    const bottom = pane.getBoundingClientRect().bottom;
+    if (bar.bottom > bottom) pane.scrollTop += bar.bottom - bottom + 12;
+    else if (bar.top < top) pane.scrollTop += bar.top - top - 12;
+  }
 }
 document.addEventListener("change", e => {
   const key = e.target.dataset.voice;

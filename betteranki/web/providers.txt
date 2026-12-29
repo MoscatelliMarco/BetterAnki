@@ -10,3 +10,10 @@ Yandex https://commons.wikimedia.org/wiki/File:Yandex_icon.svg
 Qwant https://commons.wikimedia.org/wiki/File:Qwant-Icone-2022.svg
 Claude https://commons.wikimedia.org/wiki/File:Claude_AI_symbol.svg
 Gemini https://commons.wikimedia.org/wiki/File:Google-gemini-icon.svg
+
+Local voice model marks (64 px PNGs). Whisper and Qwen reuse the project’s ChatGPT and Qwen marks.
+QVAC https://huggingface.co/qvac
+Liquid AI https://huggingface.co/LiquidAI
+Moondream https://huggingface.co/moondream
+Apple https://cdn.jsdelivr.net/npm/@lobehub/icons-static-png@latest/light/apple.png
+Cohere https://cdn.jsdelivr.net/npm/@lobehub/icons-static-png@latest/light/cohere-color.png

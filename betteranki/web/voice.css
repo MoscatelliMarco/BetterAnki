@@ -57,9 +57,9 @@
   border-radius: 0;
 }
 
-#preferences .vGroup { display: flex; flex-direction: column; align-items: stretch; padding: 4px 0 18px; gap: 10px; }
+#preferences .vGroup { display: flex; flex-direction: column; align-items: stretch; padding: 4px 0 12px; gap: 10px; }
 #swiss #preferences .vGroup > :is(.vModel, .vLine, .choices, .vRevealRow, small) { width: 100%; align-self: stretch; }
-#preferences .vGroup + .vGroup { border-top: 1px solid var(--vBorder); padding-top: 16px; }
+#preferences .vGroup + .vGroup { border-top: 1px solid var(--vBorder); padding-top: 12px; }
 #preferences .vAskGroup { padding-bottom: 12px; gap: 8px; }
 .vLine, .vField { display: flex; align-items: center; justify-content: space-between; min-width: 0; gap: 8px; }
 .vLine { padding: 7px 4px; font-size: 14px; }
@@ -129,7 +129,20 @@
 }
 #preferences .vRoot .vDropBtn[aria-expanded=true] svg { transform: rotate(180deg); }
 #preferences .vRoot .vDropBtn:is(:focus, :focus-visible, [aria-expanded=true]) { border-color: var(--hot); outline: none; }
-.vRoot .vDrop:has(.vProvider) { width: min(58%, 300px); }
+.vRoot .vDrop:has(.vProvider) { width: min(58%, 260px); }
+#preferences .vRoot .vProvider {
+  height: 40px;
+  min-height: 40px;
+  padding: 8px 12px;
+  font-size: 14px;
+  font-weight: 450;
+}
+.vRoot .vProvider + .dropmenu { padding: 7px; }
+.vRoot .vProvider + .dropmenu button {
+  padding: 8px 10px;
+  font-size: 14px;
+  font-weight: 450;
+}
 #preferences .vRoot .vModelMenu button {
   font-weight: 500;
   font-size: 14px;
@@ -278,7 +291,7 @@
 /* Local model cards, descriptions, inline progress bar, and Reveal button */
 #preferences .vModel {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 8px 12px;
   border: 1px solid var(--vBorder);
   border-radius: var(--radius2);
@@ -286,6 +299,7 @@
   font-size: 14px;
   align-items: center;
 }
+.vModelLogo { align-self: start; margin-top: 2px; object-fit: contain; }
 .vModelMain { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .vModelTitle { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .vModelSize { font-size: 12px; color: var(--sub); font-weight: 400; white-space: nowrap; }
@@ -576,13 +590,12 @@ dialog.vConfirm .vConfirmDanger:focus-visible { outline: 2px solid var(--hot); o
 @container (max-width: 460px) {
   .vRoot .vLine { flex-wrap: wrap; }
   .vRoot .vLine :is(.vField, .vDrop, .vModelPickRow) { width: 100%; }
-  #preferences .vRoot .vModel { grid-template-columns: minmax(0, 1fr); }
-  .vRoot .vModelActions { justify-content: flex-end; }
+  #preferences .vRoot .vModel { grid-template-columns: auto minmax(0, 1fr); }
+  .vRoot .vModelActions { grid-column: 1 / -1; justify-content: flex-end; }
   #preferences .vRoot .binding { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .vRoot .binding > span { grid-column: 1 / -1; }
   #preferences .vRoot .vChoiceRow .choices { flex-basis: 100%; margin-left: 0; }
   #preferences .vRoot .vSessionMore { padding-left: 4px; }
 }
-#swiss #preferences .vGroup { border-top: 0; }
-#swiss #preferences .vGroup + .vGroup { margin-top: 16px; }
+#swiss #preferences .vGroup:first-child { border-top: 0; }
 #swiss #preferences .vGroup > :is(.vModel, .vLine, .choices, .vRevealRow, small) { margin-inline: 0; }

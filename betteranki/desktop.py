@@ -179,7 +179,7 @@ def provider_art(name, dark):
             for x in range(image.width()):
                 ink.setAlpha(min(255, round((255 - image.pixelColor(x, y).red()) * 255 / 178)))
                 image.setPixelColor(x, y, ink)
-    elif dark and name in ("ChatGPT", "Grok"):
+    elif dark and name in ("ChatGPT", "Grok", "Apple", "Liquid AI"):
         image = QImage(str(png))
         image.invertPixels()
     else:
@@ -193,7 +193,7 @@ def provider_art(name, dark):
 @cache
 def provider_icons(dark):
     icons = {}
-    for name in (*lookup.ENGINES, *lookup.CHATS):
+    for name in (*lookup.ENGINES, *lookup.CHATS, "Apple", "Cohere", "Liquid AI", "Moondream", "QVAC"):
         kind, data = provider_art(name, dark)
         icons[name] = f"data:image/{kind};base64," + base64.b64encode(data).decode()
     return icons

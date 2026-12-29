@@ -211,6 +211,7 @@ class Runtime:
         if MAC:
             items["mac"] = dict(
                 name="Apple Speech",
+                maker="Apple",
                 size=0,
                 kind="speech",
                 ready=True,
@@ -224,6 +225,7 @@ class Runtime:
                 continue
             items[k] = dict(
                 name=m["name"],
+                maker=m["maker"],
                 size=m["size"],
                 kind=m["kind"],
                 ready=self.available(k),

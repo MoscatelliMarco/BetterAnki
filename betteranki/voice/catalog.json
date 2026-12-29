@@ -1,38 +1,43 @@
 {
   "models": {
     "bot": {
+      "maker": "QVAC",
       "name": "BotPsy 0.8B",
       "kind": "controller",
       "size": 811843040,
       "url": "https://huggingface.co/qvac/BotPsy-0.8B-GGUFs/resolve/17bb36aa29c58fcde8e321aaaad3f2f7372aa655/botpsy-0.8b-q8_0.gguf",
       "sha": "3ad45ab73cc5a45a200cda373f9cf7262741cc005b6e32b3a6221cb0c28e06be",
-      "description": "Turns short requests into Anki actions, like opening a deck or rating a card."
+      "description": "The smallest and fastest model for short commands."
     },
     "lfm": {
+      "maker": "Liquid AI",
       "name": "LFM2.5 2.6B",
       "kind": "controller",
       "size": 1939744768,
       "url": "https://huggingface.co/LiquidAI/LFM2.5-2.6B-GGUF/resolve/e7caca5d835a3901a8e0d63e94009429bafafdfc/LFM2.5-2.6B-Q5_K_M.gguf",
       "sha": "17ce54cc676e15e572adebfeeed8da6abd12b0f68d595be19b59e662476c21b3",
-      "description": "Picks out details like deck names and date ranges from longer requests."
+      "description": "A compact choice for everyday commands and corrections."
     },
     "q4": {
+      "maker": "Qwen",
       "name": "Qwen3.5 4B",
       "kind": "controller",
       "size": 3525956768,
       "url": "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/Qwen3.5-4B-Q6_K.gguf",
       "sha": "fdedd781c9ce676ab66b018ca247ff78e8a33c98098a822c1e2d5075e7718f66",
-      "description": "A multilingual model for everyday questions, short explanations and Anki commands."
+      "description": "A solid choice for longer commands and mid-sentence corrections."
     },
     "q9": {
+      "maker": "Qwen",
       "name": "Qwen3.5 9B",
       "kind": "controller",
       "size": 6577841376,
       "url": "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810b007914f3a7950a8d1b469d598a5/Qwen3.5-9B-Q5_K_M.gguf",
       "sha": "dc2a39aef291f91a9116ad214058da0d86eb648743a124bd8c333787c4b9c91c",
-      "description": "Stronger than 4B at following detailed instructions and solving complex problems."
+      "description": "A strong model for technical explanations and understanding words in context."
     },
     "base": {
+      "maker": "OpenAI",
       "name": "Whisper Base",
       "kind": "speech",
       "size": 147951465,
@@ -41,6 +46,7 @@
       "description": "OpenAI’s lightweight speech recognition model for quick dictation on older hardware."
     },
     "small": {
+      "maker": "OpenAI",
       "name": "Whisper Small",
       "kind": "speech",
       "size": 264464607,
@@ -48,7 +54,17 @@
       "sha": "49c8fb02b65e6049d5fa6c04f81f53b867b5ec9540406812c643f177317f779f",
       "description": "Trades some of Base’s speed for more accurate multilingual dictation."
     },
+    "cohere-2-nano": {
+      "maker": "Cohere",
+      "name": "Cohere Transcribe 2 Nano",
+      "kind": "speech",
+      "backend": "fluid",
+      "size": 456000000,
+      "codes": "AR DE EL EN ES FR IT JA KO NL PL PT VI ZH",
+      "description": "A compact version of Transcribe 2 for faster dictation with less memory."
+    },
     "turbo": {
+      "maker": "OpenAI",
       "name": "Whisper Large v3 Turbo",
       "kind": "speech",
       "size": 574041195,
@@ -57,6 +73,7 @@
       "description": "Transcribes speech faster than Whisper Large v3 with a small loss in accuracy."
     },
     "parakeet-ultra": {
+      "maker": "Moondream",
       "name": "Parakeet Ultra",
       "kind": "speech",
       "backend": "fluid",
@@ -64,21 +81,23 @@
       "codes": "BG HR CS DA NL EN ET FI FR DE EL HU IT LV LT MT PL PT RO RU SK SL ES SV UK",
       "description": "Handles background noise."
     },
+    "large-v3": {
+      "maker": "OpenAI",
+      "name": "Whisper Large V3",
+      "kind": "speech",
+      "size": 3095033483,
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3.bin",
+      "sha": "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2",
+      "description": "The full multilingual Whisper model. Requires more memory and transcribes more slowly than Turbo."
+    },
     "cohere-2": {
+      "maker": "Cohere",
       "name": "Cohere Transcribe 2",
       "kind": "speech",
       "backend": "fluid",
       "size": 4257000000,
       "codes": "AR DE EL EN ES FR IT JA KO NL PL PT VI ZH",
       "description": "Cohere’s most accurate option for speech with varied accents or background noise."
-    },
-    "cohere-2-nano": {
-      "name": "Cohere Transcribe 2 Nano",
-      "kind": "speech",
-      "backend": "fluid",
-      "size": 456000000,
-      "codes": "AR DE EL EN ES FR IT JA KO NL PL PT VI ZH",
-      "description": "A compact version of Transcribe 2 for faster dictation with less memory."
     }
   },
   "runtimes": {
