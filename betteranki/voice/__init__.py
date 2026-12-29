@@ -8,7 +8,7 @@ from aqt import mw, gui_hooks
 from aqt.qt import QDesktopServices, QTimer, QUrl
 
 from . import providers, study_stats
-from .actions import Actions, LABELS, check_lookup, direct
+from .actions import Actions, LABELS, check_lookup, direct, explicit_rating, retry_decks
 from .audio import Audio, encode, normalized
 from .commands import fold, grammar
 from .panel import Panel
@@ -25,13 +25,17 @@ class Voice(Actions):
         self.runtime = Runtime(self.store.path / "models")
         self.active = self.dead = self.processing = False
         self.decks = []
+        self.deck_reply_pending = False
         self.recent = deque(maxlen=12)
-        self.exchange = None
+        self.conversation = deque(maxlen=4)
+        self.current_request = ""
         self.previewing = False
         self.finalizing = None
         self.thinking = None
         self.selection_request = None
         self.pending = self.awaiting = self.last_grade = None
+        self.browser_history = []
+        self.grade_time = 0
         self.installs = {}
         self.install_errors = {}
         self.session = ""
@@ -128,6 +132,8 @@ class Voice(Actions):
             if p["name"] == "tool/decks" and not self.allowed("decks"):
                 self.decks = []
                 self.panel.choices([])
+            if not self.allowed("undo"):
+                self.clear_browser_history()
             if p["name"] == "tool/undo" and self.last_grade:
                 self.last_grade[2]["canUndo"] = self.allowed("undo")
                 self.panel.refresh()
@@ -218,6 +224,7 @@ class Voice(Actions):
                 self.store.db.execute("DELETE FROM events")
             self.store.db.commit()
             self.last_grade = None
+            self.clear_browser_history()
             self.panel.reset()
             return reply(self.store.history())
         raise ValueError("Unknown voice option.")
@@ -301,6 +308,7 @@ class Voice(Actions):
         self.listen()
 
     def interrupt(self, *, keep_audio=False):
+        self.deck_reply_pending = False
         self.cancel_processing(keep_audio=keep_audio)
         self.touch()
         self.panel.update_text("Listening")
@@ -314,9 +322,10 @@ class Voice(Actions):
             self.panel.refresh()
         self.finalizing = None
         self.recent.clear()
-        self.exchange = None
+        self.current_request = ""
         self.processing = False
         if not keep_audio:
+            self.conversation.clear()
             self.audio.reset()
         if self.thinking:
             self.thinking.pop("phase", None)
@@ -361,7 +370,6 @@ class Voice(Actions):
             if not self.processing and self.panel.status in ("Transcribing…", "Loading the model…"):
                 self.panel.update_text("Listening")
             self.selection_request = None
-            self.exchange = None
 
     def tick(self):
         if self.dead:
@@ -436,7 +444,15 @@ class Voice(Actions):
         )
 
     def utterance(self, wav, snapshot=None, *, playback=False):
-        if self.processing or self.pending or not self.listening():
+        if not self.listening():
+            return
+        # A short, even-volume word can reach the end of speech without
+        # triggering the early interruption in Audio.frame.
+        if self.active and not playback and (
+            self.thinking is not None or (self.pending and self.pending["tool"] == "stats")
+        ):
+            self.interrupt(keep_audio=True)
+        if self.processing or self.pending:
             return
         epoch = self.epoch
         active = self.active
@@ -476,6 +492,13 @@ class Voice(Actions):
                 return self.error(error)
             text = text.strip()
             if active:
+                # Common non-speech transcriptions. Don't discard a longer
+                # instruction such as "Good, thank you" or a requested selection.
+                if not self.selection_request and (normalized(text) in {
+                    "thank you", "thanks", "thank you thank you", "thanks for watching", "thank you for watching",
+                } or text.casefold() in {"[music]", "[silence]", "[background noise]"}):
+                    self.panel.update_text("Listening")
+                    return
                 if playback and direct(text, False, language) != ("pause_audio", {}):
                     self.panel.update_text("Listening")
                     return
@@ -495,6 +518,11 @@ class Voice(Actions):
         self.history_dirty = True
 
     def log(self, kind, text):
+        if kind == "user":
+            self.current_request = text[:240]
+        elif kind == "assistant" and self.current_request:
+            self.conversation.append((self.current_request, text[:420]))
+            self.current_request = ""
         event = dict(kind=kind, text=text)
         self.record(event)
         return event
@@ -524,6 +552,11 @@ class Voice(Actions):
         self.last = time.monotonic()
         self.panel.add_trace(self.log("user", text), place=False)
         self.panel.update_text("Listening")
+        # Keep choices available while resolving a clarification, but only
+        # a new proposal can authorize another immediate spoken selection.
+        if self.decks and not self.deck_reply_pending:
+            self._clear_decks()
+        self.deck_reply_pending = False
         choosing = bool(self.decks)
         action = direct(text, choosing, language)
         # A known shortcut in another language must not be reinterpreted as a
@@ -538,6 +571,8 @@ class Voice(Actions):
             return self.execute(tool, dict(args, selection=text.strip(" .?!")), text)
         if action:
             return self.execute(*action, text)
+        if choosing and retry_decks(text, language):
+            return self.answer(text)
         if len(self.decks) > 1:
             leaves = [name for _, name in self.decks if normalized(name.split("::")[-1]) == normalized(text)]
             if leaves:
@@ -564,10 +599,12 @@ class Voice(Actions):
             state["recent"] = [
                 (e["tool"], e["status"]) for e in self.recent if self.allowed(e["tool"])
             ]
-        if self.exchange and self.exchange[0] == snapshot:
-            state["last_exchange"] = self.exchange[1:]
-        self.exchange = None
+        history = tuple(self.conversation)
         tools = [k for k in LABELS if self.allowed(k)]
+        if state.get("retry_deck_search"):
+            tools = ["decks"]
+        elif state.get("side") == "answer" and explicit_rating(text, self.config["language"]):
+            tools = ["rate"] if self.allowed("rate") else []
         if stats:
             if not self.allowed("stats"):
                 return
@@ -656,7 +693,7 @@ class Voice(Actions):
                 return
             return providers.control(
                 provider, base, secret, model, text, state, tools,
-                progress=progress, on_thinking=on_thinking, budget=budget,
+                progress=progress, on_thinking=on_thinking, budget=budget, history=history,
             )
 
         def done(result=None, error=None):
@@ -693,8 +730,8 @@ class Voice(Actions):
                 {"show", "reveal", "flip", "turn", "back", "see"}
             ):
                 return self.respond("Do you want me to reveal the card, or answer a question?")
-            if result[0] == "reply":
-                self.exchange = (snapshot, text[:180], result[1]["text"][:420])
+            if result[0] == "reply" and state.get("retry_deck_search"):
+                self._clear_decks(selected="no")
             self.execute(*result, text)
 
         self.work(run, done, lambda msg: done(error=msg))
@@ -714,7 +751,6 @@ class Voice(Actions):
 
     def begin(self, name, args):
         entry = dict(kind="tool", label=LABELS[name], tool=name, status="running", parameters=args)
-        self.exchange = None
         self.recent.append(entry)
         self.pending = entry
         self.record(entry)
@@ -732,6 +768,8 @@ class Voice(Actions):
         if self.pending is entry:
             self.pending = self.awaiting = None
         entry.update(status="failed" if failed else "done", end=time.time(), detail=str(detail))
+        if entry["tool"] == "decks":
+            self.deck_reply_pending = bool(not failed and entry.get("options"))
         if answered:
             entry["answered"] = True
         self.record(entry)
@@ -754,4 +792,4 @@ class Voice(Actions):
         if event is not None and event.get("tool") == "set_flag":
             return self.revert_flag_event(event.get("id"), live_entry=event)
         if not self.pending and not self.processing:
-            self.execute("undo", {})
+            self.execute("undo", {}, undo_target=event.get("tool") if event else None)

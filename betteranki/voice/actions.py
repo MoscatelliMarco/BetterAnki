@@ -2,6 +2,7 @@
 
 import json
 import re
+import time
 from difflib import SequenceMatcher
 from datetime import date
 
@@ -72,6 +73,19 @@ def _is_question_or_quote(text):
     return "?" in raw or bool(re.fullmatch(r"[\"'“”‘’].*[\"'“”‘’]", raw))
 
 
+_REJECT_DECKS = re.compile(
+    r"^(?:no |nope )?(?:it s |it is |that s |it was )?none of (?:these|them|those)\b"
+)
+
+
+def retry_decks(text, language=""):
+    """A rejection with a follow-up needs a new search, never a numbered selection."""
+    commands = grammar(language_base(language))
+    words = commands.strip_polite(fold(text))
+    match = _REJECT_DECKS.match(words)
+    return bool(commands.english and match and match.end() < len(words) and not _is_question_or_quote(text))
+
+
 def _deck_choice(text, language=""):
     if _is_question_or_quote(text):
         return None
@@ -80,6 +94,10 @@ def _deck_choice(text, language=""):
     if not words:
         return None
     trimmed = _strip_fillers(words, commands)
+    if commands.english and _REJECT_DECKS.match(words):
+        if _REJECT_DECKS.fullmatch(trimmed) or _REJECT_DECKS.fullmatch(words):
+            return ("cancel", None, True)
+        return None
     kind = commands.deck_phrases.get(words) or commands.deck_phrases.get(trimmed)
     if kind == "confirm" and set(words.split()) & CONFIRM_BLOCKERS:
         return None
@@ -93,7 +111,7 @@ def _deck_choice(text, language=""):
         not re.search(r"\b(?:search for|try searching for|find|named|called)\s+(?!this\b|that\b|it\b|more\b|again\b)\w+", words)
         and re.search(
             r"\b(?:search(?: this| it)? (?:more|again)|keep searching|try (?:to )?search(?: this| it)? (?:more|again)|"
-            r"none of (?:these|them|those)|not the (?:right )?(?:deck|document|one)|"
+            r"not the (?:right )?(?:deck|document|one)|"
             r"this is not the (?:right )?(?:deck|document|one)|show (?:more|other|different) (?:decks|options))\b",
             words,
         )
@@ -305,6 +323,8 @@ def direct(text, choosing, language=""):
         # Match AI/LLM commands before web search so "search with AI/LLM/LM" always routes to ask.
         if ask := commands.match_ask(folded):
             return ask
+        if ask := commands.match_ai_selection(text):
+            return ask
         if search := commands.match_search(folded):
             return search
         if show := commands.match_show(folded):
@@ -335,6 +355,35 @@ def direct(text, choosing, language=""):
             "name": "passFail",
             "value": "false" if words.startswith(("disable", "turn off")) else "true",
         }
+
+
+def explicit_rating(text, language=""):
+    """Require independent evidence for a controller grade in the current utterance."""
+    if _is_question_or_quote(text):
+        return None
+    commands = grammar(language_base(language))
+    words = commands.strip_polite(fold(text))
+    direct_rating = commands.match_rating(words, raw_words=commands.strip_polite(normalized(text)))
+    if direct_rating:
+        return direct_rating[1]["rating"]
+    if not commands.english:
+        return None
+    # Accept a request for a specific button, never a mention in conversation,
+    # a conditional or an assessment inferred from what the learner answered.
+    target = r"(?:it|this|that|(?:this|that|the|the current|my) (?:one|card|flash ?card|answer|review))"
+    request = re.fullmatch(
+        r"(?:(?:ok|okay|actually|please|now) )*"
+        r"(?:(?:(?:can|could|would|will) you|i (?:want|need) you to|i d like you to|go ahead and) )?"
+        r"(?:please |i would |i d |i ll )?"
+        rf"(?:(?:mark|rate|grade|score|record|count|log)(?: {target})?(?: (?:as|a|an|as a|as an))? "
+        rf"|give {target} (?:a |an |the rating of )?|(?:press|hit|choose|select|click|pick) (?:the )?"
+        r"|(?:i ll |let s )?go with |(?:my |the )?(?:grade|rating|score) (?:is|should be) )"
+        r"(?P<label>\w+)(?: button| rating)?(?: for (?:me|this one|this card|this flashcard))?",
+        words,
+    )
+    if request:
+        return commands.rating_words.get(request["label"])
+    return None
 
 
 def matches(query, decks):
@@ -433,6 +482,11 @@ class Actions:
         })
         if self.allowed("decks"):
             data["choices"] = []
+            retry = self.decks and retry_decks(text, self.config.get("language"))
+            if self.decks:
+                data["deck_query"] = getattr(self, "_decks_query", "")[:300]
+            if retry:
+                data["retry_deck_search"] = True
             budget = 1200
             for _, name in self.decks[:24]:
                 size = len(json.dumps(name, ensure_ascii=False).encode())
@@ -443,7 +497,8 @@ class Actions:
             if len(data["choices"]) < len(self.decks):
                 data["choice_count"] = len(self.decks)
             terms = {t for t in _deck_terms(text).split() if len(t) >= 3}
-            names = [d.name for d in mw.col.decks.all_names_and_ids()]
+            excluded = getattr(self, "_decks_excluded", set()) if retry else set()
+            names = [d.name for d in mw.col.decks.all_names_and_ids() if d.id not in excluded]
             deck_match = any(terms.intersection(_deck_terms(name).split()) for name in names) if terms else False
             if (
                 re.search(r"\b(decks?|subdecks?|study|practice|revise|find|learn|review)\b", text, re.I)
@@ -470,7 +525,56 @@ class Actions:
             }
         return data
 
-    def execute(self, name, args, spoken=""):
+    def clear_browser_history(self):
+        for _, _, _, event in self.browser_history:
+            if event:
+                event["canUndo"] = False
+        self.browser_history.clear()
+        if not self.dead:
+            self.panel.refresh()
+
+    def remember_browser(self, kind):
+        if not self.allowed("undo"):
+            return
+        event = self.pending if self.pending and self.pending["tool"] == kind else None
+        if self.browser_history:
+            previous = self.browser_history[-1][3]
+            if previous:
+                previous["canUndo"] = False
+        self.browser_history.append((time.monotonic(), kind, self.app.lookup_panel.snapshot(), event))
+        del self.browser_history[:-32]
+        if event:
+            event["canUndo"] = True
+        else:
+            self.panel.refresh()
+
+    def undo_action(self, entry, spoken, target):
+        words = fold(spoken)
+        rating = target == "rate" or re.search(
+            r"\b(answer|rating|grade|review|card|flashcard|risposta|valutazione|ripasso|voto|"
+            r"respuesta|calificacion|repaso|reponse|evaluation|note|revision|resposta|avaliacao|"
+            r"revisao|antwort|bewertung|wiederholung|valaszt?|ertekelest?|ismetlest?|odpowiedz|ocene|powtorke)\b",
+            words,
+        )
+        browser = target in ("search", "browser_open", "browser_close") or re.search(r"\b(search|browser)\b", words)
+        history = self.browser_history
+        if rating or (not browser and (not history or self.last_grade and self.grade_time > history[-1][0])):
+            return self.undo_grade(entry)
+        if not history or self.current_page() != "review" or not self.app.lookup_panel:
+            raise ValueError("There is no recent browser action to undo.")
+        _, kind, state, previous = history[-1]
+        if (target and target != kind) or ("search" in words and kind != "search"):
+            raise ValueError("Undo the newer browser action first.")
+        self.app.lookup_panel.restore(state)
+        history.pop()
+        if previous:
+            previous.update(canUndo=False, status="undone")
+            self.record(previous)
+        if history and history[-1][3]:
+            history[-1][3]["canUndo"] = True
+        self.finish(entry, "Previous page restored" if state[0] else "Browser closed")
+
+    def execute(self, name, args, spoken="", *, undo_target=None):
         if name == "reply":
             return self.respond(args["text"])
         entry = self.begin(name, args)
@@ -515,7 +619,7 @@ class Actions:
                 entry["label"] = "Rate card · " + rating.title()
                 if mw.reviewer.state != "answer":
                     raise ValueError("Unavailable — show the answer first.")
-                if direct(spoken, False, self.config.get("language")) != ("rate", {"rating": rating}):
+                if explicit_rating(spoken, self.config.get("language")) != rating:
                     raise ValueError("Say the rating you want to apply.")
                 scale = BINARY if self.app.prefs()["passFail"] else RATINGS
                 if rating not in scale:
@@ -530,8 +634,8 @@ class Actions:
                 return
             if name == "undo":
                 if spoken and direct(spoken, False, self.config.get("language")) != ("undo", {}):
-                    raise ValueError("Say undo to reverse the last rating.")
-                return self.undo_grade(entry)
+                    raise ValueError("Say undo to reverse the last action.")
+                return self.undo_action(entry, spoken, undo_target)
             if name == "stats":
                 calls = None
                 if args.get("metric") == "mcp":
@@ -543,7 +647,6 @@ class Actions:
                         return
                     if not spoken or not args:
                         self.finish(entry, message, display=True)
-                        self.exchange = (self.snapshot(), spoken, message[:420])
                         return
                     self.finish(entry, message, answered=True)
                     self.answer(spoken, stats=message)
@@ -568,11 +671,7 @@ class Actions:
             if name in ("ask", "search"):
                 return self.lookup_card(entry, name, args, spoken)
             if name == "browser_open":
-                browser = self.app.study_browser()
-                if not browser.isVisible():
-                    browser.arrange()
-                    browser.show()
-                browser.site.setFocus()
+                self.app.study_browser().open_browser()
                 return self.finish(entry)
             if name in ("browser_scroll", "browser_close", "scroll"):
                 browser = self.app.lookup_panel
@@ -872,6 +971,7 @@ class Actions:
         if not self.config["enabled"]:
             return
         entry = self.awaiting[1] if self.awaiting and self.awaiting[0] == "rate" else None
+        self.grade_time = time.monotonic()
         self.last_grade = (
             mw.col.undo_status().last_step,
             card.id,
@@ -995,7 +1095,7 @@ class Actions:
         self.app.study(str(did), opened, valid=lambda: self.pending is entry and self.allowed(entry["tool"]))
 
     def deck_prompt(self):
-        return "Open this deck?" if self.app.prefs().get("showDeckOverview") else "Study this deck?"
+        return "Study this deck?"
 
     def choose_deck(self, entry, query, spoken="", suggestions=None):
         decks = [(d.id, d.name) for d in mw.col.decks.all_names_and_ids()]
@@ -1008,6 +1108,20 @@ class Actions:
             self._clear_decks()
             if choice:
                 raise ValueError("The screen changed. Say the deck name again.")
+        if self.decks and retry_decks(spoken, self.config.get("language")):
+            # A fresh search must never open or recycle a rejected option, even
+            # if a controller returns the old path or an option number.
+            excluded = self._decks_excluded
+            decks = [d for d in decks if d[0] not in excluded]
+            if choice or not query_text:
+                query = self._decks_query
+                query_text = normalized(query)
+            choice = None
+            exact_query = [d for d in decks if normalized(d[1]) == query_text]
+            self.decks = []
+            self.panel.choices([])
+        else:
+            excluded = set()
         if choice and not self.decks:
             # A bare number can also be the literal name of a deck.
             if choice[0] != "index" or not exact_query or choice[2] or (spoken_choice and spoken_choice[2]):
@@ -1022,7 +1136,7 @@ class Actions:
                     forget = any(
                         w in source
                         for w in (
-                            "forget", "never", "dismiss", "close", "skip", "leave", "cancel",
+                            "forget", "never", "dismiss", "close", "skip", "leave", "cancel", "none of",
                             "lascia", "dimentica", "olvida", "laisse", "vergiss", "esquece",
                         )
                     )
@@ -1032,7 +1146,7 @@ class Actions:
                     return self._restore_previous_view(entry, getattr(self, "_decks_previous", None))
                 if kind == "open_deck":
                     if len(self.decks) == 1:
-                        return self.study(entry, self.decks[0][0], preview=True)
+                        return self.study(entry, self.decks[0][0])
                     return self._restore_previous_view(entry, getattr(self, "_decks_previous", None))
                 if kind == "more":
                     excluded = set(getattr(self, "_decks_excluded", set()))
@@ -1099,7 +1213,7 @@ class Actions:
                     raise ValueError("The deck list changed. Say the deck name again.")
                 if not 0 <= idx < len(self.decks):
                     raise ValueError("That deck number is unavailable.")
-                return self.study(entry, self.decks[idx][0], preview=True)
+                return self.study(entry, self.decks[idx][0])
         refined, is_negation = _refine_deck_query(query, exact_exists=bool(exact_query))
         if is_negation:
             raise ValueError("Say which deck you want instead.")
@@ -1126,7 +1240,7 @@ class Actions:
             raise ValueError("No matching decks. Say a displayed number or try another name.")
         if not self.decks:
             self._decks_previous = self._previous_view()
-            self._decks_excluded = set()
+            self._decks_excluded = excluded
         self._decks_query = refined
         self.decks = results[:5]
         self._decks_excluded = set(getattr(self, "_decks_excluded", set())) | {did for did, _ in self.decks}

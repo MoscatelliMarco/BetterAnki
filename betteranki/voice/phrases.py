@@ -46,7 +46,7 @@ RATING_WORDS_GOOD = {
 }
 
 RATING_WORDS_EASY = {
-    "en": ("easy",),
+    "en": ("easy", "e z", "ez"),
     "it": ("facile", "semplice"),
     "es": ("facil", "sencillo", "sencilla"),
     "fr": ("facile", "simple"),
@@ -104,6 +104,7 @@ RATING_LEAD_INS = {
         "ok", "okay", "i think", "this one was", "this one is", "this was", "this is", "that one was",
         "that one is", "that was", "that is", "mark it as", "mark it", "mark this as", "mark this",
         "rate it as", "rate it", "rate this as", "rate this", "i d say", "i would say",
+        "rate", "grade", "score", "grade it", "score it", "grade it as", "score it as",
     ),
     "it": (
         "questa e", "questa era", "questo e", "questo era", "segna come", "segnala come", "segnalo come",
@@ -139,6 +140,7 @@ RATING_LEAD_INS = {
 SHOW_PHRASES = {
     "en": (
         "show", "reveal", "show answer", "show the answer", "show me answer", "show me the answer",
+        "show answered", "show the answered", "show me the answered", "show answers", "show the answers",
         "reveal answer", "reveal the answer", "show result", "show the result", "show me result",
         "show me the result", "reveal result", "reveal the result", "show results", "show the results",
         "show me results", "show me the results", "reveal results", "reveal the results", "show solution",
@@ -963,6 +965,7 @@ DECK_CANCEL = {
         "forget about the deck", "forget the deck", "skip it", "leave it", "no thanks", "no thank you",
         "don t open it", "do not open it", "don t open any deck", "do not open any deck", "stop looking",
         "stop looking for a deck", "close the menu", "close the deck menu", "close deck menu",
+        "none of these", "none of them", "none of those",
     ),
     "it": ("lascia stare", "dimentica", "lasciamo perdere", "annulla", "no"),
     "es": ("olvidalo", "dejalo", "cancelar", "no"),
@@ -1058,10 +1061,10 @@ DECK_MORE = {
         "more", "next", "search more", "search this more", "keep searching", "search again",
         "try searching again", "try again", "show more", "show more decks", "show more options",
         "other decks", "other options", "different decks", "different options", "more decks", "more options",
-        "none of these", "none of them", "not these", "not those", "not them", "not what i meant",
+        "not these", "not those", "not them", "not what i meant",
         "this is not the deck", "this is not the right deck", "this is not the document",
         "that s not the deck", "that s not the right deck", "that s not the one", "not the right one",
-        "these are not the decks", "none of those",
+        "these are not the decks",
     ),
     "it": ("altri mazzi", "mostra altri mazzi"),
     "es": ("mas mazos",),

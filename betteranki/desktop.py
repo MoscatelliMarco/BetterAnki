@@ -921,6 +921,8 @@ class BetterAnki(QObject):
         if not self.lookup_panel:
             self.lookup_profile = lookup.profile(self, asset("chat-keys.js"))
             self.lookup_panel = lookup.Panel(self.study_host, self.lookup_profile, asset("draft.js"), prefs, self.style_menu)
+            if self.voice:
+                self.lookup_panel.before_change = self.voice.remember_browser
         self.lookup_panel.engine = prefs["engine"] if prefs["webSearch"] else None
         return self.lookup_panel
 
@@ -1804,7 +1806,9 @@ class BetterAnki(QObject):
 
     def close_lookup(self):
         if self.lookup_panel:
-            self.lookup_panel.dismiss()
+            self.lookup_panel.dismiss(remember=False)
+            if self.voice:
+                self.voice.clear_browser_history()
             self.lookup_panel.deleteLater()
             self.lookup_profile.deleteLater()
             self.lookup_panel = self.lookup_profile = None
@@ -2209,8 +2213,11 @@ class BetterAnki(QObject):
                 self.refresh(review=True)
 
     def state(self, new, old):
-        if new != "review" and self.lookup_panel and not self.lookup_panel.isHidden():
-            self.lookup_panel.dismiss()
+        if new != "review" and old == "review" and self.lookup_panel:
+            self.lookup_panel.dismiss(remember=False)
+            self.lookup_panel.reset_page()
+            if self.voice:
+                self.voice.clear_browser_history()
         if not self.open:
             return
         if self.is_native():

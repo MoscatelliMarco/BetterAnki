@@ -1,6 +1,7 @@
 """Short utterances, with local silence detection before transcription."""
 
 from array import array
+from collections import deque
 import io
 import re
 import wave
@@ -47,6 +48,9 @@ class Audio:
         self.watchdog.timeout.connect(self.disconnected)
         self.pending = False
         self.paused = False
+        self.levels = deque(maxlen=20)
+        self.noise = None
+        self.filter_state = (0.0, 0.0)
         self.reset()
 
     def reset(self):
@@ -54,6 +58,9 @@ class Audio:
         self.pcm = bytearray()
         self.remainder = b""
         self.silence = self.loud = 0
+        self.peak = 0
+        self.low = 32768
+        self.detected = False
         self.snapshot = None
         self.partial_at = 24000
 
@@ -111,6 +118,9 @@ class Audio:
 
     def stop(self):
         self.watchdog.stop()
+        self.levels.clear()
+        self.noise = None
+        self.filter_state = (0.0, 0.0)
         if self.input:
             self.input.stop()
             self.input = None
@@ -152,9 +162,43 @@ class Audio:
             self.frame(raw[offset:offset + FRAME_BYTES])
         self.remainder = raw[end:]
 
+    def filter_frame(self, raw):
+        # Second-order Butterworth high-pass, 110 Hz at 16 kHz. Keep the
+        # filter continuous across device callbacks and utterance boundaries.
+        a, b = self.filter_state
+        out = array("h")
+        for sample in memoryview(raw).cast("h"):
+            x = 0.9699168562 * sample
+            y = x + a
+            a = b - 2 * x + 1.9389285120 * y
+            b = x - 0.9407389128 * y
+            out.append(max(-32768, min(32767, int(y))))
+        self.filter_state = a, b
+        return out
+
     def frame(self, raw):
         samples = memoryview(raw).cast("h")
-        voiced = sum(map(abs, samples)) / len(samples) > 310
+        level = sum(map(abs, samples)) / len(samples)
+        # A sustained motor can start abruptly. Learn its level from a steady
+        # 400 ms window, without training the gate on syllables or pauses.
+        filtered = self.filter_frame(raw)
+        residual = sum(map(abs, filtered)) / len(filtered)
+        self.levels.append((level, residual))
+        if len(self.levels) == self.levels.maxlen:
+            original, cleaned = zip(*self.levels)
+            if max(original) < 100:
+                self.noise = None
+            elif max(original) <= min(original) * 1.4 and max(cleaned) <= max(80, min(cleaned)) * 1.4:
+                self.noise = sum(cleaned) / len(cleaned)
+                if self.loud and not self.detected and not self.silence:
+                    self.reset()
+        if self.noise is not None:
+            level = residual
+            floor = max(80, self.noise)
+            voiced = level > floor * 1.35
+            raw = filtered.tobytes()
+        else:
+            voiced = level > 310
         # Card recordings must never be able to grade a card.
         if self.card_audio():
             if not self.owner.active or not self.owner.allowed("pause_audio"):
@@ -173,13 +217,17 @@ class Audio:
                 self.snapshot = self.owner.snapshot()
         self.pcm.extend(raw)
         if voiced:
-            if self.loud < MIN_SPEECH <= self.loud + len(samples) and self.owner.active and not self.playback:
-                if self.owner.processing or (self.owner.pending and self.owner.pending["tool"] == "stats"):
-                    self.owner.interrupt(keep_audio=True)
-                elif not self.owner.pending:
-                    self.owner.panel.update_text("Listening")
             self.loud += len(samples)
             self.silence = 0
+            self.peak = max(self.peak, level)
+            self.low = min(self.low, level)
+            if not self.detected and self.loud >= MIN_SPEECH and self.peak > self.low * 1.4:
+                self.detected = True
+                if self.owner.active and not self.playback:
+                    if self.owner.processing or (self.owner.pending and self.owner.pending["tool"] == "stats"):
+                        self.owner.interrupt(keep_audio=True)
+                    elif not self.owner.pending:
+                        self.owner.panel.update_text("Listening")
         else:
             self.silence += len(samples)
         # End single words sooner in review. Keep room for pauses in longer requests.

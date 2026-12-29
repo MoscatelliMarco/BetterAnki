@@ -1258,17 +1258,17 @@ class Panel(QFrame):
             choice.setMinimumHeight(max(28, layout.sizeHint().height()))
             self.rows.addWidget(choice)
             choice.show()
-        if single:
-            answers = QWidget()
-            row = QHBoxLayout(answers)
-            row.setContentsMargins(0, 0, 0, 0)
-            for key, answer in ((options[0][0], "Yes"), ("no", "No")):
-                control = button(answer, lambda value=answer: self.choose(value), name="deckAnswer")
-                control.setFixedHeight(28)
-                row.addWidget(control)
-                self.choice_buttons[key] = control
-            self.rows.addWidget(answers)
-            answers.show()
+        answers = QWidget()
+        row = QHBoxLayout(answers)
+        row.setContentsMargins(0, 0, 0, 0)
+        actions = ((options[0][0], "Yes"), ("no", "No")) if single else (("no", "None of those"),)
+        for key, answer in actions:
+            control = button(answer, lambda value=answer: self.choose(value), name="deckAnswer")
+            control.setFixedHeight(28)
+            row.addWidget(control)
+            self.choice_buttons[key] = control
+        self.rows.addWidget(answers)
+        answers.show()
         self.scroll.show()
         self.scroll.verticalScrollBar().setValue(0)
         self.place(choices_changed=True)
@@ -1360,7 +1360,7 @@ class Panel(QFrame):
             full -= drawer.height() + spacing
         height = min(parent.height(), max(1, full))
         if self.pos_saved is None:
-            x, y = 24, parent.height() - 24 - height
+            x, y = 28, parent.height() - 28 - height
         else:
             x = self.pos_saved.x()
             y = self.pos_saved.y() - (height if self.bottom_pinned else 0)

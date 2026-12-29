@@ -169,12 +169,13 @@ class Grammar:
         self.audio = mapping({"pause_audio": p.PAUSE_AUDIO, "replay_audio": p.REPLAY_AUDIO})
         self.browser_close = {fold(word) for word in terms(p.BROWSER_CLOSE)}
         self.scroll = {
-            fold(template.format(word)): (tool, direction)
+            fold(template.format(alias)): (tool, direction)
             for lang, (directions, study, browser) in p.SCROLL_PHRASES.items()
             if not code or lang == code
             for tool, templates in (("scroll", study), ("browser_scroll", browser))
             for template in templates
             for direction, word in zip(("up", "down"), directions)
+            for alias in ({"up": ("up", "above"), "down": ("down", "below")}.get(word, (word,)))
         }
         self.deck_phrases = mapping({
             "cancel": p.DECK_CANCEL, "previous": p.DECK_PREVIOUS, "open_deck": p.DECK_OPEN,
@@ -482,6 +483,27 @@ class Grammar:
 
         return None
 
+    def match_ai_selection(self, text):
+        """Keep the original card phrase when a search ends with an AI destination."""
+        if not self.english or re.search(r"\b(?:do not|don t|never|not)\b", fold(text)):
+            return None
+        match = re.fullmatch(
+            r"(?:please\s+)?(?:search(?:\s+for)?|look\s+up)\s+(.+)\s+"
+            r"(?:with|using|via)\s+(?:such\s+)?(.+)",
+            text.strip(), re.IGNORECASE,
+        )
+        if not match:
+            return None
+        target = self._match_ai_target(self.strip_polite(fold(match[2])))
+        if target is None:
+            return None
+        selection = match[1].strip(" ,")
+        if not selection or any(_match_site(fold(part)) for part in re.split(
+            r"\s+(?:with|using|via|and|or)\s+", selection, flags=re.IGNORECASE
+        )):
+            return None
+        return "ask", {**target, "scope": "selection", "selection": selection}
+
     def match_search(self, words):
         """Return ('search', args) for multilingual web search commands (plain, question, answer, selection)."""
         if words in self.standalone_search:
@@ -544,6 +566,10 @@ class Grammar:
 
     def match_rating(self, words, *, raw_words=""):
         """Return ('rate', {'rating': canonical}) for multilingual rating utterances."""
+        if self.english:
+            words = words.removesuffix(" thank you").removesuffix(" thanks")
+            if words in ("good good", "easy easy"):
+                words = words.split()[0]
         # Keep French "raté" accent-sensitive so English "rate" alone does not grade Fail.
         if self.code in ("", "fr") and (raw_words == "raté" or raw_words.endswith(" raté")):
             if raw_words == "raté":
@@ -553,6 +579,13 @@ class Grammar:
                 return "rate", {"rating": "fail"}
         if words in self.rating_words:
             return "rate", {"rating": self.rating_words[words]}
+        if self.english:
+            match = re.fullmatch(
+                r"(?:rate|grade|score|mark) (?:this|the|that|the current) (?:flash ?card|card|answer)"
+                r"(?: as)? (\w+)", words
+            )
+            if match and match[1] in self.rating_words:
+                return "rate", {"rating": self.rating_words[match[1]]}
         for lead in self.rating_lead_ins:
             prefix = lead + " "
             if words.startswith(prefix):
@@ -587,7 +620,7 @@ class Grammar:
         )
         if re.fullmatch(
             r"undo(?: (?:that|it|what i (?:just|previously) said|"
-            r"(?:my |the )?(?:last |previous )?(?:action|answer|rating|grade|review|card)))?"
+            r"(?:my |the )?(?:last |previous )?(?:action|answer|rating|grade|review|card|search|browser action)))?"
             r"|(?:(?:go back|take me back|return) to (?:the )?(?:previous|last)|previous) (?:flash ?card|card)",
             request,
         ):

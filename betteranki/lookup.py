@@ -460,6 +460,7 @@ class Panel(QWidget):
         self.script = script
         self.serial = 0
         self.request_id = 0
+        self.before_change = None
         self.draft_error = ""
         self.prompt_inserted = False
         self.origin = ""
@@ -640,20 +641,77 @@ class Panel(QWidget):
         self.grip.setGeometry(0, self.browser.y(), 7, self.browser.height())
         self.grip.raise_()
 
-    def dismiss(self):
+    def snapshot(self):
+        page = self.browser.page()
+        url = page.requestedUrl() if page.isLoading() else page.url()
+        return (not self.isHidden(), url, self.browser.history().currentItemIndex(), page.scrollPosition())
+
+    def reveal(self):
+        if self.isHidden():
+            self.arrange()
+            self.show()
+            self.browser.page().setAudioMuted(False)
+
+    def open_browser(self):
+        if self.isHidden() and self.before_change:
+            self.before_change("browser_open")
+        self.reveal()
+        self.site.setFocus()
+
+    def cancel_draft(self):
         self.request_id += 1
-        self.hide()
         self.timer.stop()
         self.resize_check.stop()
         self.serial += 1
         self.prompt, self.images = "", []
+        self.image_bar.hide()
+
+    def dismiss(self, *, remember=True):
+        if remember and not self.isHidden() and self.before_change:
+            self.before_change("browser_close")
+        self.cancel_draft()
+        self.hide()
+        self.browser.page().setAudioMuted(True)
         self.parentWidget().layout().setContentsMargins(0, 0, 0, 0)
-        # A blank navigation would become a Back destination on the next lookup.
+        mw.web.setFocus()
+
+    def reset_page(self):
         page = QWebEnginePage(self.browser.page().profile(), self.browser)
         page.setBackgroundColor(self.browser_background)
         self.browser.setPage(page)
         self.bind_controls()
-        mw.web.setFocus()
+        self.location(QUrl())
+
+    def restore(self, state):
+        visible, url, index, position = state
+        self.cancel_draft()
+        if visible:
+            self.reveal()
+            self.browser.setFocus()
+        else:
+            self.dismiss(remember=False)
+        history = self.browser.history()
+        if url.isEmpty():
+            self.reset_page()
+        elif self.browser.url() != url or self.browser.page().isLoading() or history.currentItemIndex() != index:
+            self.browser.stop()
+            item = history.itemAt(index) if 0 <= index < history.count() else None
+            if item and item.url() == url and index != history.currentItemIndex():
+                history.goToItem(item)
+            else:
+                self.browser.setUrl(url)
+        self.location(url)
+        self.browser.page().setAudioMuted(not visible)
+        self.restore_scroll = (self.request_id, url, position)
+        if self.browser.url() == url and not self.browser.page().isLoading():
+            self.apply_scroll()
+
+    def apply_scroll(self):
+        saved = getattr(self, "restore_scroll", None)
+        if saved and saved[0] == self.request_id and saved[1] == self.browser.url():
+            self.restore_scroll = None
+            point = saved[2]
+            self.browser.page().runJavaScript(f"window.scrollTo({point.x()}, {point.y()})", 1)
 
     def external(self):
         url = self.browser.url()
@@ -667,6 +725,8 @@ class Panel(QWidget):
             self.timer.stop()
 
     def open_request(self, url, prompt, images):
+        if not prompt and self.before_change:
+            self.before_change("search")
         self.request_id += 1
         self.draft_error = ""
         self.serial += 1
@@ -690,13 +750,13 @@ class Panel(QWidget):
             self.fill()
             return
         self.location(self.destination)
-        if self.isHidden():
-            self.arrange()
-            self.show()
+        self.reveal()
         self.browser.setFocus()
         self.browser.setUrl(self.destination)
 
     def loaded(self, ok):
+        if ok:
+            self.apply_scroll()
         if self.prompt and not self.isHidden():
             self.draft_error = "" if ok else "The chat site could not load. Check the connection and try again."
         if ok and not self.prompt_inserted and self.prompt and not self.isHidden():
