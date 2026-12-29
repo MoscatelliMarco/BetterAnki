@@ -123,6 +123,68 @@ for (random of [.1, .5, .99]) {
   dashboard.suspend();
   prefs.petPages = "all";
 }
+// Resize on the first few pixels of a walk, then close Settings mid-resize.
+for (const [kind,roll,sign] of [["cat",.1,1],["dog",.5,-1]]) {
+  prefs.pet = kind;
+  random = roll;
+  const dialog = document.createElement("dialog");
+  document.body.append(dialog);
+  dialog.showModal();
+  const preview = studyPet(false,{suspended:true});
+  preview.previewReview(dialog,{},true);
+  step(40);
+  const before = preview.previewState().pose;
+  prefs.petSize = "big";
+  preview.refresh();
+  step(40);
+  const scene = preview.previewState();
+  const delta = (scene.pose.fraction-before.fraction)*innerWidth*sign;
+  check(delta>0 && delta<3,kind+" jumped while resizing at the screen edge: "+delta);
+  preview.endPreview();
+  dialog.remove();
+  const review = studyPet(true,{suspended:true});
+  review.resumeScene(JSON.parse(JSON.stringify(scene)));
+  step(40);
+  const after = review.pose();
+  check(after.animation.motion.mode==="walk" && after.animation.size>scene.pose.animation.size &&
+    after.animation.size<106 && Math.abs(after.fraction-scene.pose.fraction)*innerWidth<4,
+    kind+" lost its walk or resize on closing Settings");
+  review.suspend();
+  preview.suspend();
+  document.querySelectorAll("[data-ba-pet]").forEach(el => el.remove());
+  prefs.petSize = "small";
+}
+
+// Open a modal directly over a flight. Its landing must not happen on open.
+{
+  prefs.pet = "bird";
+  const review = studyPet(true);
+  review.restore({kind:"bird",fraction:.5,height:innerHeight/2,flying:true,facing:1});
+  step(40);
+  const scene = review.previewState();
+  review.suspend();
+  const dialog = document.createElement("dialog");
+  dialog.id = "preferences";
+  document.body.append(dialog);
+  dialog.showModal();
+  const preview = studyPet(false,{suspended:true});
+  preview.previewReview(dialog,scene,true);
+  const opened = preview.pose();
+  check(opened.flying && opened.fraction===scene.pose.fraction && opened.height===scene.pose.height,
+    "Opening Settings landed the bird mid-flight");
+  step(80);
+  const closing = preview.previewState();
+  preview.endPreview();
+  dialog.remove();
+  review.resumeScene(closing);
+  const after = review.pose();
+  check(after.flying && after.animation.motion.start===closing.pose.animation.motion.start &&
+    after.fraction===closing.pose.fraction && after.height===closing.pose.height,
+    "Closing Settings broke the flight");
+  review.suspend();
+  document.querySelectorAll("[data-ba-pet]").forEach(el => el.remove());
+}
+prefs.pet = "cat";
 random = .5;
 const pet = studyPet(true);
 const mode = () => host().dataset.motion;

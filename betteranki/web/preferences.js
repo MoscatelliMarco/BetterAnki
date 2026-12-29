@@ -277,13 +277,22 @@ function openSettings(overlay) {
         closeSettings();
       };
     }
+    // Move the live popover back before the dialog hides its children.
+    // The asynchronous close event can arrive a paint later.
+    const leavePreview = () => companion.settings($("#studyEditor")?.open ? $("#studyEditor") : null);
+    let detached = false;
+    if (!overlay) dialog.addEventListener("beforetoggle", event => {
+      if (event.newState !== "closed") return;
+      leavePreview();
+      detached = true;
+    });
     dialog.onclose = () => {
       shortcutNotice = [];
       stopRecording();
       dialog.remove();
       if (!overlay) rpc("settingsOpen", {open:false});
       if (overlay) return;
-      companion.settings($("#studyEditor")?.open ? $("#studyEditor") : null);
+      if (!detached) leavePreview();
       if (prefs.design === "native") {
         $("#swiss").classList.remove("nativeStudy");
         return;

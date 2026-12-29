@@ -38,7 +38,7 @@ function petBounds(studying, preview, nativeBar) {
       buttons.push({left:nativeBar.edges[i], right:nativeBar.edges[i+1],
         top:innerHeight-nativeBar.height});
     }
-  } else if (!preview || studying) {
+  } else if (!preview || studying || !preview.closest(".nativeStudy")) {
     const selector = studying ? ".webAnswers :is([data-rating],[data-reveal])"
       : ".deckStudy [data-start], #ba-native-deck-footer button, #ba-finished-actions button, .ba-native-bottom-bar button";
     buttons = [...document.querySelectorAll(selector)].map(el => el.getBoundingClientRect())
@@ -604,22 +604,15 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
     if (!host || !saved || saved.kind !== kind || !Number.isFinite(saved.fraction)) return;
     bounds = measure();
     facing = saved.facing === -1 ? -1 : 1;
-    const avoidDialog = kind === "bird" && preview && !departing &&
-      birdOverlaps(birdPanels(size),saved.fraction*bounds.width,bounds.floor-(saved.height || 0));
-    if (saved.animation && !reduced.matches && !avoidDialog) return continueMotion(saved, fromEdit);
+    // A settings dialog can open over a moving bird. Restore the live
+    // path first and let panelOpened steer around the new obstacle.
+    if (saved.animation && !reduced.matches) return continueMotion(saved, fromEdit);
     x = onScreen(saved.fraction*bounds.width);
     visitWall = false;
     turn = 0;
     rest();
     if (saved.away && !reduced.matches) {
       motion = {mode:"away", until:now()+saved.away};
-      draw(now());
-      layout();
-      return;
-    }
-    if (avoidDialog) {
-      x = birdLanding(false);
-      rest();
       draw(now());
       layout();
       return;
@@ -744,8 +737,12 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
     host.id = "ba-pet";
     host.removeAttribute("aria-hidden");
     host.style.zIndex = "80";
-    x = onScreen(x);
-    if (!["peek","emerge"].includes(motion.mode)) {
+    if (x < half || x > bounds.width-half) {
+      // Reselecting a pet mid-exit turns it around where it is.
+      const target = spawnPoint(sideOf(x));
+      if (kind === "bird") fly(target);
+      else walk(target);
+    } else if (!["peek","emerge"].includes(motion.mode)) {
       if (kind === "bird" && y<support(x)-1) fly(spawnPoint(sideOf(x)));
       else if (y<support(x)-1) fall();
       else rest(2.6);
@@ -1453,7 +1450,12 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
       const oldSupport = support(x);
       setSize(resizing.from + (resizing.to-resizing.from)*t*t*(3-2*t));
       if (t === 1) resizing = null;
-      x = onScreen(x);
+      // Entrances and excursions deliberately cross the viewport edge.
+      // Clamping an incoming walk skips the first part of its path.
+      if (motion.mode !== "fly" && motion.mode !== "away" &&
+          !(motion.mode === "walk" && (x < half && facing > 0 || x > bounds.width-half && facing < 0))) {
+        x = onScreen(x);
+      }
       if (oldSupport !== support(x)) adjust(bounds);
     }
     const followMenu = menu && (motion.mode === "thinkDrop" || motion.mode === "think" && needsLayout);
