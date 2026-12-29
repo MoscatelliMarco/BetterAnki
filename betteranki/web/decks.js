@@ -320,11 +320,16 @@ async function openDeck(id, refresh = false, returning = false) {
   render(refresh);
 }
 function deckPage() {
-  const { id, counts, passed, attempts, tough, finished, history } = overview;
+  const { id, counts, due, passed, attempts, tough, finished, history } = overview;
   const total = counts.reduce((a, b) => a + b, 0);
+  const today = due.reduce((a, b) => a + b, 0);
+  const summary = t(singularCount(total) ? "{n} card · {today} today" : "{n} cards · {today} today")
+    .replace("{n}", fmt(total)).replace("{today}", fmt(today));
+  const captions = deckDueCaptions(counts, due);
   const colors = ["s2", "s1", "s3"]; // Share the Statistics answer-rating palette.
   const mix = ["Review", "Learning", "New"].map((label, i) =>
-    `<div><span><i class="${colors[i]}"></i>${t(label)}</span><strong>${pct(counts[i], total)}</strong><small>${fmt(counts[i])}</small></div>`
+    `<div><span><i class="${colors[i]}"></i>${t(label)}</span><strong>${pct(counts[i], total)}</strong><small>${fmt(counts[i])}</small>
+      <span class="deckDue">${captions[i]}</span></div>`
   ).join("");
   const metrics = [
     ["Retention", pct(passed, attempts), "Pass rate for intervals of at least one day. Mature starts at 21 days."],
@@ -334,7 +339,7 @@ function deckPage() {
   return `<div class="page deckOverview">
     <section class="deckSummary">
       <button class="miniLink" data-view="Decks">${ic("left")}${t("All decks")}</button>
-      <div class="deckHeading"><h1>${esc(pathOf(id))}</h1><span>${t("Cards")} · ${fmt(total)}</span></div>
+      <div class="deckHeading"><h1>${esc(pathOf(id))}</h1><span>${summary}</span></div>
       <div class="mixBar" aria-hidden="true">${counts.map((n, i) => `<i class="${colors[i]}" style="flex:${n}"></i>`).join("")}</div>
       <div class="deckMix">${mix}</div>
       <div class="deckMetrics">${metrics.map(([label, value, hint]) =>

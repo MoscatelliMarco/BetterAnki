@@ -305,6 +305,15 @@ def toughest_cards(col, cache=None):
     return saved["toughest"]
 
 
+def _due_today(col, did):
+    # Anki adds the learn-ahead window to "now" for intraday cards.
+    # End that window at rollover, retaining the scheduler's daily limits.
+    now = col.sched.day_cutoff - col.get_config("collapseTime", 1200)
+    tree = col._backend.deck_tree(now=now)
+    node = col.decks.find_deck_in_tree(tree, did)
+    return [node.review_count, node.learn_count, node.new_count]
+
+
 def deck_overview(col, deck, cache=None):
     did = int(deck)
     if not col.decks.name_if_exists(did):
@@ -313,7 +322,7 @@ def deck_overview(col, deck, cache=None):
     # deck's history to bound memory when browsing many subdecks.
     saved = cache.for_collection(col) if cache else {}
     if saved.get("overview", {}).get("id") == str(did):
-        return saved["overview"]
+        return dict(saved["overview"], due=_due_today(col, did))
     ids = ",".join(map(str, col.decks.deck_and_child_ids(did)))
     review, learning, new = col.db.first(f"""
         select count(*) filter (where type=2), count(*) filter (where type in (1,3)),
@@ -335,7 +344,7 @@ def deck_overview(col, deck, cache=None):
         col.sched.day_cutoff, col.sched.day_cutoff * 1000)
     saved["overview"] = dict(id=str(did), counts=[review, learning, new], passed=passed,
                              attempts=attempts, tough=tough, finished=finished, history=history(col, did))
-    return saved["overview"]
+    return dict(saved["overview"], due=_due_today(col, did))
 
 
 def browse_meta(col, cache=None):

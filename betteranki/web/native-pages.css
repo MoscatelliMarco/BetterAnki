@@ -451,12 +451,14 @@ body.ba-native-deckbrowser table:has(tr.deck, tr.top-level-drag-row) td.optscol 
 }
 .ba-native-mix-item {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
   font-size: 12px;
   color: var(--fg-subtle);
 }
 .ba-native-mix-item span {
+  width: 100%;
   display: inline-flex;
   align-items: center;
   gap: 6px;

@@ -399,7 +399,8 @@
     const { counts, passed, attempts, tough, finished, history } = overviewData;
     const total = counts.reduce((a, b) => a + b, 0);
     // Align columns vertically across Due today and All cards: New, Learning, Review.
-    const orderedCounts = [counts[2], counts[1], counts[0]];
+    const orderedCounts = [...counts].reverse();
+    const captions = deckDueCaptions(counts, overviewData.due).reverse();
     const colors = ["ba-mix-new", "ba-mix-learning", "ba-mix-review"];
     const labels = ["New", "Learning", "Review"];
     const dueLabels = [
@@ -421,7 +422,7 @@
       : "";
     const mixBar = orderedCounts.map((n, i) => `<i class="${colors[i]}" style="flex:${n}"></i>`).join("");
     const mixLegend = labels.map((label, i) =>
-      `<div class="ba-native-mix-item"><span><i class="${colors[i]}"></i>${esc(t(label))}</span><strong>${pct(orderedCounts[i], total)}</strong><small>${fmt(orderedCounts[i])}</small></div>`
+      `<div class="ba-native-mix-item"><span><i class="${colors[i]}"></i>${esc(t(label))}</span><strong>${pct(orderedCounts[i], total)}</strong><small>${fmt(orderedCounts[i])}</small><span class="ba-native-mix-due">${esc(captions[i])}</span></div>`
     ).join("");
     const metrics = [
       ["Retention", pct(passed, attempts), "Pass rate for intervals of at least one day. Mature starts at 21 days."],

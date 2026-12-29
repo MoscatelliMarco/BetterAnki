@@ -388,6 +388,20 @@ class CollectionTests(unittest.TestCase):
                 self.assertNotEqual(other["history"]["today"], fresh["history"]["today"])
                 self.assertEqual(history.call_count, 3)
 
+    def test_overview_today(self):
+        col = self.col
+        a, b = [int(c["id"]) for c in self.browse(deck=str(self.root))]
+        self.assertEqual(db.deck_overview(col, self.root)["due"], [0, 0, 2])
+        col.db.execute("update cards set type=2, queue=2, due=? where id=?", col.sched.today, a)
+        for ahead in (0, 1200):
+            col.set_config("collapseTime", ahead)
+            for offset, expected in ((-1, 1), (0, 0)):
+                col.db.execute("update cards set type=3, queue=1, due=? where id=?",
+                               col.sched.day_cutoff + offset, b)
+                self.assertEqual(db.deck_overview(col, self.root)["due"], [1, expected, 0])
+        col.db.execute("update cards set queue=-1 where id=?", a)
+        self.assertEqual(db.deck_overview(col, self.root)["due"], [0, 0, 0])
+
     def test_deck_overview(self):
         col = self.col
         a, b = [int(c["id"]) for c in self.browse(deck=str(self.root))]

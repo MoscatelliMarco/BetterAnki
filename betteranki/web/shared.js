@@ -6,6 +6,11 @@ const esc = v =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 const italian = {
+  "{n} card \u00b7 {today} today": "{n} carta · {today} oggi",
+  "{n} cards \u00b7 {today} today": "{n} carte · {today} oggi",
+  "{n} due today": "{n} da fare oggi",
+  "All due today": "Tutte da fare oggi",
+  "{n} to start today": "{n} da iniziare oggi",
   "Pass or fail": "Promossa o bocciata",
   "Fail": "Bocciata",
   "Pass": "Promossa",
@@ -335,6 +340,14 @@ const ratings = () => ["Again", "Hard", "Good", "Easy"].map(t);
 // Preserve the scheduler's rating indices and the four categories in statistics.
 const reviewRatings = () => prefs.passFail ? [t("Fail"), null, t("Pass"), null] : ratings();
 const singularCount = n => n === 1 || (n === 0 && prefs.lang === "fr");
+function deckDueCaptions(counts, due) {
+  const captions = [
+    "{n} due today",
+    due[1] > 0 && due[1] === counts[1] ? "All due today" : "{n} due today",
+    "{n} to start today"
+  ];
+  return captions.map((label, i) => t(label).replace("{n}", fmt(due[i])));
+}
 const dayCount = n => fmt(n) + " " + t(singularCount(n) ? "day" : "days");
 function nav(active) {
   const actions = ["Decks", "Add", "Browse", "Stats", "Sync"];

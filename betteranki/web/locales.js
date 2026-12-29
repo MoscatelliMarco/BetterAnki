@@ -1,5 +1,10 @@
 const translations = {
   es: {
+    "{n} card \u00b7 {today} today": "{n} tarjeta · {today} hoy",
+    "{n} cards \u00b7 {today} today": "{n} tarjetas · {today} hoy",
+    "{n} due today": "{n} para hoy",
+    "All due today": "Todas para hoy",
+    "{n} to start today": "{n} para empezar hoy",
     "Pass or fail": "Acierto o fallo",
     "Fail": "Fallo",
     "Pass": "Acierto",
@@ -292,6 +297,11 @@ const translations = {
     Strikethrough: "Tachado"
   },
   fr: {
+    "{n} card \u00b7 {today} today": "{n} carte · {today} aujourd’hui",
+    "{n} cards \u00b7 {today} today": "{n} cartes · {today} aujourd’hui",
+    "{n} due today": "{n} à revoir aujourd’hui",
+    "All due today": "Toutes à revoir aujourd’hui",
+    "{n} to start today": "{n} à commencer aujourd’hui",
     "Pass or fail": "Réussite ou échec",
     "Fail": "Échec",
     "Pass": "Réussite",
@@ -584,6 +594,11 @@ const translations = {
     Strikethrough: "Barré"
   },
   pt: {
+    "{n} card \u00b7 {today} today": "{n} cartão · {today} hoje",
+    "{n} cards \u00b7 {today} today": "{n} cartões · {today} hoje",
+    "{n} due today": "{n} para hoje",
+    "All due today": "Todos para hoje",
+    "{n} to start today": "{n} para começar hoje",
     "Pass or fail": "Acerto ou erro",
     "Fail": "Erro",
     "Pass": "Acerto",
@@ -876,6 +891,11 @@ const translations = {
     "Strikethrough": "Tachado"
   },
   de: {
+    "{n} card \u00b7 {today} today": "{n} Karte · {today} heute",
+    "{n} cards \u00b7 {today} today": "{n} Karten · {today} heute",
+    "{n} due today": "{n} heute fällig",
+    "All due today": "Alle heute fällig",
+    "{n} to start today": "{n} heute beginnen",
     "Pass or fail": "Bestanden oder nicht bestanden",
     "Fail": "Nicht bestanden",
     "Pass": "Bestanden",
@@ -1168,6 +1188,11 @@ const translations = {
     Strikethrough: "Durchgestrichen"
   },
   hu: {
+    "{n} card \u00b7 {today} today": "{n} kártya · ma {today}",
+    "{n} cards \u00b7 {today} today": "{n} kártya · ma {today}",
+    "{n} due today": "Ma esedékes: {n}",
+    "All due today": "Ma mind esedékes",
+    "{n} to start today": "Ma kezdendő: {n}",
     "Pass or fail": "Sikerült vagy nem sikerült",
     "Fail": "Nem sikerült",
     "Pass": "Sikerült",
@@ -1460,6 +1485,11 @@ const translations = {
     "Strikethrough": "Áthúzás"
   },
   pl: {
+    "{n} card \u00b7 {today} today": "Kart: {n} · dziś: {today}",
+    "{n} cards \u00b7 {today} today": "Kart: {n} · dziś: {today}",
+    "{n} due today": "Na dziś: {n}",
+    "All due today": "Wszystkie na dziś",
+    "{n} to start today": "Do rozpoczęcia dziś: {n}",
     "Pass or fail": "Zaliczone lub niezaliczone",
     "Fail": "Niezaliczone",
     "Pass": "Zaliczone",
