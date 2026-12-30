@@ -256,12 +256,12 @@ function nativeHome() {
 }
 
 function nativeDeckPage() {
-  const { id, counts, passed, attempts, tough, finished, history } = overview;
-  const due = decks.get(id)?.counts ?? [0, 0, 0];
-  const dueCounts = { new: due[1], learn: due[2], review: due[0] };
+  const { id, counts, due, passed, attempts, tough, finished, history } = overview;
+  const dueCounts = { new: due[2], learn: due[1], review: due[0] };
   const total = counts.reduce((a, b) => a + b, 0);
   // Align columns vertically across Due today and All cards: New, Learning, Review.
-  const orderedCounts = [counts[2], counts[1], counts[0]];
+  const orderedCounts = [...counts].reverse();
+  const captions = deckDueCaptions(counts, due).reverse();
   const colors = ["ba-mix-new", "ba-mix-learning", "ba-mix-review"];
   const labels = ["New", "Learning", "Review"];
   const dueLabels = [
@@ -283,7 +283,7 @@ function nativeDeckPage() {
   </div>`;
   const mixBar = orderedCounts.map((n, i) => `<i class="${colors[i]}" style="flex:${n}"></i>`).join("");
   const mixLegend = labels.map((label, i) =>
-    `<div class="ba-native-mix-item"><span><i class="${colors[i]}"></i>${esc(t(label))}</span><strong>${pct(orderedCounts[i], total)}</strong><small>${fmt(orderedCounts[i])}</small></div>`
+    `<div class="ba-native-mix-item"><span><i class="${colors[i]}"></i>${esc(t(label))}</span><strong>${pct(orderedCounts[i], total)}</strong><small>${fmt(orderedCounts[i])}</small><span class="ba-native-mix-due">${esc(captions[i])}</span></div>`
   ).join("");
   const metrics = [
     ["Retention", pct(passed, attempts), "Pass rate for intervals of at least one day. Mature starts at 21 days."],
@@ -313,8 +313,12 @@ function nativeDeckPage() {
 }
 
 // Native Browser sidebar (matches betteranki/native.py:setup_browser_tree).
-function nativeBrowserSidebar() {
+function nativeBrowserSidebar(page = result) {
+  const meta = page?.meta || browseMeta;
+  if (page?.meta) browseMeta = page.meta;
   const states = ["", "Due", "New", "Learning", "Review", "Suspended", "Buried"];
+  const todayItems = ["Due", "Added", "Edited", "Studied", "First Review", "Rescheduled", "Again", "Overdue"];
+  const flagList = meta.flags?.length ? meta.flags : demoFlags;
   const pinnedItems = prefs.showPinned
     ? prefs.pins.map(id => decks.get(id)).filter(Boolean)
     : [];
@@ -326,10 +330,20 @@ function nativeBrowserSidebar() {
     ["duplicates", "Possible duplicates", "Cards from different notes must match in the same direction. Numbers must match in order on each side. Required text similarity drops from 98% to 94% as the text gets longer."],
     ["inconsistencies", "Inconsistencies", "Checks note fields for missing local media, unmatched math delimiters, braces and LaTeX environments."]
   ];
+  const noOtherFilter = !filters.deck && !filters.checks.length && !filters.flag && !filters.today && !filters.notetype && !filters.tag;
   return `
     <div class="ba-nb-group">
       <div class="ba-nb-heading">${ic("stack")}<span>${esc(t("Card state"))}</span></div>
-      ${states.map(s => `<button type="button" class="ba-nb-item${filters.state === s && !filters.deck && !filters.checks.length ? " on" : ""}" data-state="${s}">${esc(t(s || "All cards"))}</button>`).join("")}
+      ${states.map(s => `<button type="button" class="ba-nb-item${filters.state === s && noOtherFilter ? " on" : ""}" data-state="${s}">${esc(t(s || "All cards"))}</button>`).join("")}
+    </div>
+    <div class="ba-nb-group">
+      <div class="ba-nb-heading">${ic("clock")}<span>${esc(t("Today"))}</span></div>
+      ${todayItems.map(key => `<button type="button" class="ba-nb-item sideItem${filters.today === key ? " on" : ""}" data-today="${esc(key)}" aria-pressed="${filters.today === key}"><span>${esc(t(key))}</span></button>`).join("")}
+    </div>
+    <div class="ba-nb-group">
+      <div class="ba-nb-heading">${ic("flag")}<span>${esc(t("Flags"))}</span></div>
+      <button type="button" class="ba-nb-item sideItem${filters.flag === "0" ? " on" : ""}" data-flag="0" aria-pressed="${filters.flag === "0"}">${flagIcon("0")}<span>${esc(t("No flag"))}</span></button>
+      ${flagList.map(f => `<button type="button" class="ba-nb-item sideItem sideFlag${filters.flag === f.id ? " on" : ""}" data-flag="${f.id}" aria-pressed="${filters.flag === f.id}">${flagIcon(f.id)}<span>${f.custom ? esc(f.name) : esc(t(f.name))}</span></button>`).join("")}
     </div>
     ${pinnedItems.length ? `<div class="ba-nb-group">
       <div class="ba-nb-heading">${ic("pin")}<span>${esc(t("Pinned"))}</span></div>
@@ -347,15 +361,23 @@ function nativeBrowserSidebar() {
       <div class="ba-nb-heading">${ic("stack")}<span>${esc(t("Decks"))}</span></div>
       <button type="button" class="ba-nb-item${!filters.deck ? " on" : ""}" data-deck="">${esc(t("All decks"))}</button>
       <div class="sideTree">${treeRows("browse", browseOpen, "", filters.deck)}</div>
+    </div>
+    <div class="ba-nb-group">
+      <div class="ba-nb-heading">${ic("noteType")}<span>${esc(t("Note Types"))}</span></div>
+      <div class="sideTree">${noteTypeRows(meta.notetypes)}</div>
+    </div>
+    <div class="ba-nb-group">
+      <div class="ba-nb-heading">${ic("tag")}<span>${esc(t("Tags"))}</span></div>
+      <div class="sideTree"><div class="branch tagRow${filters.tag === "none" ? " chosen" : ""}"><div class="pathCell" style="--depth:0"><span class="twisty"></span><button type="button" class="name" data-tag="none" aria-pressed="${filters.tag === "none"}">${ic("tagOff")}<span>${esc(t("Untagged"))}</span></button></div></div>${tagTreeRows(meta.tags, filters.tag)}</div>
     </div>`;
 }
 
 // Native Browser layout: left sidebar tree, top-right cards table, bottom-right note editor.
-function nativeBrowserPage() {
+function nativeBrowserPage(page = result) {
   const cardCount = roots.reduce((n, d) => n + d.size, 0);
   const searchHint = t(singularCount(cardCount) ? "Search {n} card by text or tag" : "Search {n} cards by text or tag");
   return `<div class="browser ba-native-browser" data-panel="${mobilePanel}" data-sidebar="${collapsed ? "collapsed" : "expanded"}">
-    <aside>${nativeBrowserSidebar()}</aside>
+    <aside>${nativeBrowserSidebar(page)}</aside>
     <div class="ba-nb-main">
       <div class="ba-nb-toolbar">
         <button type="button" class="toggle" data-toggle aria-label="${esc(t("Filters"))}" aria-expanded="${narrowBrowse.matches ? mobilePanel === "filters" : !collapsed}">${ic("filters")}</button>

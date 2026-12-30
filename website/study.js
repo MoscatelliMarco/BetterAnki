@@ -18,7 +18,12 @@ function refreshCollection() {
 function refreshPreferences() {
   const next = browserPrefs();
   saveCollection();
-  window.BA.settings(next);
+  if (session && !$("#preferences")?.open && !$("#studyEditor")?.open) {
+    applyReviewPrefs(next);
+  } else {
+    window.BA.settings(next);
+    syncVoiceDemo();
+  }
   updateIcon();
 }
 function updateIcon() {
@@ -31,11 +36,42 @@ function updateIcon() {
 function plain(html) {
   return previewTree(html).textContent.trim();
 }
+const demoFlags = [
+  { id: "1", name: "Red" }, { id: "2", name: "Orange" }, { id: "3", name: "Green" },
+  { id: "4", name: "Blue" }, { id: "5", name: "Pink" }, { id: "6", name: "Turquoise" },
+  { id: "7", name: "Purple" }
+];
+function browseMetaData() {
+  return {
+    flags: demoFlags,
+    notetypes: [{ id: "1", name: "Basic", templates: [{ ord: 0, name: "Card 1" }] }],
+    tags: allTags()
+  };
+}
+function hasTag(card, target) {
+  const tags = (card.tags || "").split(/\s+/).filter(Boolean);
+  if (target === "none") return !tags.length;
+  const lower = target.toLowerCase();
+  return tags.some(tag => {
+    const key = tag.toLowerCase();
+    return key === lower || key.startsWith(lower + "::");
+  });
+}
 function browseCards(request) {
-  const { deck, query, state, sort, desc, checks, size } = request;
-  const terms = query.toLowerCase().trim().split(/\s+/);
+  const { deck, query, state, today, flag, notetype, template, tag, sort, desc, checks, size } = request;
+  const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
   const seen = new Map();
   const names = new Map(collection.tree.map(deck => [deck.id, deck.name]));
+  const todayStr = localDay();
+  const studiedToday = new Set(), againToday = new Set(), firstDay = new Map();
+  for (const row of collection.reviews) {
+    if (row.day === todayStr) {
+      studiedToday.add(row.id);
+      if (row.rating === 0) againToday.add(row.id);
+    }
+    const prev = firstDay.get(row.id);
+    if (!prev || row.day < prev) firstDay.set(row.id, row.day);
+  }
   const rows = cardsIn(deck).map(card => {
     const field = plain(card.fields[0]);
     const key = card.fields.map(plain).join("\n").toLowerCase();
@@ -44,17 +80,73 @@ function browseCards(request) {
   });
   const matches = rows.filter(card => {
     if (state && (state === "Due" ? !isDue(card) || card.state === "New" : state !== card.state)) return false;
+    if (flag !== "" && flag != null && String(card.flag || 0) !== String(flag)) return false;
+    if (today) {
+      if (today === "Due" && (!isDue(card) || card.state === "New")) return false;
+      else if (today === "Added" && card.added !== todayStr) return false;
+      else if (today === "Edited" && card.edited !== todayStr) return false;
+      else if (today === "Studied" && !studiedToday.has(card.id)) return false;
+      else if (today === "First Review" && firstDay.get(card.id) !== todayStr) return false;
+      else if (today === "Rescheduled" && card.rescheduled !== todayStr) return false;
+      else if (today === "Again" && !againToday.has(card.id)) return false;
+      else if (today === "Overdue" && !(card.state === "Review" && card.due > 0 && localDay(card.due) < todayStr)) return false;
+    }
+    if (notetype && (card.model !== notetype || (template != null && Number(template) !== 0))) return false;
+    if (tag && !hasTag(card, tag)) return false;
     if (checks.includes("duplicates") && seen.get(card.key) < 2) return false;
     if (checks.includes("inconsistencies") && card.fields.every(field => plain(field) && (field.match(/{/g) || []).length === (field.match(/}/g) || []).length)) return false;
     if (checks.includes("toughest") && !card.lapses) return false;
     const text = [card.key, card.tags, names.get(card.deck)].join(" ").toLowerCase();
-    return terms.every(term => term.startsWith("cid:") ? String(card.id) === term.slice(4) : text.includes(term.replace(/^tag:/, "")));
+    return terms.every(term => {
+      if (term.startsWith("cid:")) return String(card.id) === term.slice(4);
+      if (term.startsWith("tag:")) return hasTag(card, term.slice(4));
+      return text.includes(term);
+    });
   });
   const value = card => sort === "deck" ? names.get(card.deck) : card[sort];
   matches.sort((a,b) => value(a).localeCompare(value(b)) * (desc ? -1 : 1));
   const page = Math.max(0, Math.min(request.page, Math.ceil(matches.length / size) - 1));
   const cards = matches.slice(page * size, (page + 1) * size);
-  return { cards, page, total: matches.length, size, initial: cards[0] ? editorCard(cards[0]) : null };
+  return { cards, page, total: matches.length, size, initial: cards[0] ? editorCard(cards[0]) : null, meta: browseMetaData() };
+}
+function changeTag({ tag, action, name }) {
+  if (!tag || /\s/.test(tag)) throw Error("Invalid tag");
+  if (action === "rename") {
+    if (!name || /\s/.test(name) || !name.split("::").every(Boolean)) {
+      throw Error("Enter a tag without spaces or empty levels.");
+    }
+  } else if (action !== "delete") {
+    throw Error("Invalid tag action");
+  }
+  const lower = tag.toLowerCase();
+  for (const card of collection.cards) {
+    const current = (card.tags || "").split(/\s+/).filter(Boolean);
+    const next = [];
+    const seen = new Set();
+    let changed = false;
+    for (const item of current) {
+      const key = item.toLowerCase();
+      if (key === lower || key.startsWith(lower + "::")) {
+        changed = true;
+        if (action === "rename") {
+          const mapped = name + item.slice(tag.length);
+          if (!seen.has(mapped.toLowerCase())) {
+            seen.add(mapped.toLowerCase());
+            next.push(mapped);
+          }
+        }
+      } else if (!seen.has(key)) {
+        seen.add(key);
+        next.push(item);
+      }
+    }
+    if (changed) {
+      card.tags = next.join(" ");
+      card.revision++;
+      card.edited = localDay();
+    }
+  }
+  refreshCollection();
 }
 function editorCard(card) {
   return structuredClone({ ...card, previews: card.fields });
@@ -66,10 +158,10 @@ function writeCard(note) {
   let card = collection.cards.find(item => item.id === note.id);
   if (note.id && card?.revision !== note.revision) throw Error("conflict");
   if (!card) {
-    card = { id: String(collection.cards.length + 1), model: "1", state: "New", interval: 0, due: 0, revision: 0 };
+    card = { id: nextCardId(), model: "1", state: "New", interval: 0, due: 0, flag: 0, revision: 0, added: localDay() };
     collection.cards.push(card);
   }
-  Object.assign(card, { fields: note.fields, deck: note.deck, tags: note.tags, revision: card.revision + 1 });
+  Object.assign(card, { fields: note.fields, deck: note.deck, tags: note.tags, edited: localDay(), revision: card.revision + 1 });
   collection.current = card.deck;
   refreshCollection();
 }
@@ -118,11 +210,13 @@ function webAction(action, p) {
     case "write": return writeCard(p);
     case "preview": return p.value;
     case "createDeck": return createDeck(p.name);
+    case "changeTag": return changeTag(p);
     case "statistics": return activityFor(cardsIn(p.deck));
     case "deckOverview": {
       const cards = cardsIn(p.deck);
       const { history } = activityFor(cards);
       return { id: p.deck, history, counts: countStates(cards, ["Review", "Learning", "New"]),
+        due: countStates(cards.filter(isDue), ["Review", "Learning", "New"]),
         attempts: sum(history.rows, 3), passed: sum(history.rows, 4),
         tough: cards.filter(card => card.lapses).length,
         finished: cards.filter(card => card.last === localDay() && localDay(card.due) > localDay()).length };
@@ -142,8 +236,9 @@ function webAction(action, p) {
       settings.keyChanges = [];
       return saveCollection();
     case "settingsOpen":
-    case "recording": return;
-    case "settingsOpen": return;
+    case "recording":
+    case "dashboardPage":
+    case "finderOpen": return;
     case "mcp":
       settings.permissions[p.name] = p.value;
       return refreshPreferences();
@@ -194,6 +289,31 @@ function webAction(action, p) {
   }
 }
 function pycmd(message) {
+  if (message.startsWith("better-edit-resume:")) {
+    const [, changed, ...sceneParts] = message.slice("better-edit-resume:".length).split(":");
+    let scene = {};
+    try { scene = JSON.parse(sceneParts.join(":") || "{}"); } catch { scene = {}; }
+    endStudyEdit();
+    if (changed === "1" && session?.queue[0]) {
+      const updated = collection.cards.find(card => card.id === session.queue[0].id);
+      if (updated) session.queue[0] = updated;
+    }
+    if (session) {
+      const start = session.start;
+      drawReview(session.revealed);
+      session.start = start;
+    }
+    companion.resumeScene(scene);
+    return;
+  }
+  if (message.startsWith("better-edit-nav:")) {
+    const view = message.split(":").slice(2).join(":");
+    endStudyEdit();
+    exitReview();
+    navigate(view);
+    return;
+  }
+  if (!message.startsWith("ba:")) return;
   const { id, action, params } = JSON.parse(message.slice(3));
   try {
     const value = webAction(action, params);
@@ -226,6 +346,7 @@ function drawReview(reveal = false) {
   const surface = $(".screen");
   $(".nav").hidden = prefs.hideStudyNav;
   dismissLookupMenu();
+  closeMoreMenu();
   session.revealed = reveal;
   const isNative = prefs.design === "native";
   $("#swiss").classList.toggle("nativeWebReview", isNative);
@@ -238,6 +359,9 @@ function drawReview(reveal = false) {
   trail.textContent = leafName.length > 20 ? leafName.slice(0, 20) + "…" : leafName;
   trail.dataset.deckTip = deckName;
   trail.tabIndex = 0;
+  if (card?.flag) {
+    trail.insertAdjacentHTML("afterbegin", flagIcon(String(card.flag)) + " ");
+  }
   if (prefs.hideStudyNav) {
     trail.insertAdjacentHTML("afterend", isNative
       ? `<button id="ba-native-gear" type="button" data-view="Settings" aria-label="${esc(t("Settings"))}">${nativeGearSvg}</button>`
@@ -250,6 +374,7 @@ function drawReview(reveal = false) {
     article.textContent = t("No cards due");
     const earned = browserXP().total - data.xp?.total;
     if (earned > 0) article.append(document.createElement("br"), "+" + fmt(earned) + " XP");
+    controls.classList.toggle("ba-native-bottom", isNative);
     controls.innerHTML = '<button data-exit>' + t("All decks") + '</button>';
     return;
   }
@@ -268,19 +393,20 @@ function drawReview(reveal = false) {
   if (isNative) controls.classList.add("ba-native-bottom");
   const states = ["New", "Learning", "Review"];
   const counts = countStates(session.queue, states);
-  if (isNative) {
-    const stateClasses = ["is-new", "is-learn", "is-review"];
-    controls.innerHTML = '<span id="ba-counts" class="webRemaining">' +
-      counts.map((n, i) => `<b class="${stateClasses[i]}${card.state === states[i] ? " current" : ""}">${fmt(n)}</b>`).join(" + ") +
-      '</span>';
-  } else {
-    controls.innerHTML = '<span class="webRemaining">' + counts.join(" · ") + '</span>';
-  }
+  const stateClasses = ["new-count", "learn-count", "review-count"];
+  const order = isNative ? [0, 1, 2] : [2, 0, 1];
+  const sep = isNative ? " + " : " · ";
+  const countHtml = order.map(i => {
+    const tag = !isNative && i === 2 ? "b" : "span";
+    const cls = [isNative ? stateClasses[i] : "", card.state === states[i] ? "current" : ""].filter(Boolean).join(" ");
+    return `<${tag}${cls ? ` class="${cls}"` : ""}>${fmt(counts[i])}</${tag}>`;
+  }).join(sep);
+  controls.innerHTML = `<span${isNative ? ' id="ba-counts"' : ""} class="webRemaining">${countHtml}</span>`;
   if (!reveal) controls.innerHTML += '<button data-reveal id="ansbut">' + t("Show answer") + '</button>';
   else intervals(card).forEach((ms, index) => {
     const label = reviewRatings()[index];
     if (!label) return;
-    const interval = ms >= dayMs ? ms / dayMs + "d" : ms / 60000 + "m";
+    const interval = ms >= dayMs ? durationUnit(ms / dayMs, "day") : durationUnit(ms / 60000, "minute");
     const button = document.createElement("button");
     button.dataset.rating = index;
     button.innerHTML = isNative
@@ -288,12 +414,30 @@ function drawReview(reveal = false) {
       : label + "<small>" + interval + "</small>";
     controls.append(button);
   });
+  if (prefs.showEditButton) {
+    controls.insertAdjacentHTML("beforeend",
+      `<button type="button" class="webEditBtn" data-edit-card>${esc(t("Edit"))}</button>`);
+  }
+  if (prefs.showMoreButton) {
+    controls.insertAdjacentHTML("beforeend",
+      `<button type="button" class="webMoreBtn" data-more-menu aria-haspopup="menu" aria-expanded="false">${esc(t("More options"))} ▾</button>`);
+  }
   companion.review(true);
+}
+async function editActiveCard() {
+  const card = session?.queue[0];
+  if (!card || $("#studyEditor")?.open) return;
+  closeMoreMenu();
+  const scene = companion.previewState(false);
+  companion.suspend();
+  await openStudyEdit(card.id, "demo");
+  window.BA.enterStudyEditPet(scene);
 }
 function rateCard(rating) {
   if (!session.revealed || !reviewRatings()[rating]) return;
   companion.rate(rating + 1);
   const card = session.queue.shift();
+  session.previousCard = card;
   const delay = intervals(card)[rating];
   const kind = card.state === "New" ? "new" : card.state === "Review" ? "reviews" : card.lapsed ? "relearning" : "learning";
   collection.reviews.push({ id: card.id, day: localDay(), hour: new Date().getHours(), kind,
@@ -314,6 +458,8 @@ function rateCard(rating) {
 function exitReview() {
   companion.review(false);
   dismissLookupMenu();
+  closeMoreMenu();
+  $("#ba-card-info")?.close();
   session = null;
   $("#swiss").classList.remove("nativeWebReview");
   $(".webReview")?.remove();
@@ -322,12 +468,19 @@ function exitReview() {
   render();
 }
 document.addEventListener("click", event => {
-  if (!session || $("#ba-finder") || $("#preferences")?.open) return;
+  if (!session || $("#ba-finder") || $("#preferences")?.open || $("#studyEditor")?.open || $("#ba-card-info")?.open) return;
   const button = event.target.closest("button");
   if (!button) return;
-  if (button.closest(".lookupMenu, .lookupPane")) return;
+  if (button.closest(".lookupMenu, .lookupPane, #ba-voice-demo")) return;
+  if (button.closest("#ba-more-menu")) {
+    event.stopImmediatePropagation();
+    if (button.hasAttribute("data-review-flag")) return setActiveCardFlag(Number(button.dataset.reviewFlag));
+    if (button.hasAttribute("data-review-action")) return runReviewAction(button.dataset.reviewAction);
+    return;
+  }
   if (button.dataset.view === "Settings") {
     event.stopImmediatePropagation();
+    closeMoreMenu();
     category = "Study";
     openSettings();
     $("#preferences").addEventListener("close", () => {
@@ -342,11 +495,13 @@ document.addEventListener("click", event => {
   if (button.closest(".nav")) return exitReview();
   event.stopImmediatePropagation();
   if (button.hasAttribute("data-exit")) exitReview();
+  else if (button.hasAttribute("data-edit-card")) editActiveCard();
+  else if (button.hasAttribute("data-more-menu")) toggleMoreMenu(button);
   else if (button.hasAttribute("data-reveal")) drawReview(true);
   else if (button.hasAttribute("data-rating")) rateCard(+button.dataset.rating);
 }, true);
 document.addEventListener("keydown", event => {
-  if (!session || $("#ba-finder") || $("#preferences")?.open) return;
+  if (!session || $("#ba-finder") || $("#preferences")?.open || $("#studyEditor")?.open || $("#ba-card-info")?.open) return;
   if (event.key !== "Escape" && event.target.closest(".lookupPane, .lookupMenu")) return;
   event.stopImmediatePropagation();
   const key = chord(event);
@@ -370,6 +525,13 @@ document.addEventListener("keydown", event => {
     if (!event.repeat) toast(t("Start the server in Anki Desktop."));
     return;
   }
+  if (!event.isComposing && session.queue.length && prefs.keys.edit?.includes(key)) {
+    event.preventDefault();
+    if (!event.repeat) editActiveCard();
+    return;
+  }
+  if (voiceDemoKey(event, key)) return;
+  if (reviewShortcutKey(event, key)) return;
   if (lookupKey(event, key)) return;
   const back = event.key === "Escape" || prefs.keys.back.includes(key);
   const action = (session.revealed ? answerActions : ["show"]).find(name => prefs.keys[name].includes(key));
@@ -381,21 +543,31 @@ document.addEventListener("keydown", event => {
   else rateCard(answerActions.indexOf(action));
 }, true);
 
+function applyReviewPrefs(next) {
+  const changed = prefs.lang !== next.lang || prefs.design !== next.design ||
+    prefs.hideStudyNav !== next.hideStudyNav || prefs.passFail !== next.passFail ||
+    prefs.showRemaining !== next.showRemaining || prefs.showEditButton !== next.showEditButton ||
+    prefs.showMoreButton !== next.showMoreButton;
+  if (prefs.design !== next.design) browseCache = null;
+  prefs = next;
+  theme();
+  companion.refresh();
+  syncVoiceDemo();
+  updateNav("Decks", streak, busy);
+  if (changed) {
+    const start = session.start;
+    drawReview(session.revealed);
+    session.start = start;
+  }
+}
 function applyBrowserPreferences() {
   const next = browserPrefs();
-  if (session && !$("#preferences")?.open) {
-    const changed = prefs.lang !== next.lang || prefs.design !== next.design || prefs.hideStudyNav !== next.hideStudyNav;
-    if (prefs.design !== next.design) browseCache = null;
-    prefs = next;
-    theme();
-    companion.refresh();
-    updateNav("Decks", streak, busy);
-    if (changed) {
-      const start = session.start;
-      drawReview(session.revealed);
-      session.start = start;
-    }
-  } else window.BA.settings(next);
+  if (session && !$("#preferences")?.open && !$("#studyEditor")?.open) {
+    applyReviewPrefs(next);
+  } else {
+    window.BA.settings(next);
+    syncVoiceDemo();
+  }
   updateIcon();
 }
 window.addEventListener("message", event => {

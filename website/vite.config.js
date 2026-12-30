@@ -5,7 +5,7 @@ import { copy } from "./copy.js";
 
 // Anki loads these scripts in a single lexical scope. Use the same order in the browser.
 const scripts = ["art", "locales", "shared", "menus", "pet-flight", "pet-art", "pets", "pet-sounds", "xp", "finder", "decks", "stats", "preview", "editor", "chord", "preferences", "app"];
-const styles = ["fonts", "base", "swiss", "nav", "editor", "layout", "finder", "xp", "still", "native", "native-pages"];
+const styles = ["fonts", "base", "swiss", "nav", "editor", "layout", "finder", "xp", "voice", "still", "native", "native-pages"];
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 
 function studyAssets() {
@@ -37,6 +37,16 @@ function studyAssets() {
   // Enable the shared provider rows only in this demo bundle.
   function studyScript(name) {
     const source = desktop(name + ".js");
+    if (name === "pet-flight") return source
+      .replace(
+        'const birdPanelSelector = "#preferences[open], #popup[open], #ba-finder[open], .dropmenu:not([hidden]), .xpPanel, .deckSummary";',
+        'const birdPanelSelector = "#preferences[open], #popup[open], #ba-finder[open], #ba-voice-demo:popover-open, .dropmenu:not([hidden]), .xpPanel, .deckSummary";'
+      );
+    if (name === "pets") return source
+      .replace(
+        '".deckStudy [data-start], #ba-native-deck-footer button, #ba-finished-actions button, .ba-native-bottom-bar button"',
+        '".deckStudy [data-start], #ba-native-deck-footer button, #ba-finished-actions button, .ba-native-bottom-bar button, .webAnswers [data-exit]"'
+      );
     if (name === "decks") return source
       .replaceAll("if (!prefs.browser) {", "if (prefs.saveDeckState) {")
       .replace("function home() {", 'function home() {\n  if (prefs.design === "native") return nativeHome();')
@@ -44,16 +54,18 @@ function studyAssets() {
       .replace("function deckPage() {", 'function deckPage() {\n  if (prefs.design === "native") return nativeDeckPage();')
       .replace('$(".funFact p")', '$(".funFact p, .ba-native-fact p")');
     if (name === "editor") return source
-      .replace("function sidebar() {", 'function sidebar() {\n  if (prefs.design === "native") return nativeBrowserSidebar();')
-      .replace("function browserPage() {", 'function browserPage() {\n  if (prefs.design === "native") return nativeBrowserPage();')
-      .replace("function addPage() {", 'function addPage() {\n  if (prefs.design === "native") return nativeAddPage();');
+      .replace("function sidebar(page = result) {", 'function sidebar(page = result) {\n  if (prefs.design === "native") return nativeBrowserSidebar(page);')
+      .replace("function browserPage(page = result) {", 'function browserPage(page = result) {\n  if (prefs.design === "native") return nativeBrowserPage(page);')
+      .replace("function addPage() {", 'function addPage() {\n  if (prefs.design === "native") return nativeAddPage();')
+      .replace(
+        '  if (edit) initFields(dialog, edit);',
+        '  if (prefs.design === "native" && navEl) nativeNavSync("Decks", streak);\n  if (edit) initFields(dialog, edit);'
+      );
     if (name === "stats") return source
       .replace("function details() {", "function betterAnkiDetails() {");
     if (name === "shared") return source
       .replace("  showSync(busy);", "  showSync(busy);\n  nativeNavSync(active, streak);");
     if (name === "app") return source
-      .replace(/"(Tool preferences are saved[^"]+|Changes the study tab icon.)"/g, 'demoText($&)')
-      .replace(/'<p class="muted">(AnkiWeb sync requires[^<]+)<\/p>'/, '`<p class="muted">${demoText("$1")}</p>`')
       // Enable the Native theme preview across all pages in the browser demo.
       .replace(/if \(!prefs\.browser\) \{\s*(designs\.push\(\["native"[\s\S]*?\]\);)\s*\}/, "$1")
       .replaceAll('if (prefs.design === "native")', 'if (!prefs.browser && prefs.design === "native")')
@@ -72,17 +84,12 @@ function studyAssets() {
       );
     if (name !== "preferences") return source;
     return source.replaceAll('if (prefs.browser) return "";', 'if (!prefs.providerIcons) return "";')
+      .replace('if (!prefs.browser && prefs.voice) {', 'if (prefs.voice) {')
+      .replace('  keyActions.voiceWake = ["Toggle wake phrase"];\n', '')
       .replace('if (prefs.design === "native") {', 'if (!prefs.browser && prefs.design === "native") {')
       .replace(/"Search selected text or just the question\."/, 'demoText("Preview a simulated search using selected text or just the question.")')
       .replace(/"Choose which assistants appear[^"]+"/, 'demoText("Preview a prompt locally. Live chats are available in Anki Desktop.")')
-      .replace(/"(Allow web searches|Ask an LLM|Search the web|Selected text|Whole card|Search)"/g, 'demoText($&)')
-      .replace('"Ask " + name', 'demoText("Ask") + " " + name')
-      .replace('selected.length + " selected"', 'demoText("Selected") + " · " + selected.length')
-      .replace("infoButton(pairHelp)", 'infoButton(demoText("Selected text takes priority when shortcuts match."))')
-      .replace("Check shortcuts", '${demoText("Check shortcuts")}')
-      .replace(/shortcutNotice.length === 1[^}]+/, 'demoText("Shortcuts cleared due to conflicts") + " · " + shortcutNotice.length')
-      .replace(/status.textContent = changes.length === 1[^;]+;/, 'status.textContent = demoText("Shortcuts cleared due to conflicts");')
-      .replace(" → kept for ", " → ");
+      .replace("infoButton(pairHelp)", 'infoButton(demoText("Selected text takes priority when shortcuts match."))');
   }
   function studyStyle(name) {
     const source = desktop(name + ".css");
@@ -106,6 +113,8 @@ function studyAssets() {
       read("demo-i18n.js"),
       read("lookups.js"),
       read("native-demo.js"),
+      read("voice-demo.js"),
+      read("review-menu.js"),
       read("study.js"),
       "})();"
     ].join("\n")

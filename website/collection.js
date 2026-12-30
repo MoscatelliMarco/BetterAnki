@@ -68,7 +68,18 @@ function sampleCollection() {
       keys: { deck: ["Space","Enter"], home: ["Tab+Enter"], back: ["Ctrl+["],
         find: navigator.platform.includes("Mac") ? ["Ctrl+D","Meta+D"] : ["Ctrl+D"],
         sync: ["Ctrl+S"], show: ["Space","Enter"], again: ["1"], hard: ["2"], good: ["3","Space"], easy: ["4"],
-        togglePet: ["Ctrl+Shift+K"], toggleStudyNav: ["Ctrl+Shift+H"], toggleMCP: ["Ctrl+Shift+M"] } } };
+        togglePet: ["Ctrl+Shift+K"], toggleStudyNav: ["Ctrl+Shift+H"], toggleMCP: ["Ctrl+Shift+M"],
+        voiceSession: ["Ctrl+Shift+J"],
+        edit: ["E"], more: ["M"],
+        flag1: ["Ctrl+1"], flag2: ["Ctrl+2"], flag3: ["Ctrl+3"], flag4: ["Ctrl+4"],
+        flag5: ["Ctrl+5"], flag6: ["Ctrl+6"], flag7: ["Ctrl+7"],
+        buryCard: ["-"], resetCard: ["Ctrl+Alt+N"], setDueDate: ["Ctrl+Shift+D"], suspendCard: ["@"],
+        options: ["O"], cardInfo: ["I"], previousCardInfo: ["Ctrl+Alt+I"],
+        markNote: ["*"], buryNote: ["="], suspendNote: ["!"],
+        createCopy: ["Ctrl+Alt+E"],
+        deleteNote: [navigator.platform.includes("Mac") ? "Ctrl+Backspace" : "Ctrl+Delete"],
+        replayAudio: ["R"], pauseAudio: ["5"], audioBack: ["6"], audioForward: ["7"],
+        recordVoice: ["Shift+V"], replayVoice: ["V"], autoAdvance: ["Shift+A"] } } };
 }
 function readLocal(key) {
   try { return localStorage.getItem(key); } catch { return null; }
@@ -94,7 +105,20 @@ const demoEngines = ["Google", "Bing", "DuckDuckGo", "Ecosia", "Yandex", "Brave 
 const demoAssistants = ["ChatGPT", "Claude", "Gemini", "Grok", "DeepSeek", "Copilot", "Muse", "Qwen"];
 function demoBindings(settings) {
   const keys = settings.keys;
-  for (const [name, fallback] of [["togglePet", "Ctrl+Shift+K"], ["toggleStudyNav", "Ctrl+Shift+H"], ["toggleMCP", "Ctrl+Shift+M"]]) {
+  const mac = navigator.platform.includes("Mac");
+  for (const [name, fallback] of [
+    ["togglePet", "Ctrl+Shift+K"], ["toggleStudyNav", "Ctrl+Shift+H"], ["toggleMCP", "Ctrl+Shift+M"],
+    ["voiceSession", "Ctrl+Shift+J"],
+    ["edit", "E"], ["more", "M"],
+    ["flag1", "Ctrl+1"], ["flag2", "Ctrl+2"], ["flag3", "Ctrl+3"], ["flag4", "Ctrl+4"],
+    ["flag5", "Ctrl+5"], ["flag6", "Ctrl+6"], ["flag7", "Ctrl+7"],
+    ["buryCard", "-"], ["resetCard", "Ctrl+Alt+N"], ["setDueDate", "Ctrl+Shift+D"], ["suspendCard", "@"],
+    ["options", "O"], ["cardInfo", "I"], ["previousCardInfo", "Ctrl+Alt+I"],
+    ["markNote", "*"], ["buryNote", "="], ["suspendNote", "!"],
+    ["createCopy", "Ctrl+Alt+E"], ["deleteNote", mac ? "Ctrl+Backspace" : "Ctrl+Delete"],
+    ["replayAudio", "R"], ["pauseAudio", "5"], ["audioBack", "6"], ["audioForward", "7"],
+    ["recordVoice", "Shift+V"], ["replayVoice", "V"], ["autoAdvance", "Shift+A"]
+  ]) {
     if (!keys[name]) keys[name] = [fallback];
   }
   const owners = new Map();
@@ -143,6 +167,7 @@ function browserPrefs() {
   const tools = catalog.tools.map(tool => ({ ...tool, enabled: settings.permissions[tool.name] ?? tool.read }));
   return { ...settings, saveDeckState: true, engines: demoEngines, providerIcons: catalog.providerIcons, browser: true, lang, theme, dark, facts, it: lang === "it", mac: navigator.platform.includes("Mac"),
     github: true, icons: { ...catalog.icons[settings.accent], default: catalog.icons[settings.accent].light },
+    voice: { panelStyle: settings.voicePanelStyle === "transparent" ? "transparent" : "solid" },
     mcp: { tools, counts: {}, enabled: false, url: "Requires Anki Desktop" } };
 }
 let prefs = browserPrefs();
@@ -154,6 +179,8 @@ function cardsIn(deck) {
   return collection.cards.filter(card => ids.has(card.deck));
 }
 function isDue(card) {
+  if (card.state === "Suspended") return false;
+  if (card.state === "Buried" && card.buriedDay === localDay()) return false;
   return card.due <= Date.now();
 }
 function countStates(cards, states) {
@@ -200,7 +227,9 @@ function activityFor(cards) {
   const counts = Array(7).fill(0), difficulty = Array(20).fill(0);
   const values = [];
   for (const card of cards) {
-    if (card.state === "New") counts[0]++;
+    if (card.state === "Suspended") counts[5]++;
+    else if (card.state === "Buried" && card.buriedDay === localDay()) counts[6]++;
+    else if (card.state === "New") counts[0]++;
     else if (card.state === "Learning") counts[card.lapsed ? 2 : 1]++;
     else counts[card.interval >= 21 ? 4 : 3]++;
     if (card.difficulty != null) {
@@ -242,12 +271,24 @@ function browserXP() {
   return { total, points, rates, level, floor: 100 * level ** 2, next: 100 * (level+1) ** 2,
     daily, completed, days: [...tasks.values()].sort((a, b) => b.date.localeCompare(a.date)) };
 }
+function nextCardId() {
+  return String(Math.max(0, ...collection.cards.map(item => Number(item.id) || 0)) + 1);
+}
+function allTags() {
+  const tags = new Set();
+  for (const card of collection.cards) {
+    for (const tag of (card.tags || "").split(/\s+/)) {
+      if (tag) tags.add(tag);
+    }
+  }
+  return [...tags].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+}
 function snapshot() {
   const tree = collection.tree.map(deck => {
     const cards = cardsIn(deck.id);
     return { ...deck, size: cards.length, counts: countStates(cards.filter(isDue), ["Review", "New", "Learning"]) };
   });
   return { tree, current: collection.current, revision: collection.revision, recent: [...collection.recent],
-    history: activityFor(collection.cards).history, xp: prefs.showXP ? browserXP() : null,
+    tags: allTags(), history: activityFor(collection.cards).history, xp: prefs.showXP ? browserXP() : null,
     model: "1", models: [{ id: "1", name: "Basic", fields: ["Front", "Back"] }] };
 }

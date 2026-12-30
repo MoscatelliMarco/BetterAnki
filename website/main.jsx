@@ -8,7 +8,7 @@ import {
   useSearchParams
 } from "react-router";
 import {
-  Globe, ChevronDown, Pin, ChartColumn, Keyboard, Search, MessagesSquare, Plug,
+  Globe, ChevronDown, Pin, ChartColumn, Keyboard, Search, Mic, Plug,
   ArrowDown,
   ArrowUpRight,
   Check,
@@ -49,7 +49,7 @@ const designIcons = {
   ),
   native: (
     <svg viewBox="0 0 32 32" aria-hidden="true">
-      <path fill="var(--native-star, #3b82f6)" d="M13.15 4.65Q13.6 2.61 14.73 4.37L17.9 9.34Q18.72 10.63 20.23 10.48L26.1 9.92Q28.18 9.72 26.85 11.34L23.11 15.89Q22.14 17.06 22.75 18.46L25.09 23.87Q25.93 25.79 23.98 25.02L18.49 22.86Q17.08 22.31 15.94 23.31L11.52 27.22Q9.95 28.6 10.08 26.51L10.43 20.63Q10.53 19.11 9.22 18.34L4.14 15.34Q2.33 14.28 4.36 13.75L10.07 12.27Q11.54 11.89 11.87 10.41Z" />
+      <path fill="var(--native-star, #3b82f6)" d="M13.64 5.90Q14.29 2.97 15.90 5.50L18.44 9.47Q19.41 10.99 21.20 10.82L25.89 10.37Q28.87 10.08 26.97 12.40L23.97 16.04Q22.83 17.43 23.54 19.08L25.42 23.40Q26.61 26.15 23.82 25.05L19.44 23.33Q17.76 22.67 16.42 23.86L12.89 26.98Q10.64 28.97 10.82 25.97L11.10 21.27Q11.21 19.47 9.66 18.56L5.61 16.17Q3.02 14.64 5.93 13.89L10.49 12.71Q12.23 12.26 12.62 10.50Z" />
     </svg>
   )
 };
@@ -84,8 +84,8 @@ function Cards({ side, design }) {
             side === "left" ? (
               <g transform="translate(85 64) scale(2.35) translate(-16 -16)">
                 <path
-                  fill="#3b82f6"
-                  d="M13.15 4.65Q13.6 2.61 14.73 4.37L17.9 9.34Q18.72 10.63 20.23 10.48L26.1 9.92Q28.18 9.72 26.85 11.34L23.11 15.89Q22.14 17.06 22.75 18.46L25.09 23.87Q25.93 25.79 23.98 25.02L18.49 22.86Q17.08 22.31 15.94 23.31L11.52 27.22Q9.95 28.6 10.08 26.51L10.43 20.63Q10.53 19.11 9.22 18.34L4.14 15.34Q2.33 14.28 4.36 13.75L10.07 12.27Q11.54 11.89 11.87 10.41Z"
+                  fill="var(--native-star, #3b82f6)"
+                  d="M13.64 5.90Q14.29 2.97 15.90 5.50L18.44 9.47Q19.41 10.99 21.20 10.82L25.89 10.37Q28.87 10.08 26.97 12.40L23.97 16.04Q22.83 17.43 23.54 19.08L25.42 23.40Q26.61 26.15 23.82 25.05L19.44 23.33Q17.76 22.67 16.42 23.86L12.89 26.98Q10.64 28.97 10.82 25.97L11.10 21.27Q11.21 19.47 9.66 18.56L5.61 16.17Q3.02 14.64 5.93 13.89L10.49 12.71Q12.23 12.26 12.62 10.50Z"
                 />
               </g>
             ) : (
@@ -140,7 +140,7 @@ function Cards({ side, design }) {
 }
 
 function Features({ c }) {
-  const icons = [Pin, ChartColumn, Keyboard, Search, MessagesSquare, Plug];
+  const icons = [Pin, ChartColumn, Keyboard, Search, Mic, Plug];
   return <section className="features" aria-labelledby="features-title">
     <h2 id="features-title">{c.features}<span>.</span></h2>
     <div>{c.items.map(([title, detail], index) => {
