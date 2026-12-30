@@ -16,9 +16,9 @@ function voiceConfirm(message, actionLabel = "Delete") {
     const dialog = document.createElement("dialog");
     dialog.className = "vConfirm";
     dialog.setAttribute("aria-modal", "true");
-    dialog.innerHTML = `<p>${esc(message)}</p><div class="vConfirmActions">
-      <button type="button" class="vBtn" data-confirm="0">Cancel</button>
-      <button type="button" class="vConfirmDanger" data-confirm="1">${esc(actionLabel)}</button>
+    dialog.innerHTML = `<p>${esc(t(message))}</p><div class="vConfirmActions">
+      <button type="button" class="vBtn" data-confirm="0">${t("Cancel")}</button>
+      <button type="button" class="vConfirmDanger" data-confirm="1">${esc(t(actionLabel))}</button>
     </div>`;
     let done = false;
     const finish = ok => {
@@ -53,16 +53,23 @@ function voiceConfirm(message, actionLabel = "Delete") {
 function voiceSetProblem(target, message) {
   voiceProblem = message ? { target, message } : null;
 }
+function voiceNotice(message) {
+  const match = /^Add an API key for (.+)\.$/.exec(message);
+  return match ? t("Add an API key for {name}.").replace("{name}", match[1]) : t(message);
+}
 function voiceErr(target) {
   if (!voiceProblem || voiceProblem.target !== target) return "";
-  return `<div role="alert" class="vFieldError">${esc(voiceProblem.message)}</div>`;
+  return `<div role="alert" class="vFieldError">${esc(voiceNotice(voiceProblem.message))}</div>`;
 }
 function voiceProgressPct(text) {
   const m = String(text || "").match(/(\d{1,3})%/);
   return m ? Math.min(100, Math.max(0, Number(m[1]))) : null;
 }
+function voiceProgressText(text) {
+  return String(text || "").replace(/^[^·]+?(?= · |$)/, label => t(label));
+}
 function voiceProgressLabel(text) {
-  return esc(text).replace(/(\d{1,3}%)$/, '<span class="vProgressPct">$1</span>');
+  return esc(voiceProgressText(text)).replace(/(\d{1,3}%)$/, '<span class="vProgressPct">$1</span>');
 }
 function updateVoiceProgress(downloads) {
   if (!prefs.voice) return;
@@ -76,7 +83,7 @@ function updateVoiceProgress(downloads) {
       continue;
     }
     const label = box.querySelector(".vProgressText");
-    if (label.textContent === text) continue;
+    if (label.textContent === voiceProgressText(text)) continue;
     label.innerHTML = voiceProgressLabel(text);
     const fill = box.querySelector(".vProgressFill");
     const pct = voiceProgressPct(text);
@@ -95,8 +102,8 @@ function updateVoiceInstall({ id, voice }) {
 }
 function voiceLabel(title, tip = "", htmlFor = "") {
   const text = htmlFor
-    ? `<label for="${esc(htmlFor)}">${esc(title)}</label>`
-    : `<span>${esc(title)}</span>`;
+    ? `<label for="${esc(htmlFor)}">${esc(t(title))}</label>`
+    : `<span>${esc(t(title))}</span>`;
   return `<span class="vLabelText">${text}${tip ? " " + infoButton(tip) : ""}</span>`;
 }
 function voiceSwitch(key, title, checked, tip = "") {
@@ -108,12 +115,12 @@ function voiceProviderDropdown(key, title, selected, choices, tip) {
   const currentLabel = choices.includes(selected) ? selected : choices[0] || "None";
   return `<div class="vLine">${voiceLabel(title, tip)}
     <div class="dropdown vDrop">
-      <button type="button" class="range vProvider" data-drop="voice:${esc(key)}" aria-expanded="false"><span>${esc(currentLabel)}</span>${ic("right")}</button>
+      <button type="button" class="range vProvider" data-drop="voice:${esc(key)}" aria-expanded="false"><span>${esc(t(currentLabel))}</span>${ic("right")}</button>
       <div class="dropmenu" popover="manual" hidden>${choices
         .map(value => {
           return `<button type="button" data-vchoice="${esc(key)}" data-value="${esc(value)}" class="${
             value === selected ? "selected" : ""
-          }">${esc(value)}</button>`;
+          }">${esc(t(value))}</button>`;
         })
         .join("")}</div>
     </div>
@@ -123,21 +130,21 @@ function voiceField(key, title, value, hint = "", tip = "", savedKey = false) {
   const id = "v-" + key;
   const secret = key.endsWith("/key");
   const locked = (secret ? savedKey : !!value) && !editingFields.has(key);
-  const action = (locked ? "Edit " : "Save ") + title;
+  const action = t(locked ? "Edit" : "Save") + " " + t(title);
   const error = secret ? voiceKeyError(key.slice(0, key.lastIndexOf("/"))) : voiceErr(key);
   return `<div class="vLine">${voiceLabel(title, tip, id)}<div class="vField">
     <input id="${esc(id)}" type="${secret ? "password" : "text"}" autocomplete="off" spellcheck="false"
-      value="${secret && locked ? "••••••••••••" : esc(value)}" placeholder="${esc(hint)}"
+      value="${secret && locked ? "••••••••••••" : esc(value)}" placeholder="${esc(t(hint))}"
       maxlength="${secret ? 4096 : 150}" data-vfield="${esc(key)}" ${locked ? "disabled" : ""}>
     <button type="button" class="vFieldAction" data-v${locked ? "edit" : "save"}="${esc(key)}"
       aria-label="${esc(action)}" data-info="${esc(action)}">${ic(locked ? "pencil" : "check")}</button></div></div>${error}`;
 }
 function voiceChoiceGroup(key, title, selected, choices, tip = "") {
   return `<div class="petChoice vChoiceRow">${voiceLabel(title, tip)}
-    <div class="choices" role="group" aria-label="${esc(title)}">${choices
+    <div class="choices" role="group" aria-label="${esc(t(title))}">${choices
       .map(([value, name]) => {
         const active = String(value) === String(selected);
-        return `<button type="button" data-vopt="${esc(key)}" data-value="${esc(value)}" aria-pressed="${active}">${esc(name)}</button>`;
+        return `<button type="button" data-vopt="${esc(key)}" data-value="${esc(value)}" aria-pressed="${active}">${esc(t(name))}</button>`;
       })
       .join("")}</div></div>${voiceErr(key)}`;
 }
@@ -157,27 +164,27 @@ function voiceCatalog(kind, onlyId) {
       const open = expandedVoiceCodes.has(id);
       const shown = open ? codes : codes.slice(0, 6);
       const size = m.builtin
-        ? "Built-in"
-        : (m.approximate ? "~" : "") + (m.size / 1e9).toFixed(2) + " GB";
+        ? t("Built-in")
+        : (m.approximate ? "~" : "") + (m.size / 1e9).toLocaleString(locale(), {minimumFractionDigits: 2, maximumFractionDigits: 2}) + " GB";
       const active = current === id && m.ready;
       const job = v.downloads[id];
       const pct = voiceProgressPct(job?.text);
       const actions = job
         ? `<div class="vModelActions"><button type="button" class="vBtn vStopBtn" data-vstop="${esc(id)}"
-            aria-label="Stop downloading ${esc(m.name)}" ${job.stopping ? "disabled" : ""}>Stop</button></div>`
+            aria-label="${t("Stop")} · ${esc(m.name)}" ${job.stopping ? "disabled" : ""}>${t("Stop")}</button></div>`
         : m.ready
         ? `<div class="vModelActions">${
             m.builtin
               ? ""
               : `<button type="button" class="vRemoveBtn" data-vdelete-model="${esc(id)}" data-name="${esc(
                   m.name
-                )}" aria-label="Remove ${esc(m.name)}">Remove</button>`
+                )}" aria-label="${t("Remove")} · ${esc(m.name)}">${t("Remove")}</button>`
           }<button type="button" class="vBtn" data-vpick="${kind}/Local/model" data-id="${esc(
             id
           )}" aria-pressed="${active}">${
-            active ? '<span class="vSelected"><span>✓</span><span>Selected</span></span>' : "Use model"
+            active ? `<span class="vSelected"><span>✓</span><span>${t("Selected")}</span></span>` : t("Use model")
           }</button></div>`
-        : `<div class="vModelActions"><button type="button" class="vBtn" data-vinstall="${esc(id)}">Download</button></div>`;
+        : `<div class="vModelActions"><button type="button" class="vBtn" data-vinstall="${esc(id)}">${t("Download")}</button></div>`;
       const progress = job
         ? `<div class="vModelProgress" role="status" aria-label="${esc(m.name)}"><div class="vProgressBar"><div class="vProgressFill${
             pct === null ? " indeterminate" : ""
@@ -188,7 +195,7 @@ function voiceCatalog(kind, onlyId) {
       const tail =
         codes.length > 6
           ? `<button type="button" class="vCodesMore" data-vcodes="${esc(id)}" aria-expanded="${open}" aria-label="${
-              open ? "Show fewer languages" : `Show ${codes.length - 6} more languages`
+              open ? t("Show fewer languages") : t("Show more languages") + " · " + fmt(codes.length - 6)
             }">${open ? "−" : "+" + (codes.length - 6)}</button>`
           : "";
       return `<div class="vModel" data-model="${esc(id)}">
@@ -196,7 +203,7 @@ function voiceCatalog(kind, onlyId) {
         src="${prefs.providerIcons[m.maker === "OpenAI" ? "ChatGPT" : m.maker]}">
       <div class="vModelMain">
         <div class="vModelTitle"><b>${esc(m.name)}</b><span class="vModelSize">${esc(size)}</span></div>
-        <div class="vModelDesc">${esc(m.description)}</div>
+        <div class="vModelDesc">${esc(t(m.description))}</div>
         ${
           codes.length
             ? `<div class="vCodes">${shown.slice(0, -1).map(chip).join("")}${
@@ -207,13 +214,13 @@ function voiceCatalog(kind, onlyId) {
       </div>
       ${actions}
       ${progress}
-      ${v.downloadErrors[id] ? `<div role="alert" class="vFieldError">${esc(v.downloadErrors[id])}</div>` : voiceErr("model:" + id)}
+      ${v.downloadErrors[id] ? `<div role="alert" class="vFieldError">${esc(voiceNotice(v.downloadErrors[id]))}</div>` : voiceErr("model:" + id)}
       </div>`;
     })
     .join("");
   if (onlyId) return cards;
   const reveal = `<div class="vRevealRow"><button type="button" class="vRevealBtn" data-vreveal><span>${esc(
-    v.revealLabel || "Reveal in Finder"
+    t(v.revealLabel || "Reveal in Finder")
   )}</span>${ic("up")}</button></div>`;
   return cards + reveal;
 }
@@ -229,7 +236,7 @@ function voiceIsAuthError(message) {
 function voiceModelChoicesHtml(key, selected, models, query) {
   const q = String(query || "").trim().toLowerCase();
   const shown = q ? models.filter(m => m.toLowerCase().includes(q)) : models;
-  if (!shown.length) return '<div class="vDropEmpty">No matching models.</div>';
+  if (!shown.length) return `<div class="vDropEmpty">${t("No matching models.")}</div>`;
   return shown
     .map(
       name =>
@@ -280,10 +287,10 @@ async function loadVoiceModels(kind, group, { force = false } = {}) {
     if (group !== kind + "/" + prefs.voice.options[kind]) return;
     if (kind === "controller") prefs.voice.thinking = result.thinking;
     voiceLists.set(group, models);
-    if (!models.length) voiceModelErrors.set(group, { message: "No models available." });
+    if (!models.length) voiceModelErrors.set(group, { message: t("No models available") + "." });
   } catch (error) {
     if (voiceLoading.get(group) !== request) return;
-    const message = error.message || "Could not load models.";
+    const message = error.message || t("Could not load models.");
     voiceLists.delete(group);
     voiceModelErrors.set(group, { message, authError: voiceIsAuthError(message) });
   } finally {
@@ -325,14 +332,14 @@ function voiceModelPicker(kind, provider, group, p) {
       ? voiceErr(key)
       : errObj
       ? `<div role="alert" class="vFieldError">${esc(
-          errObj.authError ? "API key is invalid or lacks model access." : errObj.message
+          errObj.authError ? t("API key is invalid or lacks model access.") : errObj.message
         )}</div>`
       : unavailable && !loading
-      ? `<div role="alert" class="vFieldError">${esc(p.model)} is unavailable. Choose a different model.</div>`
+      ? `<div role="alert" class="vFieldError">${esc(p.model)} · ${t("Unavailable")}. ${t("Choose a model")}.</div>`
       : "";
   const refreshBtn = `<button type="button" class="vRefreshBtn${loading ? " spinning" : ""}" data-vrefresh="${esc(
         kind
-      )}" data-vrefresh-group="${esc(group)}" aria-label="Refresh models" data-info="Refresh models" ${
+      )}" data-vrefresh-group="${esc(group)}" aria-label="${t("Refresh models")}" data-info="${t("Refresh models")}" ${
         loading || !canFetch ? "disabled" : ""
       }>${ic("refresh")}</button>`;
   return `<div class="vLine">${voiceLabel("Model")}
@@ -340,11 +347,11 @@ function voiceModelPicker(kind, provider, group, p) {
       <div class="dropdown vDrop">
         <button type="button" class="range vDropBtn" data-drop="voice:${esc(key)}" aria-expanded="false" ${
           disabled ? "disabled" : ""
-        }><span>${esc(label)}</span>${ic("down")}</button>
+        }><span>${esc(label === p.model ? label : t(label))}</span>${ic("down")}</button>
         <div class="dropmenu vModelMenu" popover="manual" hidden>
-          <input type="search" class="vDropSearch" placeholder="Search models…" autocomplete="off" spellcheck="false" data-vmodel-search="${esc(
+          <input type="search" class="vDropSearch" placeholder="${t("Search models")}…" autocomplete="off" spellcheck="false" data-vmodel-search="${esc(
             group
-          )}" data-vmodel-key="${esc(key)}" data-vmodel-selected="${esc(p.model || "")}" aria-label="Search models">
+          )}" data-vmodel-key="${esc(key)}" data-vmodel-selected="${esc(p.model || "")}" aria-label="${t("Search models")}">
           <div class="vDropList">${voiceModelChoicesHtml(key, p.model || "", models, "")}</div>
         </div>
       </div>
@@ -365,17 +372,17 @@ function voiceThinking(group) {
     if (v === "none") return "Off";
     if (v === "enabled") return "On";
     if (v === "xhigh") return "Extra high";
-    if (/^\d+$/.test(v)) return Number(v).toLocaleString() + " tokens";
+    if (/^\d+$/.test(v)) return fmt(Number(v)) + " tokens";
     return v[0].toUpperCase() + v.slice(1);
   };
   return `<div class="vLine vThinking">${voiceLabel("Thinking budget")}
     <div class="dropdown vDrop">
-      <button type="button" class="range vDropBtn" data-drop="voice:${esc(key)}" aria-label="Thinking budget"
+      <button type="button" class="range vDropBtn" data-drop="voice:${esc(key)}" aria-label="${t("Thinking budget")}"
         aria-expanded="false" ${choices.length ? "" : "disabled"}>
-        <span>${choices.length ? esc(label(value)) : "Unavailable"}</span>${ic("down")}</button>
+        <span>${choices.length ? esc(t(label(value))) : t("Unavailable")}</span>${ic("down")}</button>
       <div class="dropmenu" popover="manual" hidden>${choices.map(v =>
         `<button type="button" data-vchoice="${esc(key)}" data-value="${esc(v)}"
-          class="${v === value ? "selected" : ""}">${esc(label(v))}</button>`
+          class="${v === value ? "selected" : ""}">${esc(t(label(v)))}</button>`
       ).join("")}</div>
     </div>
   </div>${voiceErr(key)}`;
@@ -443,7 +450,7 @@ async function refreshVoiceHistory() {
 }
 function voiceHistory() {
   if (!voiceLog.length)
-    return '<div class="vEmpty"><b>No conversations yet</b><small>Your voice requests and tool activity will appear here.</small></div>';
+    return `<div class="vEmpty"><b>${t("No conversations yet")}</b><small>${t("Your voice requests and tool activity will appear here.")}</small></div>`;
   const sessions = new Map();
   for (const item of voiceLog) {
     if (!sessions.has(item.session)) sessions.set(item.session, []);
@@ -451,7 +458,7 @@ function voiceHistory() {
   }
   // Keep the newest session first, with each request above its result.
   return (
-    `<div class="vLine"><small>Saved on this device</small><button type="button" class="vBtn" data-vdelete="">Clear history</button></div>${voiceErr(
+    `<div class="vLine"><small>${t("Saved on this device")}</small><button type="button" class="vBtn" data-vdelete="">${t("Clear history")}</button></div>${voiceErr(
       "history"
     )}` +
     Array.from(sessions.entries())
@@ -460,15 +467,15 @@ function voiceHistory() {
         const open = expandedVoiceSessions.has(sessionId);
         const shown = open ? rows : rows.slice(0, 3);
         const firstDate = new Date(rows[0].time * 1000);
-        const firstTiming = firstDate.toLocaleTimeString([], { hour12: false });
-        const header = `<div class="vLine vSession"><strong>${firstDate.toLocaleDateString()} · ${firstTiming}</strong><button type="button" class="vIconBtn vTrashBtn" data-vdelete="${esc(
+        const firstTiming = firstDate.toLocaleTimeString(locale(), { hour12: false });
+        const header = `<div class="vLine vSession"><strong>${firstDate.toLocaleDateString(locale())} · ${firstTiming}</strong><button type="button" class="vIconBtn vTrashBtn" data-vdelete="${esc(
           sessionId
-        )}" aria-label="Delete session" data-info="Delete session">${ic("trash")}</button></div>`;
+        )}" aria-label="${t("Delete session")}" data-info="${t("Delete session")}">${ic("trash")}</button></div>`;
         const items = shown
           .map(item => {
             const date = new Date(item.time * 1000);
-            const duration = item.end ? " · " + (item.end - item.time).toFixed(2) + " s" : "";
-            const timing = date.toLocaleTimeString([], { hour12: false });
+            const duration = item.end ? " · " + (item.end - item.time).toLocaleString(locale(), {style: "unit", unit: "second", minimumFractionDigits: 2, maximumFractionDigits: 2}) : "";
+            const timing = date.toLocaleTimeString(locale(), { hour12: false });
             const formatArg = v => (typeof v === "string" ? v : JSON.stringify(v));
             const params = Object.entries(item.parameters || {});
             const args = params
@@ -478,43 +485,43 @@ function voiceHistory() {
             const undone = item.status === "undone";
             const canUndoFlag = item.tool === "set_flag" && item.canUndo && item.status === "done";
             const options = Array.isArray(item.options) && item.options.length
-              ? `<span class="vMeta">Options</span>${item.options.map(opt => `<div class="vParam">${esc(opt)}</div>`).join("")}`
+              ? `<span class="vMeta">${t("Options")}</span>${item.options.map(opt => `<div class="vParam">${esc(opt)}</div>`).join("")}`
               : "";
             const thinkingSteps = Array.isArray(item.steps) && item.steps.length
-              ? `<span class="vMeta">Trace</span>${item.steps.map(step => `<div class="vParam">· ${esc(step)}</div>`).join("")}`
+              ? `<span class="vMeta">${t("Trace")}</span>${item.steps.map(step => `<div class="vParam">· ${esc(step)}</div>`).join("")}`
               : "";
             const thinkingTitle = item.cancelled ? "Thinking cancelled" : item.end ? "Thought" : "Thinking…";
             const thinkingStatus = item.cancelled ? "cancelled" : item.end ? "done" : "running";
             const thinkingBody =
-              (item.model ? `<span class="vMeta">Model</span><div class="vParam">${esc(item.model)}</div>` : "") +
+              (item.model ? `<span class="vMeta">${t("Model")}</span><div class="vParam">${esc(item.model)}</div>` : "") +
               thinkingSteps +
-              `<span class="vMeta">Thinking</span>${
+              `<span class="vMeta">${t("Thinking")}</span>${
                 item.thinking_text
                   ? `<div class="vParam">${esc(item.thinking_text)}</div>`
-                  : `<small>${item.end || item.cancelled ? "No reasoning text returned by this model." : "Waiting for reasoning…"}</small>`
+                  : `<small>${t(item.end || item.cancelled ? "No reasoning text returned by this model." : "Waiting for reasoning…")}</small>`
               }` +
-              (item.result ? `<span class="vMeta">Result</span><div class="vParam">${esc(item.result)}</div>` : "");
+              (item.result ? `<span class="vMeta">${t("Result")}</span><div class="vParam">${esc(item.result)}</div>` : "");
             const toolDetails = `<details data-event="${item.id}"${failed ? ' class="vFailed"' : ""}><summary>
                     <span class="vStepIcon">${ic(failed ? "close" : undone ? "back" : item.status === "done" ? "check" : "clock")}</span>
-                    <span>${esc(item.label)}</span><small>${esc(item.status)}${duration}</small>${ic("right")}
-                  </summary><div class="vArgs"><span class="vMeta">Parameters</span>${
-                    args || "<small>No parameters</small>"
-                  }${options}<small${failed ? ' class="vError"' : ""}>${failed ? "Error · " : ""}${esc(
-                    item.detail || "No details"
+                    <span>${esc(item.label)}</span><small>${esc(t(item.status))}${duration}</small>${ic("right")}
+                  </summary><div class="vArgs"><span class="vMeta">${t("Parameters")}</span>${
+                    args || `<small>${t("No parameters")}</small>`
+                  }${options}<small${failed ? ' class="vError"' : ""}>${failed ? t("Error") + " · " : ""}${esc(
+                    item.detail || t("No details")
                   )}${
                     item.end
-                      ? " · Finished " + new Date(item.end * 1000).toLocaleTimeString([], { hour12: false })
+                      ? " · " + t("Finished") + " " + new Date(item.end * 1000).toLocaleTimeString(locale(), { hour12: false })
                       : ""
                   }</small></div></details>`;
             const result =
               item.kind === "tool"
                 ? canUndoFlag
-                  ? `<div class="vToolRow">${toolDetails}<button type="button" class="vUndoBtn" data-vundo="${item.id}">Undo</button></div>${voiceErr("undo:" + item.id)}`
+                  ? `<div class="vToolRow">${toolDetails}<button type="button" class="vUndoBtn" data-vundo="${item.id}">${t("Undo")}</button></div>${voiceErr("undo:" + item.id)}`
                   : `${toolDetails}${voiceErr("undo:" + item.id)}`
                 : item.kind === "thinking"
                 ? `<details data-event="${item.id}"><summary>
                     <span class="vStepIcon">${ic(item.cancelled ? "close" : item.end ? "check" : "clock")}</span>
-                    <span>${esc(thinkingTitle)}</span><small>${esc(thinkingStatus)}${duration}</small>${ic("right")}
+                    <span>${esc(t(thinkingTitle))}</span><small>${esc(t(thinkingStatus))}${duration}</small>${ic("right")}
                   </summary><div class="vArgs">${thinkingBody}</div></details>`
                 : `<div class="vMessage" data-role="${esc(item.kind)}" aria-label="${esc(item.kind)}">${esc(item.text)}</div>`;
             return `<div class="vEvent"><time>${timing}</time>${result}</div>`;
@@ -524,14 +531,26 @@ function voiceHistory() {
           rows.length > 3
             ? `<button type="button" class="vSessionMore" data-vsession-more="${esc(
                 sessionId
-              )}" aria-expanded="${open}">${open ? "Show less" : "Show more"}</button>`
+              )}" aria-expanded="${open}">${t(open ? "Show less" : "Show more")}</button>`
             : "";
         return header + items + more;
       })
       .join("") +
-    (voiceLog.length % 100 === 0 ? '<button type="button" class="vSessionMore vOlderActivity" data-vmore>Load older activity</button>' : "")
+    (voiceLog.length % 100 === 0 ? `<button type="button" class="vSessionMore vOlderActivity" data-vmore>${t("Load older activity")}</button>` : "")
   );
 }
+// These are display labels only. The controller still receives the full
+// English tool instructions and the original tool IDs from the provider.
+const voiceToolLabels = {
+  decks: "Choose deck", find_deck: "Find a deck", start: "Study this deck",
+  show: "Show answer", rate: "Rate the current card", undo: "Undo",
+  replay_audio: "Replay audio", pause_audio: "Pause audio", get_flag: "Read the card flag",
+  set_flag: "Set or clear the card flag", mark_card: "Mark or unmark the note", bury_card: "Bury card",
+  stats: "Statistics", search: "Search the web", ask: "Ask an LLM", scroll: "Scroll the study page",
+  browser_open: "Open side browser", browser_scroll: "Scroll side browser", browser_close: "Close side browser",
+  get_settings: "Read settings and MCP status", update_settings: "Change settings and MCP status",
+  close: "Close voice assistant"
+};
 function voiceSettings() {
   const v = prefs.voice,
     o = v.options,
@@ -559,7 +578,7 @@ function voiceSettings() {
         "Used when you say Ask AI without naming a specific assistant. Name another site to override it once."
       )}</div>` +
       (sites.length
-        ? `<div class="choices vSiteChoices" role="group" aria-label="Default Ask AI">${sites
+        ? `<div class="choices vSiteChoices" role="group" aria-label="${t("Default Ask AI")}">${sites
             .map(
               name =>
                 `<button type="button" data-vopt="askDefault" data-value="${esc(name)}" aria-pressed="${
@@ -567,10 +586,16 @@ function voiceSettings() {
                 }">${badge(name)}${esc(name)}</button>`
             )
             .join("")}</div>`
-        : `<small class="vMutedNote">Enable Ask an LLM in Study settings to choose a default.</small>`) +
+        : `<small class="vMutedNote">${t("Enable Ask an LLM in Study settings to choose a default.")}</small>`) +
       voiceErr("askDefault") +
       `</section>` +
       bindingRow("voiceSession") +
+      voiceSwitch(
+        "instantCommands",
+        "Run direct commands instantly",
+        o.instantCommands !== false,
+        "Run recognized commands like “Good”, “Again”, “Hard” and “Show answer” without asking the controller LLM. Turn this off to send them to the controller first. Speech transcription stays the same."
+      ) +
       `<div class="prefToggle">${voiceLabel(
         "Wake phrase",
         "Listen for this phrase locally while Anki is running.",
@@ -583,7 +608,7 @@ function voiceSettings() {
           : ""
       }<input id="v-wake" type="checkbox" role="switch" data-voice="wake" ${o.wake ? "checked" : ""}></div></div>` +
       (o.speech !== "Local"
-        ? `<div class="vNotice" role="status">Wake phrase only works with a Local transcription model — it isn’t active right now.</div>`
+        ? `<div class="vNotice" role="status">${t("Wake phrase only works with a Local transcription model — it isn’t active right now.")}</div>`
         : "") +
       (o.wake
         ? `<div class="providerList" id="wakeList" ${wakeOpen ? "" : "inert"}><div>${voiceField(
@@ -596,18 +621,14 @@ function voiceSettings() {
         "visibleOnly",
         "Listen only when Anki is visible",
         o.visibleOnly !== false,
-        "Pause the microphone and wake detection when Anki is hidden, minimized, fully covered or on another workspace. Listening resumes when Anki is visible again." +
+        t("Pause the microphone and wake detection when Anki is hidden, minimized, fully covered or on another workspace. Listening resumes when Anki is visible again.") +
           (v.linux
-            ? " On Linux, visibility detection depends on your desktop configuration. The microphone may stay active when Anki is covered or on another workspace."
+            ? " " + t("On Linux, visibility detection depends on your desktop configuration. The microphone may stay active when Anki is covered or on another workspace.")
             : "")
       ) +
       voiceChoiceGroup("timeout", "Close when idle", o.timeout, [
         [0, "Off"],
-        [30, "30s"],
-        [60, "1m"],
-        [120, "2m"],
-        [300, "5m"],
-        [600, "10m"],
+        ...[30, 60, 120, 300, 600].map(seconds => [seconds, timeStr(seconds * 1000)]),
       ]) +
       voiceChoiceGroup("panelStyle", "Panel background", o.panelStyle || "solid", [
         ["solid", "Solid"],
@@ -620,15 +641,15 @@ function voiceSettings() {
       if (!(k in v.tools)) return "";
       const read = !!access[k];
       return `<label class="mcpTool">
-        <span><b>${esc(k)}</b><small>${esc(v.descriptions[k])}</small></span>
-        <span class="access ${read ? "" : "write"}">${read ? "Read" : "Write"}</span>
+        <span><b>${esc(k)}</b><small>${esc(prefs.lang !== "en" && voiceToolLabels[k] ? t(voiceToolLabels[k]) : v.descriptions[k])}</small></span>
+        <span class="access ${read ? "" : "write"}">${t(read ? "Read" : "Write")}</span>
         <input type="checkbox" role="switch" data-voice="tool/${esc(k)}" ${v.tools[k] ? "checked" : ""}>
       </label>`;
     };
     body = `<div class="vTools mcpSettings">${groups
       .map(
         ([title, keys]) =>
-          `<section class="vToolGroup"><h3>${esc(title)}</h3>${keys.map(renderRow).join("")}</section>`
+          `<section class="vToolGroup"><h3>${esc(t(title))}</h3>${keys.map(renderRow).join("")}</section>`
       )
       .join("")}</div>`;
   } else body = voiceHistory();
@@ -641,12 +662,12 @@ function voiceSettings() {
     ${
       o.enabled && v.setup
         ? `<div class="vNotice" role="alert">${esc(
-            "Voice control won’t work until a controller model and transcriber are configured. " + v.setup
+            t("Voice control won’t work until a controller model and transcriber are configured.") + " " + voiceNotice(v.setup)
           )}</div>`
         : ""
     }
-    <nav aria-label="Voice settings">${tabs
-      .map(tab => `<button type="button" data-vtab="${tab}" aria-pressed="${tab === voiceTab}">${tab}</button>`)
+    <nav aria-label="${t("Voice settings")}">${tabs
+      .map(tab => `<button type="button" data-vtab="${tab}" aria-pressed="${tab === voiceTab}">${t(tab)}</button>`)
       .join("")}</nav></div>
     <div class="vBody">${voiceErr("global")}${body}</div></div>`;
 }
@@ -773,7 +794,7 @@ document.addEventListener("click", async e => {
     return;
   }
   if (d.vdeleteModel) {
-    if (!(await voiceConfirm("Remove " + (d.name || "this model") + "?", "Remove"))) return;
+    if (!(await voiceConfirm(t("Remove") + " " + (d.name || t("Model")) + "?", "Remove"))) return;
     return voiceDo("deleteModel", { id: d.vdeleteModel }, "model:" + d.vdeleteModel);
   }
   if (d.vchoice) {
@@ -810,7 +831,7 @@ document.addEventListener("click", async e => {
       const group = name.slice(0, name.lastIndexOf("/"));
       const provider = group.split("/")[1];
       if (name.endsWith("/key") && !value.trim() && !["Ollama", "Custom"].includes(provider)) {
-        voiceSetProblem(name, "Enter an API key.");
+        voiceSetProblem(name, t("Enter an API key."));
         drawSettings();
         return;
       }
@@ -851,7 +872,7 @@ document.addEventListener("click", async e => {
       }
       if (voiceProblem?.target === "undo:" + id) voiceProblem = null;
     } catch (error) {
-      voiceSetProblem("undo:" + id, error.message || "Could not revert this action.");
+      voiceSetProblem("undo:" + id, error.message || t("Could not revert this action."));
     }
     if (category === "Voice" && $("#preferences")?.open) {
       drawSettings();

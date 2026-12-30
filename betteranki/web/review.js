@@ -17,10 +17,30 @@ window.baSyncBottomClass = () => {
   document.body.classList.toggle("ba-bottom", !isNative);
   drawCounts(counts, totals, current);
 };
+// Anki supplies rounded intervals in the application language. Preserve
+// unknown formats and the original text so a language switch is reversible.
+function intervalParts(text) {
+  return text.replace(/[\u2066-\u2069]/g, "").trim().match(/^([<≤]?)\s*(\d+(?:[.,]\d+)?)\s*(.+?)$/u);
+}
+const reviewUnits = new Map();
+for (const [unit, sample] of Object.entries(prefs.reviewUnits || {})) {
+  const suffix = intervalParts(sample)?.[3];
+  if (suffix) reviewUnits.set(suffix, reviewUnits.has(suffix) ? null : unit);
+}
+function reviewInterval(text) {
+  if (prefs.lang === prefs.reviewLanguage) return text;
+  const parts = intervalParts(text);
+  const unit = parts && reviewUnits.get(parts[3]);
+  return unit ? parts[1] + durationUnit(Number(parts[2].replace(",", ".")), unit) : text;
+}
 window.baSideButtons = (edit, more) => {
   prefs.showEditButton = edit;
   prefs.showMoreButton = more;
   document.querySelectorAll("#innertable .stat button").forEach((button, i) => {
+    if (button.firstChild?.nodeType === Node.TEXT_NODE) {
+      const arrow = button.firstChild.nodeValue.match(/[▼▾]/)?.[0];
+      button.firstChild.nodeValue = t(i ? "More options" : "Edit") + (arrow ? " " + arrow : "");
+    }
     button.hidden = !(i ? more : edit);
     button.removeAttribute("title");
   });
@@ -32,11 +52,10 @@ window.baReviewKeys = next => {
 };
 window.baSideButtons(prefs.showEditButton, prefs.showMoreButton);
 function updateButtons() {
-  const isNative = document.documentElement.dataset.baDesign === "native";
   const ans = middle.querySelector("#ansbut");
   if (ans) {
     ans.removeAttribute("title");
-    if (!isNative) ans.firstChild.nodeValue = t("Show answer");
+    ans.firstChild.nodeValue = t("Show answer");
     const parts = ["new", "learn", "review"].map(k => ans.querySelector("." + k + "-count"));
     if (parts.every(Boolean))
       return window.baCounts(parts.map(part => part.textContent), parts.findIndex(part => part.querySelector("u")));
@@ -46,12 +65,21 @@ function updateButtons() {
   if (buttons.length < 4) labels.splice(1, 1);
   buttons.forEach((button, i) => {
     button.closest("td").style.display = labels[i] ? "" : "none";
-    if (labels[i] && (!isNative || prefs.passFail)) button.firstChild.nodeValue = labels[i];
+    if (labels[i]) button.firstChild.nodeValue = labels[i];
+    const interval = button.querySelector(".nobold");
+    if (interval?.firstChild?.nodeType === Node.TEXT_NODE) {
+      interval.dataset.original ??= interval.textContent;
+      interval.firstChild.nodeValue = reviewInterval(interval.dataset.original);
+    }
     button.removeAttribute("title");
   });
   publishControls();
 }
-window.baPassFail = enabled => {
+window.baPassFail = (enabled, lang = prefs.lang) => {
+  if (prefs.lang !== lang) {
+    prefs.lang = lang;
+    window.baSideButtons(prefs.showEditButton, prefs.showMoreButton);
+  }
   prefs.passFail = enabled;
   updateButtons();
 };

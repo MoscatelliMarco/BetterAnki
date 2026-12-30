@@ -9,7 +9,7 @@ const keyActions = {
 };
 const reviewCardActions = {
   edit: ["Edit card"],
-  more: ["More"],
+  more: ["More options"],
   flag1: ["Red flag"],
   flag2: ["Orange flag"],
   flag3: ["Green flag"],
@@ -31,8 +31,8 @@ const reviewCardActions = {
   deleteNote: ["Delete note"],
   replayAudio: ["Replay audio"],
   pauseAudio: ["Pause audio"],
-  audioBack: ["Audio -5s"],
-  audioForward: ["Audio +5s"],
+  audioBack: ["Audio"],
+  audioForward: ["Audio"],
   recordVoice: ["Record own voice"],
   replayVoice: ["Replay own voice"],
   autoAdvance: ["Auto advance"]
@@ -65,7 +65,7 @@ function lookupSettings() {
   function group(key, label, hint, summary, contents) {
     if (!prefs[key]) expandedProviders.delete(key);
     const open = expandedProviders.has(key);
-    return `<div class="prefToggle"><span><label for="${key}">${label}</label> ${infoButton(hint)}</span>
+    return `<div class="prefToggle"><span><label for="${key}">${t(label)}</label> ${infoButton(hint)}</span>
       <div class="pinActions">${prefs[key] ? `<button data-providers="${key}" aria-controls="${key}List" aria-expanded="${open}">${summary} ${ic("down")}</button>` : ""}
         <input id="${key}" type="checkbox" role="switch" data-toggle-pref="${key}" ${prefs[key] ? "checked" : ""}>
       </div></div>
@@ -75,11 +75,10 @@ function lookupSettings() {
   const choices = (key, values) => `<div class="choices">${values.map(value =>
     `<button data-pref="${key}" data-value="${value}" aria-pressed="${prefs[key] === value}">${badge(value)}${value}</button>`).join("")}</div>`;
   const selected = assistants.filter(name => prefs["also"+name]);
-  const summary = selected.length === 1 ? selected[0] : selected.length + " selected";
+  const summary = selected.length === 1 ? selected[0] : t("Selected") + " · " + fmt(selected.length);
   const notice = category === "Study" && shortcutNotice.length
-    ? `<div class="shortcutNotice" role="status">${shortcutNotice.length === 1
-        ? "A conflicting shortcut was cleared." : shortcutNotice.length + " conflicting shortcuts were cleared."}
-       <button type="button" data-check-shortcuts>Check shortcuts</button></div>` : "";
+    ? `<div class="shortcutNotice" role="status">${t("Shortcuts cleared due to conflicts")} · ${fmt(shortcutNotice.length)}
+       <button type="button" data-check-shortcuts>${t("Check shortcuts")}</button></div>` : "";
   return group("webSearch", "Allow web searches", "Search selected text or just the question.", prefs.engine,
     choices("engine", prefs.engines)) +
     group("askAI", "Ask an LLM", "Choose which assistants appear in the menu. Drafts include the question, supported images and the answer once revealed. Images can upload before you send.",
@@ -89,20 +88,27 @@ function lookupSettings() {
 function lookupKeys() {
   if (prefs.browser) return "";
   const groups = [];
-  if (prefs.webSearch) groups.push(["web", "Search the web"]);
+  if (prefs.webSearch) groups.push(["web", t("Search the web")]);
   if (prefs.askAI) {
     for (const name of assistants)
-      if (prefs["also"+name]) groups.push([name, "Ask " + name]);
+      if (prefs["also"+name]) groups.push([name, t("Ask {name}").replace("{name}", name)]);
   }
   return groups.map(([id, label]) => `<div class="line" data-shortcut-group="${id}" tabindex="-1"><h3>${label} ${infoButton(pairHelp)}</h3></div>
     ${bindingRow("lookup:"+id+":selection")}${bindingRow("lookup:"+id+":card")}`).join("");
 }
 function lookupLabel(name) {
   const [, target, scope] = name.split(":");
-  const label = target === "web" ? "Search" : target;
-  return label + " · " + (scope === "selection" ? "Selected text" : "Whole card");
+  const label = target === "web" ? t("Search") : target;
+  return label + " · " + t(scope === "selection" ? "Selected text" : "Whole card");
 }
-const actionName = name => name.startsWith("lookup:") ? lookupLabel(name) : keyActions[name] ? t(keyActions[name][0]) : pathOf(name.slice(5)) || t("Missing deck");
+function actionName(name) {
+  if (name.startsWith("lookup:")) return lookupLabel(name);
+  if (!keyActions[name]) return pathOf(name.slice(5)) || t("Missing deck");
+  const [label] = keyActions[name];
+  const offset = {audioBack: -5, audioForward: 5}[name];
+  if (typeof offset === "number") return t(label) + " " + (offset > 0 ? "+" : "") + durationUnit(offset, "second");
+  return t(label);
+}
 function keyCaps(binding) {
   if (!binding) return "";
   // A literal plus can itself be the final key of a combination.
@@ -198,6 +204,7 @@ function drawSettings(reset = false) {
   hideDay();
   if (category !== "Study") shortcutNotice = [];
   const dialog = $("#preferences");
+  dialog.setAttribute("aria-label", t("Settings"));
   const y = reset ? 0 : dialog.querySelector(".settings")?.scrollTop;
   stopRecording();
   const markup = `<div class="prefWindow"><div class="prefNav"><h1>${t("Settings")}</h1>
@@ -226,12 +233,10 @@ function drawSettings(reset = false) {
   if (category === "Shortcuts" && prefs.keyChanges?.length) {
     const changes = prefs.keyChanges;
     const status = dialog.querySelector("#keyStatus");
-    status.textContent = changes.length === 1
-      ? "One shortcut was cleared because of a conflict."
-      : "These shortcuts were cleared because of conflicts.";
+    status.textContent = t("Shortcuts cleared due to conflicts") + " · " + fmt(changes.length);
     for (const [name, key, owner] of changes) {
       const row = document.createElement("div");
-      row.textContent = keyLabel(key) + " · " + actionName(name) + " → kept for " + actionName(owner);
+      row.textContent = keyLabel(key) + " · " + actionName(name) + " → " + t("kept for") + " " + actionName(owner);
       status.append(row);
     }
     prefs.keyChanges = [];

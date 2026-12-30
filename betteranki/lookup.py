@@ -335,6 +335,7 @@ TOOLBAR_HEIGHT = 34
 class BrowserButton(QPushButton):
     def __init__(self, name):
         super().__init__()
+        self.action_name = name
         self.setAccessibleName(name)
         self.setFixedSize(TOOLBAR_HEIGHT, TOOLBAR_HEIGHT)
         self.setAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect)
@@ -348,7 +349,7 @@ class BrowserButton(QPushButton):
                             Qt.PenJoinStyle.RoundJoin))
         if not self.isEnabled():
             painter.setOpacity(0.35)
-        name = self.accessibleName()
+        name = self.action_name
         path = QPainterPath()
         if name == "Reload":
             path.arcMoveTo(-6, -6, 12, 12, -30)
@@ -386,7 +387,7 @@ class AddressBar(QLineEdit):
         self.url = url
         if not self.hasFocus():
             self.show_url()
-        self.setAccessibleDescription(url.toDisplayString() + "\nRight-click for browser actions")
+        self.setAccessibleDescription(url.toDisplayString() + "\n" + self.panel.text("Right-click for browser actions"))
 
     def show_url(self):
         value = self.url.toDisplayString() if self.url.host() else ""
@@ -454,7 +455,7 @@ class Panel(QWidget):
         painter.fillRect(self.rect(), self.background)
         painter.end()
 
-    def __init__(self, host, profile, script, prefs, style_menu):
+    def __init__(self, host, profile, script, prefs, style_menu, labels=None):
         super().__init__(host)
         self.preferred = 490
         self.script = script
@@ -512,19 +513,18 @@ class Panel(QWidget):
         strip = QHBoxLayout(self.image_bar)
         strip.setContentsMargins(8, 0, 8, 6)
         strip.setSpacing(3)
-        strip.addWidget(QLabel("Missing image? Copy"), 1)
+        self.image_hint = QLabel()
+        strip.addWidget(self.image_hint, 1)
         self.image_buttons = []
         for i in range(8):
             button = QPushButton(str(i + 1))
             button.setFixedSize(26, 26)
-            button.setToolTip(f"Copy image {i + 1} to paste into chat")
-            button.setAccessibleName(f"Copy image {i + 1}")
             button.clicked.connect(lambda checked=False, index=i: self.copy_image(index))
             self.image_buttons.append(button)
             strip.addWidget(button)
         column.addWidget(self.image_bar)
         self.image_bar.hide()
-        self.apply_appearance(prefs)
+        self.apply_appearance(prefs, labels)
         self.bind_controls()
         column.addWidget(self.browser, 1)
         host.installEventFilter(self)
@@ -534,12 +534,25 @@ class Panel(QWidget):
         image = QImage.fromData(base64.b64decode(self.images[index][1]))
         from aqt.utils import tooltip
         if image.isNull():
-            tooltip(f"Could not read image {index + 1}", parent=self)
+            tooltip(self.text("Could not read image {n}").format(n=index + 1), parent=self)
             return
         mw.app.clipboard().setImage(image)
-        tooltip(f"Image {index + 1} copied", parent=self)
+        tooltip(self.text("Image {n} copied").format(n=index + 1), parent=self)
 
-    def apply_appearance(self, prefs):
+    def text(self, key):
+        return self.labels.get(key, key)
+
+    def apply_appearance(self, prefs, labels=None):
+        self.labels = labels or {}
+        self.site.setAccessibleName(self.text("Address or search"))
+        self.site.setPlaceholderText(self.text("Search or enter an address"))
+        self.image_hint.setText(self.text("Missing image? Copy"))
+        for control in [self.close_button, *self.controls.values()]:
+            control.setAccessibleName(self.text(control.action_name))
+            control.setToolTip(self.text(control.action_name))
+        for n, button in enumerate(self.image_buttons, 1):
+            button.setToolTip(self.text("Copy image {n} to paste into chat").format(n=n))
+            button.setAccessibleName(self.text("Copy image {n}").format(n=n))
         dark = prefs["dark"]
         if prefs["design"] == "native":
             bg, fg, line, field = (("#2c2c2c", "#fcfcfc", "#484848", "#363636") if dark else
@@ -597,15 +610,15 @@ class Panel(QWidget):
         menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.style_menu(menu)
         history = self.browser.history()
-        menu.addAction("Back", self.browser.back).setEnabled(history.canGoBack())
-        menu.addAction("Forward", self.browser.forward).setEnabled(history.canGoForward())
-        menu.addAction("Reload", self.browser.reload)
-        menu.addAction("Copy URL", lambda: mw.app.clipboard().setText(self.browser.url().toString()))
-        menu.addAction("Open in default browser", self.external)
+        menu.addAction(self.text("Back"), self.browser.back).setEnabled(history.canGoBack())
+        menu.addAction(self.text("Forward"), self.browser.forward).setEnabled(history.canGoForward())
+        menu.addAction(self.text("Reload"), self.browser.reload)
+        menu.addAction(self.text("Copy URL"), lambda: mw.app.clipboard().setText(self.browser.url().toString()))
+        menu.addAction(self.text("Open in default browser"), self.external)
         if self.prompt:
             menu.addSeparator()
-            menu.addAction("Insert draft", self.start_fill)
-            menu.addAction("Copy prompt", lambda: mw.app.clipboard().setText(self.prompt))
+            menu.addAction(self.text("Insert draft"), self.start_fill)
+            menu.addAction(self.text("Copy prompt"), lambda: mw.app.clipboard().setText(self.prompt))
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         anchor = self.site.mapToGlobal(QPoint(0, self.site.height() + 5))
         menu.setProperty("betterAnkiMenu", True)
@@ -758,7 +771,7 @@ class Panel(QWidget):
         if ok:
             self.apply_scroll()
         if self.prompt and not self.isHidden():
-            self.draft_error = "" if ok else "The chat site could not load. Check the connection and try again."
+            self.draft_error = "" if ok else self.text("The chat site could not load. Check the connection and try again.")
         if ok and not self.prompt_inserted and self.prompt and not self.isHidden():
             self.start_fill()
 
@@ -784,8 +797,8 @@ class Panel(QWidget):
                 self.resize_check.stop()
                 return
             if result == "occupied":
-                self.draft_error = "Existing draft preserved. Open an empty chat and try again."
-                self.site.setAccessibleDescription("Draft preserved. Open an empty chat or right-click here to copy the prompt.")
+                self.draft_error = self.text("Existing draft preserved. Open an empty chat and try again.")
+                self.site.setAccessibleDescription(self.text("Draft preserved. Open an empty chat or right-click here to copy the prompt."))
             elif result in ("inserted", "matched"):
                 self.checking = True
                 self.confirmations = self.confirmations + 1 if result == "matched" else 0
@@ -796,7 +809,7 @@ class Panel(QWidget):
             elif self.attempts < 30:
                 self.timer.start()
             else:
-                self.site.setAccessibleDescription("Right-click for Insert draft or Copy prompt")
+                self.site.setAccessibleDescription(self.text("Right-click for Insert draft or Copy prompt"))
         args = json.dumps(["https://" + self.origin, self.prompt, [] if self.checking else self.images,
                            self.previous_drafts.get(self.origin, ""), serial, self.checking])
         self.browser.page().runJavaScript(f"({self.script})(...{args})", 1, done)

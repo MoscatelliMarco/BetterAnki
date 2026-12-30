@@ -135,11 +135,14 @@ def format_value(value):
     return json.dumps(value, ensure_ascii=False)
 
 
-def format_duration(event):
+def format_duration(event, lang="en"):
     end = event.get("end")
     start = event.get("time")
     if end is not None and start is not None:
-        return f"{max(0.0, end - start):.2f}s"
+        value = f"{max(0.0, end - start):.2f}"
+        if lang == "en":
+            return value + "s"
+        return value.replace(".", ",") + {"hu": " mp", "de": " Sek."}.get(lang, " s")
     return ""
 
 
@@ -300,6 +303,7 @@ def text_width(widget, text, pixel_size=13):
 
 def build_tool_row(event, *, expanded, on_toggle, palette, on_undo=None, width=280, spinner_host=None):
     """Build a flat trace-style tool row with a vertical connector and inset detail box."""
+    translate = spinner_host.text if spinner_host else str
     status = event.get("status", "running")
     failed = status == "failed"
     tool = event.get("tool", "")
@@ -318,14 +322,14 @@ def build_tool_row(event, *, expanded, on_toggle, palette, on_undo=None, width=2
     head_row.setContentsMargins(0, 0, 0, 0)
     head_row.setSpacing(4)
 
-    summary = event.get("label", tool or "Tool")
+    summary = translate("Tool call") + " · " + translate(event.get("label") or tool or "Unknown")
     detail = event.get("detail")
     params = event.get("parameters") or {}
     options = event.get("options") or []
     if status == "cancelled":
-        summary = "Cancelled · " + summary
+        summary = translate("Cancelled") + " · " + summary
     elif failed:
-        summary = "Failed · " + summary
+        summary = translate("Failed") + " · " + summary
         if detail:
             summary += " · " + str(detail)
     elif event.get("answered"):
@@ -341,7 +345,7 @@ def build_tool_row(event, *, expanded, on_toggle, palette, on_undo=None, width=2
     toggle.setObjectName("toolHeadFailed" if failed else "toolHead")
     toggle.setCursor(Qt.CursorShape.PointingHandCursor)
     toggle.setAccessibleName(
-        f"{STATUS_NAMES.get(status, status)} · {summary}. {'Hide' if expanded else 'Show'} parameters"
+        f"{translate(STATUS_NAMES.get(status, status))} · {summary}. {translate('Hide parameters' if expanded else 'Show parameters')}"
     )
     toggle.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
     toggle.clicked.connect(lambda: on_toggle(event))
@@ -380,7 +384,7 @@ def build_tool_row(event, *, expanded, on_toggle, palette, on_undo=None, width=2
     head_row.addWidget(toggle, 1)
     if event.get("canUndo") and on_undo:
         head_row.addWidget(
-            button("Undo", lambda e=event: on_undo(e), name="inlineBtn"),
+            button(translate("Undo"), lambda e=event: on_undo(e), name="inlineBtn"),
             0,
             Qt.AlignmentFlag.AlignTop,
         )
@@ -407,24 +411,24 @@ def build_tool_row(event, *, expanded, on_toggle, palette, on_undo=None, width=2
         box_layout.setContentsMargins(10, 8, 10, 8)
         box_layout.setSpacing(3)
 
-        box_layout.addWidget(label("Parameters", name="meta"))
+        box_layout.addWidget(label(translate("Parameters"), name="meta"))
         if params:
             for key, value in params.items():
                 box_layout.addWidget(label(f"{key}: {format_value(value)}", name="codeText", selectable=True))
         else:
-            box_layout.addWidget(label("No parameters", name="codeMuted"))
+            box_layout.addWidget(label(translate("No parameters"), name="codeMuted"))
 
         if options:
-            box_layout.addWidget(label("Options", name="meta"))
+            box_layout.addWidget(label(translate("Options"), name="meta"))
             for option in options:
                 box_layout.addWidget(label(str(option), name="codeText", selectable=True))
 
         if detail:
-            box_layout.addWidget(label("Error" if failed else "Result", name="failureMeta" if failed else "meta"))
+            box_layout.addWidget(label(translate("Error" if failed else "Result"), name="failureMeta" if failed else "meta"))
             box_layout.addWidget(label(str(detail), name="failureCode" if failed else "codeText", selectable=True))
 
-        dur = format_duration(event)
-        state_text = STATUS_NAMES.get(status, status) + (f" · {dur}" if dur else "")
+        dur = format_duration(event, spinner_host.lang if spinner_host else "en")
+        state_text = translate(STATUS_NAMES.get(status, status)) + (f" · {dur}" if dur else "")
         box_layout.addWidget(label(state_text, name="muted"))
 
         detail_row.addWidget(box, 1)
@@ -435,16 +439,18 @@ def build_tool_row(event, *, expanded, on_toggle, palette, on_undo=None, width=2
 
 def build_thinking_row(event, *, expanded, on_toggle, palette, width=280, spinner_host=None):
     """Build a collapsible thinking/trace row matching tool call styling."""
-    dur = format_duration(event)
+    translate = spinner_host.text if spinner_host else str
+    dur = format_duration(event, spinner_host.lang if spinner_host else "en")
     cancelled = bool(event.get("cancelled"))
     running = not dur and not cancelled
     if cancelled:
         icon_kind, summary = "undone", "Thinking cancelled"
     elif dur:
-        icon_kind, summary = "done", f"Thought for {dur}"
+        icon_kind, summary = "done", translate("Thought for {duration}").format(duration=dur)
     else:
         icon_kind, summary = "running", event.get("phase", "Thinking…")
 
+    summary = translate(summary)
     icon_color = palette["muted"]
     wrapper = QWidget()
     wrapper.setObjectName("traceRow")
@@ -455,7 +461,7 @@ def build_thinking_row(event, *, expanded, on_toggle, palette, width=280, spinne
     toggle = QPushButton()
     toggle.setObjectName("toolHead")
     toggle.setCursor(Qt.CursorShape.PointingHandCursor)
-    toggle.setAccessibleName(f"{summary}. {'Hide' if expanded else 'Show'} trace and thinking")
+    toggle.setAccessibleName(f"{summary}. {translate('Hide trace and thinking' if expanded else 'Show trace and thinking')}")
     toggle.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
     toggle.clicked.connect(lambda: on_toggle(event))
 
@@ -511,28 +517,28 @@ def build_thinking_row(event, *, expanded, on_toggle, palette, width=280, spinne
         box_layout.setSpacing(3)
 
         if event.get("model"):
-            box_layout.addWidget(label("Model", name="meta"))
+            box_layout.addWidget(label(translate("Model"), name="meta"))
             box_layout.addWidget(label(str(event["model"]), name="codeText", selectable=True))
 
         steps = event.get("steps") or []
         if steps:
-            box_layout.addWidget(label("Trace", name="meta"))
+            box_layout.addWidget(label(translate("Trace"), name="meta"))
             for step in steps:
                 box_layout.addWidget(label("· " + str(step), name="codeText", selectable=True))
 
-        box_layout.addWidget(label("Thinking", name="meta"))
+        box_layout.addWidget(label(translate("Thinking"), name="meta"))
         reasoning = event.get("thinking_text")
         if reasoning:
             box_layout.addWidget(label(str(reasoning), name="codeText", selectable=True))
         else:
             fallback = "Waiting for reasoning…" if running else "No reasoning text returned by this model."
-            box_layout.addWidget(label(fallback, name="codeMuted"))
+            box_layout.addWidget(label(translate(fallback), name="codeMuted"))
 
         if event.get("result"):
-            box_layout.addWidget(label("Result", name="meta"))
+            box_layout.addWidget(label(translate("Result"), name="meta"))
             box_layout.addWidget(label(str(event["result"]), name="codeText", selectable=True))
 
-        state_label = "Cancelled" if cancelled else ("Running" if running else "Done")
+        state_label = translate("Cancelled" if cancelled else ("Running" if running else "Done"))
         box_layout.addWidget(label(state_label + (f" · {dur}" if dur else ""), name="muted"))
 
         detail_row.addWidget(box, 1)
@@ -748,7 +754,7 @@ class ToolCalls:
         palette = self.panel.palette_tokens
         clear(self.rows)
         if not self.entries:
-            empty = label("No tool calls yet.", name="muted")
+            empty = label(self.panel.text("No tool calls yet."), name="muted")
             empty.setContentsMargins(2, 2, 2, 0)
             self.rows.addWidget(empty)
             empty.show()
@@ -765,7 +771,7 @@ class ToolCalls:
             self.rows.addWidget(row)
             row.show()
         if len(self.entries) > self.visible_count:
-            more_btn = button("Show older calls", self.more, name="inlineBtn")
+            more_btn = button(self.panel.text("Show older calls"), self.more, name="inlineBtn")
             self.rows.addWidget(more_btn)
             more_btn.show()
         self.rows.activate()
@@ -860,6 +866,8 @@ class Panel(QFrame):
             self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
             self.setAttribute(Qt.WidgetAttribute.WA_DontCreateNativeAncestors)
             self.setAttribute(Qt.WidgetAttribute.WA_NativeWindow)
+        self.lang = "en"
+        self.labels = {}
         self.setObjectName("voiceBox")
         self.frame_colors = None
         self.choose = choose
@@ -908,9 +916,9 @@ class Panel(QFrame):
         self.resize_trace.hide()
         top.addWidget(self.resize_trace)
         top.addStretch()
-        close_button = button("×", close, "Close voice assistant", name="headerBtn")
-        close_button.setFixedSize(self.stop_reply.size())
-        top.addWidget(close_button)
+        self.close_button = button("×", close, "Close voice assistant", name="headerBtn")
+        self.close_button.setFixedSize(self.stop_reply.size())
+        top.addWidget(self.close_button)
         self.box.addWidget(self.header)
 
         self.transcript = label(name="preview")
@@ -1005,6 +1013,25 @@ class Panel(QFrame):
     def inner_width(self):
         margins = self.box.contentsMargins()
         return max(1, self.target_width() - margins.left() - margins.right())
+
+    def text(self, key):
+        return self.labels.get(key, key)
+
+    def set_language(self, lang, labels):
+        self.lang, self.labels = lang, labels
+        self.state.setText(self.text(self.status))
+        for widget, key in ((self.stop_reply, "Stop"), (self.close_button, "Close voice assistant")):
+            widget.setToolTip(self.text(key))
+            widget.setAccessibleName(self.text(key))
+        self.scroll.setAccessibleName(self.text("Deck choices"))
+        self.trace.scroll.setAccessibleName(self.text("Activity trace"))
+        self.calls.scroll.setAccessibleName(self.text("Tool calls"))
+        for grip in (self.left_grip, self.right_grip):
+            grip.setAccessibleName(self.text("Resize voice panel width"))
+        for control in self.choice_buttons.values():
+            if control.property("answer"):
+                control.setText(self.text(control.property("answer")))
+        self.update_toggle()
 
     def theme(self, design, dark, accent, *, transparent=False):
         # Match the Settings surface, its outer line and the lighter internal rules.
@@ -1146,7 +1173,7 @@ class Panel(QFrame):
             self.show()
 
     def update_toggle(self):
-        name = "Hide tool calls" if self.expanded else "Show tool calls"
+        name = self.text("Hide tool calls" if self.expanded else "Show tool calls")
         count = len(self.calls.entries)
         self.toggle_label.setText(name + (f"   ·   {count}" if count else ""))
         self.toggle_icon.setPixmap(
@@ -1201,7 +1228,7 @@ class Panel(QFrame):
         self.header.layout().setStretchFactor(self.state, 0 if answering else 1)
         self.indicator.spinning = status.endswith("…")
         self.indicator.set_color(self.palette_tokens["error"] if err else self.palette_tokens["accent"])
-        self.state.setText(status)
+        self.state.setText(self.text(status))
         self.state.setObjectName("errorStatus" if err else "status")
         self.state.style().unpolish(self.state)
         self.state.style().polish(self.state)
@@ -1275,7 +1302,8 @@ class Panel(QFrame):
         row.setContentsMargins(0, 0, 0, 0)
         actions = ((options[0][0], "Yes"), ("no", "No")) if single else (("no", "None of those"),)
         for key, answer in actions:
-            control = button(answer, lambda value=answer: self.choose(value), name="deckAnswer")
+            control = button(self.text(answer), lambda value=answer: self.choose(value), name="deckAnswer")
+            control.setProperty("answer", answer)
             control.setFixedHeight(28)
             row.addWidget(control)
             self.choice_buttons[key] = control
@@ -1329,8 +1357,8 @@ class Panel(QFrame):
 
         self.resize_trace.setVisible(not self.trace.scroll.isHidden() and trace_full > 168)
         # Leave room for the status and Stop at the narrowest panel widths.
-        self.resize_trace.setText("" if inner_w < 280 else "Less" if self.large_trace else "More")
-        hint = "Collapse trace" if self.large_trace else "Expand trace"
+        self.resize_trace.setText("" if inner_w < 280 else self.text("Less" if self.large_trace else "More"))
+        hint = self.text("Collapse trace" if self.large_trace else "Expand trace")
         self.resize_trace.setAccessibleName(hint)
         self.resize_trace.setToolTip(hint)
         icon = "chevron_up" if self.large_trace else "chevron_down"

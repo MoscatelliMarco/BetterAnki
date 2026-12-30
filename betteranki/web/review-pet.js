@@ -210,7 +210,7 @@ window.baReviewSettings = next => {
     nativeGear?.remove();
     return;
   }
-  const label = ({it:"Impostazioni",es:"Ajustes",fr:"Paramètres",pt:"Configurações",de:"Einstellungen",hu:"Beállítások",pl:"Ustawienia"})[prefs.lang] || "Settings";
+  const label = ({it:"Impostazioni",es:"Ajustes",fr:"Réglages",pt:"Configurações",de:"Einstellungen",hu:"Beállítások",pl:"Ustawienia"})[prefs.lang] || "Settings";
   if (isNative) {
     gear?.remove();
     if (!nativeGear) {

@@ -7,12 +7,6 @@ const pct = (n, d) =>
     ? (n / d).toLocaleString(locale(), { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 })
     : "—";
 const recall = a => pct(sum(a, 3), sum(a, 2));
-const timeStr = t =>
-  t > 0 && t < 60000
-    ? Math.max(1, Math.round(t / 1000)) + "s"
-    : t >= 3600000
-    ? Math.floor(t / 3600000) + "h " + Math.floor((t / 60000) % 60) + "m"
-    : Math.round(t / 60000) + " min";
 const dateAgo = n => new Date(Date.parse(data.history.today + "T00:00:00Z") - n * DAY);
 // A yearly heatmap needs hundreds of labels but only a few date formats.
 const dateFormats = new Map();
@@ -52,12 +46,6 @@ function streaks(rows) {
 }
 function shade(c) {
   return !c ? 0 : c < 50 ? 18 : c < 125 ? 37 : c < 250 ? 57 : c < 400 ? 78 : 100;
-}
-function reviewCount(count) {
-  const key = singularCount(count) ? "{n} review"
-    : prefs.lang === "pl" && new Intl.PluralRules("pl").select(count) === "few" ? "{n} reviews (few)"
-    : "{n} reviews";
-  return t(key).replace("{n}", fmt(count));
 }
 function dayAttributes(n, row) {
   const date = dateText(n, { dateStyle: "medium" });

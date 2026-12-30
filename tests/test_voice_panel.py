@@ -1,6 +1,7 @@
 """Offscreen checks for the voice panel using Anki's PyQt6 environment."""
 
 import importlib.util
+import json
 import os
 from pathlib import Path
 import unittest
@@ -29,6 +30,25 @@ class VoicePanelTests(unittest.TestCase):
         self.panel.update_text("Listening")
         self.app.processEvents()
 
+    def test_instant_actions_show_expandable_tool_calls(self):
+        self.panel.expand(True, animate=False)
+        for tool, name, detail in (
+            ("show", "Show answer", ""),
+            ("rate", "Rate card", "Good"),
+            ("browser_open", "Open browser", ""),
+            ("search", "Search", "Google · Question"),
+        ):
+            event = dict(kind="tool", tool=tool, label=name, status="done", detail=detail)
+            self.panel.add_trace(event)
+            self.panel.calls.add(event)
+            expected = f"Tool call · {name}" + (f" · {detail}" if detail else "")
+            for view in (self.panel.trace, self.panel.calls):
+                heads = view.scroll.findChildren(self.ui.QPushButton, "toolHead")
+                head = next(h for h in heads if expected in h.accessibleName())
+                self.assertEqual(head.findChild(self.ui.QLabel, "stepText").text(), expected)
+                head.click()
+                self.assertIn(self.ui.event_key(event), view.expanded_ids)
+
     def test_transparency_preserves_foreground_colors(self):
         for design in ("swiss", "still", "native"):
             for dark in (True, False):
@@ -41,6 +61,21 @@ class VoicePanelTests(unittest.TestCase):
                 self.assertEqual((fill.alpha(), border.alpha()), (198, 190))
                 self.assertEqual(self.panel.palette_tokens, colors)
                 self.assertEqual(self.panel.windowOpacity(), 1.0)
+
+    def test_language_switch_keeps_original_voice_commands(self):
+        path = Path(__file__).resolve().parents[1] / "betteranki/web/desktop-locales.json"
+        panel = self.panel
+        panel.choices([(1, "My deck")])
+        for lang, words in json.loads(path.read_text(encoding="utf-8")).items():
+            panel.set_language(lang, words)
+            self.assertEqual(panel.status, "Listening")
+            self.assertEqual(panel.state.text(), words["Listening"])
+            self.assertEqual(panel.stop_reply.toolTip(), words["Stop"])
+            self.assertEqual(panel.choice_buttons[1].text(), words["Yes"])
+            panel.choice_buttons[1].click()
+            self.assertEqual(self.answers.pop(), "Yes")
+        panel.set_language("en", {})
+        self.assertEqual(panel.choice_buttons[1].text(), "Yes")
 
     def test_slide_and_deck_rows(self):
         panel = self.panel

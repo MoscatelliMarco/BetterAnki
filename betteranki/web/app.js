@@ -48,7 +48,7 @@ function mcpSettings() {
   return `<div class="mcpSettings">
     <label class="prefToggle"><span>${t("MCP server")}</span>
       <input type="checkbox" role="switch" data-mcp="server" ${prefs.browser ? "disabled" : ""} ${enabled ? "checked" : ""}></label>
-    <div class="mcpSetup"><span>${prefs.browser ? "Tool preferences are saved in this browser. Start the server in Anki Desktop." : t("Connect a local AI client to this profile while Anki is open.")}<code>${esc(prefs.mcp.url)}</code></span>
+    <div class="mcpSetup"><span>${prefs.browser ? t("Tool preferences are saved in this browser.") + " " + t("Start the server in Anki Desktop.") : t("Connect a local AI client to this profile while Anki is open.")}<code>${esc(prefs.mcp.url)}</code></span>
       <button data-copy-mcp aria-live="polite"><span class="copyIcons" aria-hidden="true">${ic("copy")}${ic("check")}</span><span>${t("Copy setup prompt")}</span></button></div>
     <button class="mcpSummary" data-mcp-expand aria-expanded="${toolsExpanded}" aria-controls="mcpTools">
       ${ic("right")} ${t("Tool permissions")}
@@ -147,7 +147,7 @@ function settings() {
     [
       "autoSyncMinutes",
       "Automatic sync",
-      [["never", "Never"], ["5", "5 min"], ["15", "15 min"], ["60", "60 min"]]
+      [["never", "Never"], ...[5, 15, 60].map(n => [String(n), durationUnit(n, "minute")])]
     ]
   ];
   const hidden = tab => category === tab ? "" : "hidden";
@@ -165,7 +165,7 @@ function settings() {
              }${t(name)}</button>`
          )
          .join("")}</div>
-         ${prefs.browser && k === "autoSyncMinutes" ? '<p class="muted">AnkiWeb sync requires Anki Desktop. This choice is saved locally.</p>' : ""}</section>`;
+         ${prefs.browser && k === "autoSyncMinutes" ? `<p class="muted">${t("AnkiWeb sync requires Anki Desktop. This choice is saved locally.")}</p>` : ""}</section>`;
   }).join("");
   return `<div ${hidden("General")}>${sections(general)}</div>
  <div ${hidden("Study")}>

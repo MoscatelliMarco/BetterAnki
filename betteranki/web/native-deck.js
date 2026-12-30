@@ -221,7 +221,7 @@
       const date = dateText(history.today, n, { dateStyle: "medium" });
       const details = end < 0
         ? dueText(r[0]) + " · ≈ " + timeStr(r[1])
-        : fmt(r[0]) + " " + t(singularCount(r[0]) ? "review" : "reviews") + (r[1] > 0 ? " · " + timeStr(r[1]) : "");
+        : reviewCount(r[0]) + (r[1] > 0 ? " · " + timeStr(r[1]) : "");
       cells += `<i class="ba-native-cell cell" style="--pct:${shade(r[0])}%" data-date="${esc(date)}" data-details="${esc(details)}" aria-label="${esc(date + " · " + details)}"></i>`;
     });
     const hasPrev = end < 0 || history.rows.some(([day, reviews]) => {
@@ -263,7 +263,7 @@
         <div class="ba-native-heat" style="--cols:${cols}">${cells}</div>
       </div>
       <div class="ba-native-legend">
-        <span>${esc(end < 0 ? dueText(totalReviews) : fmt(totalReviews) + " " + t("reviews"))}</span>
+        <span>${esc(end < 0 ? dueText(totalReviews) : reviewCount(totalReviews))}</span>
         <span class="ba-native-pager">
           <button type="button" ${pagerAttr}="-1" ${hasPrev ? "" : "disabled"} aria-label="${esc(t("Previous"))}">${ic("left")}</button>
           <button type="button" ${pagerAttr}="1" ${hasNext ? "" : "disabled"} aria-label="${esc(t("Next"))}">${ic("right")}</button>
@@ -343,12 +343,6 @@
   const DAY = 86400000;
   const pct = (n, d) =>
     d ? (n / d).toLocaleString(locale(), { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 }) : "—";
-  const timeStr = ms =>
-    ms > 0 && ms < 60000
-      ? Math.max(1, Math.round(ms / 1000)) + "s"
-      : ms >= 3600000
-      ? Math.floor(ms / 3600000) + "h " + Math.floor((ms / 60000) % 60) + "m"
-      : Math.round(ms / 60000) + " min";
   function shade(c) {
     return !c ? 0 : c < 50 ? 18 : c < 125 ? 37 : c < 250 ? 57 : c < 400 ? 78 : 100;
   }
