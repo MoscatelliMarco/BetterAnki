@@ -6,6 +6,10 @@ html[data-ba] {
   --ba-line: #cacbc3;
   --ba-muted: #61625c;
   --ba-button: #373834;
+  --ba-button-text: #fffef9;
+  --ba-button-hover: color-mix(in srgb, var(--ba-accent) 28%, var(--ba-button));
+  background: var(--ba-bg);
+  accent-color: var(--ba-accent);
   color-scheme: light;
   scrollbar-color: var(--ba-line) var(--ba-bg);
   scrollbar-width: thin;
@@ -46,11 +50,23 @@ html[data-ba] .deck-options-page :is(h1, h2, h3) {
   letter-spacing: -.04em;
   color: var(--ba-fg);
 }
+html[data-ba] .deck-options-page h1,
+html[data-ba] .easy-days-settings > * {
+  border-bottom-color: color-mix(in srgb, var(--ba-line) 55%, var(--ba-panel));
+}
+html[data-ba] .deck-options-page hr {
+  border-top-color: color-mix(in srgb, var(--ba-line) 55%, var(--ba-panel));
+  opacity: 1;
+}
+html[data-ba] .deck-options-page li > button {
+  font-family: inherit;
+}
 html[data-ba] :is(.setting-title, .button-bar, .config-input) {
   color: var(--ba-fg);
   font-size: 14px;
 }
-html[data-ba] :is(.select-container, .spin-box, input:not([type="checkbox"],[type="radio"]), textarea, .button-bar button) {
+html[data-ba] :is(.select-container, .spin-box, input:not([type="checkbox"],[type="radio"],[type="range"]),
+                  textarea, .button-bar button, button.btn-primary, button.btn-secondary) {
   font: 500 14px/1.4 "DM Sans", sans-serif;
   color: var(--ba-fg);
   background: var(--ba-bg);
@@ -62,13 +78,27 @@ html[data-ba] .button-bar :is(.select-container, button) {
   min-height: 34px;
   background: var(--ba-panel);
 }
-html[data-ba] .button-bar button.primary {
+html[data-ba] :is(.button-bar button.primary, button.btn-primary) {
   background: var(--ba-button);
-  color: #fffef9;
+  border-color: var(--ba-button);
+  color: var(--ba-button-text);
+  border-radius: var(--ba-radius, 5px);
+  box-shadow: none;
 }
-html[data-ba] .button-bar button:hover,
+html[data-ba] :is(.button-bar button.primary, button.btn-primary):enabled:is(:hover, :focus-visible) {
+  background: var(--ba-button-hover);
+  border-color: var(--ba-button-hover);
+  color: var(--ba-button-text);
+}
+html[data-ba] .button-bar button:not(.primary):hover,
+html[data-ba] button.btn-secondary:enabled:hover,
 html[data-ba] .deck-options-page a {
   color: var(--ba-accent);
+}
+html[data-ba] .alert-warning {
+  background: color-mix(in srgb, var(--ba-accent) 9%, var(--ba-panel));
+  border-color: color-mix(in srgb, var(--ba-accent) 45%, var(--ba-line));
+  color: var(--ba-fg);
 }
 html[data-ba] .form-check-input:checked {
   background-color: var(--ba-accent);

@@ -13,8 +13,9 @@ import anki.lang
 from anki.collection import OpChanges, SearchNode
 from anki.decks import DeckCollapseScope
 from anki.errors import Interrupted, SyncError, SyncErrorKind
+from anki.hooks import wrap
 import aqt
-from aqt import gui_hooks, mw
+from aqt import colors, gui_hooks, mw
 from aqt.operations import CollectionOp, QueryOp
 from aqt.operations.deck import add_deck, set_deck_collapsed
 from aqt.qt import (
@@ -62,6 +63,7 @@ from aqt.reviewer import Reviewer, ReviewerBottomBar
 from aqt.sync import full_sync, sync_login
 from aqt.toolbar import TopToolbar
 from aqt.sound import RecordDialog
+from aqt.theme import theme_manager
 from aqt.utils import GetTextDialog, no_bundled_libs, shortcut, showText, tr
 from aqt.webview import AnkiWebView
 
@@ -207,6 +209,11 @@ def asset(name):
 
 
 @cache
+def desktop_labels(lang):
+    return json.loads(asset("desktop-locales.json")).get(lang, {})
+
+
+@cache
 def icon_svg(accent, dark):
     if accent == "still":
         return asset("icon-still-dark.svg" if dark else "icon-still.svg").encode()
@@ -223,10 +230,46 @@ def voice_window(widget):
     }
 
 
-def is_card_info(widget):
-    # Older Anki releases don't expose the Svelte CardInfoDialog.
-    cls = type(widget)
-    return cls.__name__ == "CardInfoDialog" and cls.__module__ == "aqt.browser.card_info"
+# Svelte pages bypass webview_will_set_content. Only decorate these local routes.
+WEB_DIALOGS = {
+    "deck-options": ("ba-options", "native"),
+    "card-info": ("ba-card-info", "accent-text"),
+}
+
+
+def web_dialog_route(dialog):
+    web = getattr(dialog, "web", None) if isinstance(dialog, QDialog) else None
+    if isinstance(web, AnkiWebView):
+        return web.property("betterAnkiRoute")
+
+
+def creation_script(web, name, source=None):
+    scripts = web.page().scripts()
+    for previous in scripts.find(name):
+        scripts.remove(previous)
+    if source:
+        script = QWebEngineScript()
+        script.setName(name)
+        script.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
+        script.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
+        script.setSourceCode(source)
+        scripts.insert(script)
+
+
+def app_root(prefs, tag="main", extra=""):
+    classes = "app b" + (" dark" if prefs["dark"] else "")
+    if extra:
+        classes += " " + extra
+    return f'<{tag} id="swiss" class="{classes}" data-design="{prefs["design"]}"></{tag}>'
+
+
+def schedule_clear_mask(web, delay):
+    # Parent the timer to the web view so closing the dialog cancels it cleanly.
+    timer = QTimer(web)
+    timer.setSingleShot(True)
+    timer.timeout.connect(web.clearMask)
+    timer.timeout.connect(timer.deleteLater)
+    timer.start(delay)
 
 
 def style(*files):
@@ -362,10 +405,6 @@ class BetterAnki(QObject):
         self.view.setVisible(False)
         # Settings shares the dashboard WebView, with the live study views underneath.
         self.view.page().setBackgroundColor(Qt.GlobalColor.transparent)
-        self.native_backgrounds = {
-            web: web.page().backgroundColor()
-            for web in (mw.toolbarWeb, mw.web, mw.bottomWeb)
-        }
         self.view.page().javaScriptConfirm = self.confirm
         self.pages.addWidget(self.view)
         # The reviewer and answer bar are independent documents. Loading the
@@ -444,6 +483,7 @@ class BetterAnki(QObject):
         gui_hooks.state_will_change.append(self.before_state)
         gui_hooks.state_did_change.append(self.state)
         gui_hooks.webview_will_set_content.append(self.decorate)
+        gui_hooks.webview_did_inject_style_into_page.append(self.before_web_dialog_show)
         gui_hooks.webview_did_receive_js_message.append(self.nav_command)
         gui_hooks.reviewer_did_show_question.append(self.question)
         gui_hooks.reviewer_will_answer_card.append(self.check_rating)
@@ -456,7 +496,9 @@ class BetterAnki(QObject):
         gui_hooks.overview_will_render_content.append(self.native_overview_content)
         gui_hooks.overview_did_refresh.append(self.overview_rendered)
         gui_hooks.deck_browser_will_show_options_menu.append(self.style_deck_menu)
-        gui_hooks.deck_options_did_load.append(self.style_deck_options)
+        AnkiWebView.load_sveltekit_page = wrap(
+            AnkiWebView.load_sveltekit_page, self.prepare_web_dialog, "before"
+        )
         gui_hooks.top_toolbar_will_set_right_tray_content.append(self.native_toolbar_tray)
         gui_hooks.browser_will_build_tree.append(self.native_browser_tree)
         gui_hooks.browser_sidebar_will_show_context_menu.append(self.native_browser_sidebar_menu)
@@ -477,7 +519,7 @@ class BetterAnki(QObject):
     def sync_native_theme(self, *, explicit=False):
         if not self.is_native():
             return
-        from aqt.theme import Theme, theme_manager
+        from aqt.theme import Theme
 
         mode = self.conf.get("theme", "system")
         if mode == "light":
@@ -668,7 +710,7 @@ class BetterAnki(QObject):
             did = str(did)
             pinned = did in self.pins()
             labels = {
-                "it": ("Fissa", "Rimuovi"), "es": ("Fijar", "Desfijar"),
+                "it": ("Fissa", "Rimuovi dai fissati"), "es": ("Fijar", "Desfijar"),
                 "fr": ("Épingler", "Désépingler"), "de": ("Anheften", "Lösen"),
                 "pt": ("Fixar", "Desafixar"), "hu": ("Rögzítés", "Feloldás"),
                 "pl": ("Przypnij", "Odepnij"),
@@ -873,7 +915,8 @@ class BetterAnki(QObject):
         bindings = [(action, "Ctrl+C") for action in menu.actions()
                     if action.text().replace("&", "") in ("Copy", tr.actions_copy())]
         for provider in dict.fromkeys(name for _, name in lookup.targets(prefs)):
-            label = ("Search with " if provider in lookup.ENGINES else "Ask ") + provider
+            key = "Search with {name}" if provider in lookup.ENGINES else "Ask {name}"
+            label = desktop_labels(prefs["lang"]).get(key, key).format(name=provider)
             if label in [a.text() for a in menu.actions()]:
                 continue
             action = menu.addAction(label)
@@ -922,7 +965,8 @@ class BetterAnki(QObject):
         prefs = self.prefs()
         if not self.lookup_panel:
             self.lookup_profile = lookup.profile(self, asset("chat-keys.js"))
-            self.lookup_panel = lookup.Panel(self.study_host, self.lookup_profile, asset("draft.js"), prefs, self.style_menu)
+            self.lookup_panel = lookup.Panel(self.study_host, self.lookup_profile, asset("draft.js"), prefs, self.style_menu,
+                                             desktop_labels(prefs["lang"]))
             if self.voice:
                 self.lookup_panel.before_change = self.voice.remember_browser
         self.lookup_panel.engine = prefs["engine"] if prefs["webSearch"] else None
@@ -1193,58 +1237,86 @@ class BetterAnki(QObject):
         )
         return bounds
 
-    def web_appearance(self):
-        prefs = self.prefs()
+    def web_appearance(self, prefs=None):
+        prefs = prefs or self.prefs()
         tone = "dark" if prefs["dark"] else "light"
         data = {"ba": tone, "baDesign": prefs["design"]}
         return f"Object.assign(document.documentElement.dataset, {js(data)});"
 
-    def web_css(self, file, role):
-        light, dark = PALETTES[self.prefs()["accent"]][role]
+    def web_css(self, file, role, prefs=None):
+        light, dark = PALETTES[(prefs or self.prefs())["accent"]][role]
         return (asset("fonts.css") + asset(file) + asset("still-native.css")
                 + f':root[data-ba="light"] {{ --ba-accent: {light}; }}'
                 + f':root[data-ba="dark"] {{ --ba-accent: {dark}; }}')
 
-    def style_card_info(self, dialog):
-        self.style_dialog(dialog)
+    def prepare_web_dialog(self, web, path, *args, **kwargs):
+        route = path.partition("/")[0]
+        if self.open and route in WEB_DIALOGS:
+            web.setProperty("betterAnkiRoute", route)
+            self.style_web_dialog(web, route, live=False)
+
+    def style_web_dialog(self, web, route, *, live):
+        sheet_id, role = WEB_DIALOGS[route]
         if self.is_native():
-            if dialog.property("betterAnkiCardInfo"):
-                dialog.web.eval("""
-                    document.getElementById("ba-card-info")?.remove();
+            if live:
+                creation_script(web, "betteranki-dialog")
+                web.clearMask()
+                web.page().setBackgroundColor(theme_manager.qcolor(colors.CANVAS))
+                web.eval(f"""
+                    document.getElementById("{sheet_id}")?.remove();
                     delete document.documentElement.dataset.ba;
                     delete document.documentElement.dataset.baDesign;
                 """)
-                dialog.setProperty("betterAnkiCardInfo", False)
             return
-        dialog.setProperty("betterAnkiCardInfo", True)
-        css = self.web_css("card-info.css", "accent-text")
-        dialog.web.eval(f"""
-            (() => {{
-                {self.web_appearance()}
-                const sheet = document.getElementById("ba-card-info") || document.createElement("style");
-                sheet.id = "ba-card-info";
-                sheet.textContent = {js(css)};
-                document.head.append(sheet);
-            }})();
-        """)
 
-    def style_deck_options(self, dialog):
-        if self.is_native():
-            if dialog.property("betterAnkiOptions"):
-                dialog.setProperty("betterAnkiOptions", False)
-                dialog.web.eval('document.getElementById("ba-options")?.remove(); delete document.documentElement.dataset.ba; delete document.documentElement.dataset.baDesign;')
+        # Show the matching Qt background through the unfinished document.
+        web.page().setBackgroundColor(Qt.GlobalColor.transparent)
+        prefs = self.prefs()
+        css = self.web_css(route + ".css", role, prefs)
+        setup = self.early_style(sheet_id, css, prefs)
+        setup = f'if (location.pathname.startsWith("/{route}/")) {{ {setup} }}'
+        creation_script(web, "betteranki-dialog", setup)
+        if live:
+            web.eval(setup)
+
+    def before_web_dialog_show(self, web):
+        if self.is_native() or not web.property("betterAnkiRoute") or not web.mask().isEmpty():
             return
-        dialog.setProperty("betterAnkiOptions", True)
-        css = self.web_css("deck-options.css", "native")
-        dialog.web.eval(f"""
-            (() => {{
-                {self.web_appearance()}
-                const style = document.getElementById("ba-options") || document.createElement("style");
-                style.id = "ba-options";
-                style.textContent = {js(css)};
-                document.head.append(style);
-            }})();
+        # Anki calls show() immediately after this hook. Even a styled DOM
+        # can present a black texture until Chromium submits its first frame.
+        web.setMask(QRegion(-1, -1, 1, 1))
+        web.eval(f"""
+            requestAnimationFrame(() => requestAnimationFrame(() =>
+                pycmd("better-dialog-painted:{id(web)}")));
         """)
+        # Hidden windows can suspend animation frames.
+        schedule_clear_mask(web, 800)
+
+    def early_style(self, sheet_id, css, prefs):
+        # DocumentCreation runs before <head> exists. The observer runs during
+        # parsing, before Chromium paints, even if Anki's bridge isn't ready.
+        return f"""
+            (() => {{
+                const install = () => {{
+                    if (!document.head) return;
+                    observer.disconnect();
+                    {self.web_appearance(prefs)}
+                    const sheet = document.getElementById("{sheet_id}") || document.createElement("style");
+                    sheet.id = "{sheet_id}";
+                    sheet.textContent = {js(css)};
+                    document.head.append(sheet);
+                }};
+                const observer = new MutationObserver(install);
+                observer.observe(document, {{childList: true, subtree: true}});
+                install();
+            }})();
+        """
+
+    @staticmethod
+    def page_backgrounds(prefs, route="study"):
+        if prefs["design"] == "still":
+            return ("#fafafa", "#181818")
+        return ("#f6f5ee" if route in ("deck-options", "study") else "#fafaf7", "#181917")
 
     def style_dialog(self, dialog):
         if self.is_native():
@@ -1256,7 +1328,7 @@ class BetterAnki(QObject):
         prefs = self.prefs()
         palette = PALETTES[prefs["accent"]]
         colors = {
-            "bg": ("#fafaf7", "#181917"),
+            "bg": self.page_backgrounds(prefs, web_dialog_route(dialog)),
             "fg": ("#191a18", "#d9dad2"),
             "panel": ("#ffffff", "#20211f"),
             "line": ("#d9dad2", "#454641"),
@@ -1267,7 +1339,7 @@ class BetterAnki(QObject):
             "progress": palette["progress"],
         }
         if prefs["design"] == "still":
-            colors.update(bg=("#fafafa", "#181818"), fg=("#171717", "#e2e2e2"),
+            colors.update(fg=("#171717", "#e2e2e2"),
                           panel=("#ffffff", "#202020"), line=("#dcdcdc", "#3e3e3e"),
                           muted=("#6e6e6e", "#9e9e9e"), rule=("#e8e8e8", "#2f2f2f"),
                           hover=("#f2f2f2", "#292929"))
@@ -1402,8 +1474,8 @@ class BetterAnki(QObject):
                 "aqt.import_export.exporting",
                 "aqt.exporting",
             )
-            if is_card_info(obj):
-                self.style_card_info(obj)
+            if web_dialog_route(obj):
+                self.style_dialog(obj)
             elif type(obj) is QDialog and any(
                 label.text() == tr.deck_config_which_deck() for label in obj.findChildren(QLabel)
             ):
@@ -1455,7 +1527,6 @@ class BetterAnki(QObject):
         p["it"] = lang == "it"
         dark = mw.app.styleHints().colorScheme() == Qt.ColorScheme.Dark
         if p["design"] == "native" and p["theme"] == "system":
-            from aqt.theme import theme_manager
             p["dark"] = bool(theme_manager.night_mode)
         else:
             p["dark"] = dark if p["theme"] == "system" else p["theme"] == "dark"
@@ -1580,8 +1651,9 @@ class BetterAnki(QObject):
         set_value(window, b"setTitlebarAppearsTransparent:", c_bool, True)
 
     def set_native_backgrounds(self, color=None):
-        for web, original in self.native_backgrounds.items():
-            target = original if color is None else color
+        # Anki's canvas changes when the user switches light/dark mode.
+        target = theme_manager.qcolor(colors.CANVAS) if color is None else color
+        for web in (mw.toolbarWeb, mw.web, mw.bottomWeb):
             if web.page().backgroundColor() != target:
                 web.page().setBackgroundColor(target)
 
@@ -1593,6 +1665,7 @@ class BetterAnki(QObject):
         if not self.voice:
             return
         p = p or self.prefs()
+        self.voice.panel.set_language(p["lang"], desktop_labels(p["lang"]))
         self.voice.panel.theme(
             p["design"],
             p["dark"],
@@ -1616,21 +1689,17 @@ class BetterAnki(QObject):
         p = self.prefs()
         self.active_design = p["design"]
         if now_native:
-            self.set_native_backgrounds(None)
-            host_bg = QColor(("#f5f5f5", "#2c2c2c")[p["dark"]])
-        elif p["design"] == "still":
-            host_bg = QColor(("#fafafa", "#181818")[p["dark"]])
-            self.set_native_backgrounds(host_bg)
+            host_bg = theme_manager.qcolor(colors.CANVAS)
         else:
-            host_bg = QColor(("#fafaf7", "#181917")[p["dark"]])
-            self.set_native_backgrounds(host_bg)
+            host_bg = QColor(self.page_backgrounds(p)[p["dark"]])
+        self.set_native_backgrounds(host_bg)
         for host in (self.native_host, self.study_host):
             palette = host.palette()
             palette.setColor(QPalette.ColorRole.Window, host_bg)
             host.setPalette(palette)
             host.setAutoFillBackground(True)
         if self.lookup_panel:
-            self.lookup_panel.apply_appearance(p)
+            self.lookup_panel.apply_appearance(p, desktop_labels(p["lang"]))
             self.lookup_panel.engine = p["engine"] if p["webSearch"] else None
         if self.voice:
             self.style_voice_panel(p)
@@ -1638,12 +1707,11 @@ class BetterAnki(QObject):
         for widget in mw.app.topLevelWidgets():
             if not widget.isVisible():
                 continue
-            if is_card_info(widget):
-                self.style_card_info(widget)
+            if route := web_dialog_route(widget):
+                self.style_dialog(widget)
+                self.style_web_dialog(widget.web, route, live=True)
             elif widget.property("betterAnkiDialog"):
                 self.style_dialog(widget)
-            elif widget.property("betterAnkiOptions"):
-                self.style_deck_options(widget)
         if p["icon"] == "default":
             app, window = self.original
         else:
@@ -1744,7 +1812,7 @@ class BetterAnki(QObject):
             mw.bottomWeb.eval(
                 f"document.body.dataset.remaining = {js(p['showRemaining'])};"
                 f"window.baSideButtons?.({js(p['showEditButton'])}, {js(p['showMoreButton'])});"
-                f"window.baPassFail?.({js(p['passFail'])});"
+                f"window.baPassFail?.({js(p['passFail'])}, {js(p['lang'])});"
                 f"window.baPetBar?.({js(self.pet_overlay)})"
             )
             if not self.pet_overlay:
@@ -1779,8 +1847,9 @@ class BetterAnki(QObject):
         self.run = 0
         mw.web.setMinimumWidth(320)
         self.view.set_bridge_command(self.command, self)
-        content = '<main id="swiss" class="app b"></main>' + script(
-            self.dashboard_prefs(self.prefs()),
+        prefs = self.dashboard_prefs(self.prefs())
+        content = app_root(prefs) + script(
+            prefs,
             (*COMMON, "menus.js", *PET_SCRIPTS, "pet-sounds.js", "xp.js", "finder.js", "decks.js", "stats.js", "preview.js", "editor.js", "chord.js", "preferences.js", "voice.js", "app.js"),
         )
         # Fetch static reviewer resources without opening a session, running
@@ -3045,19 +3114,13 @@ class BetterAnki(QObject):
         return f'<div class="container"><div class="congrats"><h1>{title}</h1><p>{hint.replace("__BA_LINK__", link)}</p></div></div>'
 
     def clear_finished_script(self):
-        scripts = mw.web.page().scripts()
-        for previous in scripts.find("betteranki-finished"):
-            scripts.remove(previous)
+        creation_script(mw.web, "betteranki-finished")
 
     def prepare_finished_page(self, direct):
         # Style the native page during creation, before Anki's content can paint.
         self.pet_overlay = self.pet_enabled(studying=False)
-        self.clear_finished_script()
-        finished = QWebEngineScript()
-        finished.setName("betteranki-finished")
-        finished.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
-        finished.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
-        css = self.web_css("finished.css", "finished") + asset("finder.css")
+        prefs = self.prefs()
+        css = self.web_css("finished.css", "finished", prefs) + asset("finder.css")
         sources = "\n".join(map(asset, (*PET_SCRIPTS, "native-overview-pet.js")))
         suspended = js(bool(self.pending_study and self.pet_overlay))
         body = self.simple_finished_html() if direct else None
@@ -3075,20 +3138,14 @@ class BetterAnki(QObject):
                     event.stopImmediatePropagation();
                     if (!event.repeat) document.getElementById("ba-decks")?.click();
                 }}, true);
-                const style = document.createElement("style");
-                style.textContent = {js(css)};
                 const prepare = () => {{
-                    if (document.head && !style.isConnected) {{
-                        {self.web_appearance()}
-                        document.head.append(style);
-                    }}
                     if (!document.querySelector(".congrats h1")) return;
                     observer.disconnect();
-                    const back = document.createElement("button");
+                    const back = document.getElementById("ba-decks") || document.createElement("button");
                     back.id = "ba-decks";
                     back.textContent = {js(self.decks_label())};
                     back.onclick = () => pycmd("better-decks");
-                    document.body.append(back);
+                    if (!back.isConnected) document.body.append(back);
                     (() => {{
                         let prefs = {js(self.pet_prefs())};
                         const suspended = {suspended};
@@ -3104,12 +3161,16 @@ class BetterAnki(QObject):
         """
         if body:
             # Keep Anki's overview state, bridge, shortcuts and native actions.
-            mw.web.stdHtml(body, js=[], context=mw.overview, head='<meta name="ba-finished">')
+            self.clear_finished_script()
+            head = (f'<meta name="ba-finished"><style>{css}</style>'
+                    f'<script>{self.web_appearance(prefs)}</script>')
+            body += f'<button id="ba-decks">{escape(self.decks_label())}</button>'
+            mw.web.stdHtml(body, js=[], context=mw.overview, head=head)
             # eval is queued until the native bridge accepts commands.
             mw.web.eval(setup)
             return True
-        finished.setSourceCode('if (location.pathname === "/congrats") {' + setup + '}')
-        mw.web.page().scripts().insert(finished)
+        theme = self.early_style("ba-finished-style", css, prefs)
+        creation_script(mw.web, "betteranki-finished", f'if (location.pathname === "/congrats") {{ {theme} {setup} }}')
         return False
 
     def decorate(self, content, context):
@@ -3123,13 +3184,14 @@ class BetterAnki(QObject):
                 style(*CSS, "still.css")
                 + """<style>
             html,body{padding:0!important;margin:0!important;min-height:0!important;
-              border:none!important;overflow:hidden;background:#191a18!important}
+              border:none!important;overflow:hidden;background:transparent!important}
             body>.header{display:none!important} #swiss{height:auto}
             #swiss button{border:0;background:transparent;padding:0;color:inherit}
             </style>"""
             )
-            content.body += '<div id="swiss" class="app b"></div>' + script(
-                self.prefs(),
+            prefs = self.prefs()
+            content.body += app_root(prefs, "div") + script(
+                prefs,
                 COMMON,
                 """
                 window.baNav=(p,n,busy)=>{
@@ -3157,8 +3219,10 @@ class BetterAnki(QObject):
             content.head += '<style id="ba-native-pages-style">' + asset("native-pages.css") + "</style>" + style("finder.css", "native-footer.css")
             startup = not bool(p.get("petPose")) and not self._native_deck_seen
             self._native_deck_seen = True
-            content.body += (
-                f"<script>{self.web_appearance()} document.body.classList.add('ba-native-deckbrowser'); window.__baNativeInit = {js(init)};</script>"
+            content.body = (
+                f"<script>{self.web_appearance()} document.body.classList.add('ba-native-deckbrowser');</script>"
+                + content.body
+                + f"<script>window.__baNativeInit = {js(init)};</script>"
                 + script(
                     p,
                     ("art.js", "locales.js", "shared.js", "xp.js", *PET_SCRIPTS, "native-deck.js"),
@@ -3178,8 +3242,10 @@ class BetterAnki(QObject):
                 else:
                     self._overview_preloaded = False
                 content.head += '<style id="ba-native-pages-style">' + asset("native-pages.css") + "</style>" + style("finder.css")
-                content.body += (
-                    f"<script>{self.web_appearance()} document.body.classList.add('ba-native-overview-page'); window.__baNativeInit = {js(init)};</script>"
+                content.body = (
+                    f"<script>{self.web_appearance()} document.body.classList.add('ba-native-overview-page');</script>"
+                    + content.body
+                    + f"<script>window.__baNativeInit = {js(init)};</script>"
                     + script(
                         p,
                         ("art.js", "locales.js", "shared.js", "xp.js", "native-deck.js"),
@@ -3235,9 +3301,27 @@ class BetterAnki(QObject):
                     "lang", "it", "mac", "keys", "showRemaining", "passFail", "showPet", "petPages",
                     "showEditButton", "showMoreButton"
                 )}
+                # Learn the source units from Anki's own UI language. A short
+                # suffix like "g" means days in Italian and hours in Polish.
+                controls["reviewUnits"] = {
+                    unit: mw.col.format_timespan(seconds, anki.lang.FormatTimeSpan.ANSWER_BUTTONS)
+                    for unit, seconds in (("second", 10), ("minute", 600), ("hour", 36000),
+                                          ("day", 864000), ("month", 3888000), ("year", 63072000))
+                }
+                controls["reviewLanguage"] = anki.lang.current_lang[:2]
                 content.body += script(controls, ("locales.js", "shared.js", "review-counts.js", "review.js"))
 
     def nav_command(self, handled, msg, context):
+        if msg.startswith("better-dialog-painted:"):
+            for dialog in mw.app.topLevelWidgets():
+                if (web_dialog_route(dialog) and msg == f"better-dialog-painted:{id(dialog.web)}"
+                        and not dialog.web.mask().isEmpty()):
+                    # Chromium's frame callbacks precede Qt receiving the new
+                    # texture. Allow two display frames before unmasking.
+                    dialog.web.update()
+                    schedule_clear_mask(dialog.web, 34)
+                    break
+            return True, None
         if (self.open and mw.state == "review" and (context is mw.reviewer or isinstance(context, ReviewerBottomBar))):
             if msg == "edit" and not self.is_native():
                 if mw.reviewer.card:

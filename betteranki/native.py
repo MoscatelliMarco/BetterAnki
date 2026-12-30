@@ -36,7 +36,7 @@ GEAR_SVG = (
 SETTINGS_LABELS = {
     "it": "Impostazioni",
     "es": "Ajustes",
-    "fr": "Paramètres",
+    "fr": "Réglages",
     "pt": "Configurações",
     "de": "Einstellungen",
     "hu": "Beállítások",
@@ -52,7 +52,7 @@ CHECK_LABELS = {
     "pl": ("Kontrola kart", "Najtrudniejsze karty", "Możliwe duplikaty", "Niespójności"),
 }
 PIN_LABELS = {
-    "it": ("Fissati", "Fissa", "Rimuovi", "Recenti"),
+    "it": ("Fissati", "Fissa", "Rimuovi dai fissati", "Recenti"),
     "es": ("Fijados", "Fijar", "Desfijar", "Recientes"),
     "fr": ("Épinglés", "Épingler", "Désépingler", "Récents"),
     "pt": ("Fixados", "Fixar", "Desafixar", "Recentes"),
@@ -409,7 +409,7 @@ def enhance_stats_dialog(addon, dialog):
     addon.stats_views.add(ba_web)
     dialog.destroyed.connect(lambda: addon.stats_views.discard(ba_web))
 
-    from .desktop import asset, script, style
+    from .desktop import app_root, script, style
 
     def load_ba_stats():
         prefs = addon.dashboard_prefs(addon.prefs())
@@ -423,12 +423,12 @@ def enhance_stats_dialog(addon, dialog):
         )
         head = style("fonts.css", "base.css", "swiss.css", "layout.css", "xp.css", "native.css")
         content = (
-            '<main id="swiss" class="app b ba-native-stats-app"></main>'
+            "<script>document.body.classList.add('ba-native-stats');</script>"
+            + app_root({**prefs, "design": "native"}, extra="ba-native-stats-app")
             + script(prefs, ("art.js", "locales.js", "shared.js", "menus.js", "xp.js", "stats.js", "native-stats.js"))
         )
         ba_web.stdHtml(content, head=head, js=[], context=dialog, default_css=False)
         ba_web.eval(
-            "document.body.classList.add('ba-native-stats');"
             f"window.BAStats?.hydrate({js(snapshot)}, {js(init_scope)});"
         )
 

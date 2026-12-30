@@ -10,6 +10,8 @@
   --ba-btn: #efefef;
   --ba-muted: var(--ba-sub);
   --ba-button: var(--ba-fg);
+  --ba-button-text: var(--ba-bg);
+  --ba-button-hover: color-mix(in srgb, var(--ba-button) 84%, var(--ba-panel));
   --paper: var(--ba-bg);
   --ink: var(--ba-fg);
   --muted: var(--ba-sub);
@@ -73,11 +75,7 @@
   border-radius: 999px;
   font-weight: 700;
 }
-[data-ba-design="still"] :is(.congrats, .deck-options-page) :is(h1,h2,h3) {
+html[data-ba-design="still"] :is(.congrats, .deck-options-page) :is(h1,h2,h3) {
   font-family: "DM Sans", sans-serif;
 }
 [data-ba-design="still"] .congrats h1::before { border-color: var(--ba-fg); }
-[data-ba-design="still"] .button-bar button.primary {
-  color: var(--ba-bg);
-  border-radius: 999px;
-}

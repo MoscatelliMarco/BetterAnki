@@ -2242,6 +2242,15 @@ def check_pets(addon):
     from unittest.mock import patch
     from betteranki import lookup
 
+    def wait_for_exit(web):
+        # A small cat walks off at 52 px/s. Wait for the actual last frame
+        # and for the native footer to be restored after the departure.
+        for _ in range(100):
+            if not js("!!document.querySelector('[data-ba-pet]')", web) and (web is not mw.web or not addon.pet_overlay):
+                return
+            pump(100)
+        raise AssertionError("Pet did not finish leaving")
+
     script = "\n".join((src / "betteranki/web" / name).read_text() for name in ("pet-flight.js", "pet-art.js", "pets.js"))
     result = js("(() => { try { " + script + "\n" + (src / "tests/pets.js").read_text()
                 + "\nreturn 'ok'; } catch (e) { return e.message + e.stack; } })()")
@@ -2432,7 +2441,7 @@ def check_pets(addon):
     assert not js(pet + ".hasAttribute('data-stunned')", mw.web)
     assert js(f"Math.abs({box}.bottom-innerHeight+80)<2", mw.web)
     # Force opposite exit choices in the two documents. The foreground
-    # preview's sprint must continue on the card, even for a study-only cat.
+    # preview's walk must continue on the card, even for a study-only cat.
     js("window.baPet.restore({kind:'cat',fraction:.26})", mw.web)
     click(".brand", mw.toolbarWeb, wait=450)
     for surface, value in ((view, .99), (mw.web, .01)):
@@ -2447,7 +2456,7 @@ def check_pets(addon):
     assert not js("!!" + exiting)
     for surface in (view, mw.web):
         js("Math.random = window.originalRandom; void 0", surface)
-    pump(1300)
+    wait_for_exit(mw.web)
     assert not addon.pet_overlay and not js("!!" + exiting, mw.web)
     click(".brand", mw.toolbarWeb, wait=450)
     assert not js("!!" + exiting)
@@ -2524,7 +2533,7 @@ def check_pets(addon):
     click("#ba-trail button", mw.web, wait=400)
     assert mw.state == "deckBrowser" and js(dog + ".dataset.motion") == "run"
     assert js(dog + ".getBoundingClientRect().left") < before
-    pump(1200)
+    wait_for_exit(view)
     assert not js("!!" + dog)
     click(".brand")
     click("[data-category=Study]")
@@ -2543,10 +2552,7 @@ def check_pets(addon):
         addon.pet_overlay, addon.pet_leaving, addon.pending_study,
         js("({motion:document.querySelector('[data-ba-pet=dog]')?.dataset.motion,scene:window.baPet?.previewState()})", mw.web),
     )
-    for _ in range(30):
-        if not addon.pet_overlay and not js("!!document.querySelector('[data-ba-pet=dog]')", mw.web):
-            break
-        pump(100)
+    wait_for_exit(mw.web)
     assert not addon.pet_overlay and mw.bottomWeb.mask().isEmpty()
     # Enable, resize, and disable the pet in an existing review.
     card = mw.reviewer.card
@@ -2634,7 +2640,7 @@ def check_pets(addon):
     js("window.baPet.restore({kind:'dog',fraction:.26,height:140})", mw.web)
     pet_menu("remove")
     assert not addon.conf["showPet"] and not js("!!" + pet, mw.web)
-    pump(1800)
+    wait_for_exit(mw.web)
     assert not addon.pet_overlay and not js("!!document.querySelector('[data-ba-pet]')", mw.web)
     assert js("innerHeight", mw.bottomWeb) == 119
     click("#ba-settings", mw.web, wait=650)
@@ -2650,7 +2656,8 @@ def check_pets(addon):
     assert js("['dig','run','hop'].includes(document.querySelector('[data-ba-pet=dog]')?.dataset.motion)")
     click("[data-pref=petSize][data-value=small]")
     click("[data-toggle-pref=hideStudyNav]")
-    click("[data-close-settings]", wait=2200)
+    click("[data-close-settings]")
+    wait_for_exit(mw.web)
     assert mw.reviewer.card is card and not addon.pet_overlay
     assert not js("!!document.querySelector('[data-ba-pet]')", mw.web)
     click("#ba-trail button", mw.web, wait=700)
@@ -3210,6 +3217,117 @@ def check_field_styles():
               : input.borderRadius === '5px');
         });
     })()""")
+
+
+def check_dialog_themes(addon):
+    from unittest.mock import patch
+    from aqt.browser.card_info import CardInfoDialog
+    from aqt.deckoptions import DeckOptionsDialog
+    from aqt.qt import QColor, QEvent, QMouseEvent, QPointF, Qt, QWebEngineScript
+    from aqt.webview import AnkiWebView
+    from betteranki.desktop import ACCENTS, PALETTES
+
+    original_load = AnkiWebView.load_url
+
+    def observe(web, url):
+        # Record what was present as soon as the parser created the body.
+        # A check after deck_options_did_load would miss the original flash.
+        probe = QWebEngineScript()
+        probe.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
+        probe.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
+        probe.setSourceCode("""
+            (() => {
+                const observer = new MutationObserver(() => {
+                    if (!document.body) return;
+                    observer.disconnect();
+                    const root = document.documentElement;
+                    window.firstTheme = [root.dataset.baDesign || "", root.dataset.ba || "",
+                        !!document.querySelector("#ba-options, #ba-card-info")];
+                });
+                observer.observe(document, {childList:true, subtree:true});
+            })();
+        """)
+        web.page().scripts().insert(probe)
+        return original_load(web, url)
+
+    def verify(dialog, design):
+        web = dialog.web
+        backgrounds = set()
+        for _ in range(350):
+            pump(12)
+            if design != "native":
+                backgrounds.add(dialog.grab().toImage().pixelColor(4, 4).name())
+            if (web.isVisible() and web.mask().isEmpty() and getattr(dialog, "_ready", True)
+                    and js("!!window.firstTheme", web)):
+                break
+        assert web.isVisible() and web.mask().isEmpty()
+        first = js("window.firstTheme", web)
+        expected = ["", "", False] if design == "native" else [design, addon.tone(), True]
+        assert first == expected, (design, type(dialog), first, expected)
+        if design != "native":
+            bg = js("getComputedStyle(document.documentElement).getPropertyValue('--ba-bg').trim()", web)
+            assert bg in dialog.styleSheet() and backgrounds == {bg}, (design, bg, backgrounds)
+
+    mw.col.set_config("fsrs", True)
+    card = mw.col.get_card(mw.col.find_cards("")[0])
+    for design in ("swiss", "still", "native"):
+        for tone in ("light", "dark", "system"):
+            addon.conf.update(design=design, theme=tone, accent="orange")
+            addon.appearance(explicit_theme=True)
+            pump(150)
+            with patch.object(AnkiWebView, "load_url", observe):
+                info = CardInfoDialog(mw, mw, card)
+                verify(info, design)
+                info.reject()
+                options = DeckOptionsDialog(mw, mw.col.decks.current())
+                verify(options, design)
+            web = options.web
+            assert options._ready
+            if design != "native":
+                save = "document.querySelector('.button-bar button.primary')"
+                before = js(f"getComputedStyle({save}).backgroundColor", web)
+                assert js("""(() => {
+                    const actions = [...document.querySelectorAll('.deck-options-page button.btn-primary')];
+                    const save = document.querySelector('.button-bar button.primary');
+                    const hrs = [...document.querySelectorAll('.deck-options-page hr')];
+                    return actions.length >= 4 && actions.every(b =>
+                        getComputedStyle(b).backgroundColor === getComputedStyle(save).backgroundColor)
+                        && hrs.length > 0 && hrs.every(h => {
+                            const s = getComputedStyle(h);
+                            return s.opacity === '1' && s.borderTopColor !== 'rgb(32, 32, 32)';
+                        });
+                })()""", web), (design, tone, before)
+                x, y = js(f"(() => {{const r={save}.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]}})()", web)
+                point = QPointF(x, y)
+                target = web.focusProxy()
+                app.sendEvent(target, QMouseEvent(QEvent.Type.MouseMove, point, target.mapToGlobal(point),
+                                                  Qt.MouseButton.NoButton, Qt.MouseButton.NoButton,
+                                                  Qt.KeyboardModifier.NoModifier))
+                pump(250)
+                assert js(f"{save}.matches(':hover')", web)
+                hovers = set()
+                for accent in (ACCENTS if design == "swiss" else ("still",)):
+                    if design == "swiss":
+                        addon.conf["accent"] = accent
+                        addon.appearance()
+                        pump(180)
+                    color = QColor(PALETTES[accent]["native"][addon.prefs()["dark"]])
+                    sliders = js("""[...document.querySelectorAll('.easy-days-settings input[type=range]')]
+                        .map(s => getComputedStyle(s).accentColor)""", web)
+                    assert len(sliders) >= 7 and set(sliders) == {f"rgb{color.getRgb()[:3]}"}, sliders
+                    hovers.add(js(f"getComputedStyle({save}).backgroundColor", web))
+                assert before not in hovers and len(hovers) == (len(ACCENTS) if design == "swiss" else 1), hovers
+            if tone == "dark":
+                for next_design in ("native", "swiss", "still"):
+                    addon.conf.update(design=next_design, accent="green")
+                    addon.appearance()
+                    pump(120)
+                    count = int(next_design != "native")
+                    assert js("document.querySelectorAll('#ba-options').length", web) == count
+                    assert len(web.page().scripts().find("betteranki-dialog")) == count
+            options.require_close()
+            pump(100)
+            print("Dialog themes passed", design, tone)
 
 
 def check_themes(addon):
@@ -5218,6 +5336,8 @@ def check():
         return check_voice(addon)
     if os.getenv("BA_TEST_REVEAL"):
         return check_answer_reveal(addon)
+    if os.getenv("BA_TEST_DIALOG_THEMES"):
+        return check_dialog_themes(addon)
     if os.getenv("BA_TEST_THEMES"):
         return check_themes(addon)
     if os.getenv("BA_TEST_NATIVE_THEME"):
