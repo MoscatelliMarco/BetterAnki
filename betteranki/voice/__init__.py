@@ -162,6 +162,7 @@ class Voice(Actions):
                 "phrase",
                 "timeout",
                 "visibleOnly",
+                "instantCommands",
                 "panelStyle",
                 "askDefault",
             ):
@@ -644,6 +645,11 @@ class Voice(Actions):
         if action:
             if choosing and action[0] != "decks":
                 self._clear_decks()
+            # Keep session controls and replies to an open deck picker local.
+            if not self.config.get("instantCommands", True) and action[0] != "close" and not (
+                choosing and action[0] == "decks"
+            ):
+                return self.answer(text, deck_rejected=True) if replacement is not None else self.answer(text)
             return self.execute(*action, text)
         if replacement is not None:
             return self.answer(text, deck_rejected=True)

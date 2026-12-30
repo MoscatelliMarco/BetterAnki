@@ -18,6 +18,16 @@ from voice import providers as api, runtime, store, study_stats  # noqa: E402
 
 
 class Providers(unittest.TestCase):
+    def test_instant_commands_default_and_persistence(self):
+        with tempfile.TemporaryDirectory() as folder:
+            s = store.Store(folder)
+            self.assertTrue(s.public()["options"]["instantCommands"])
+            s.change("instantCommands", False)
+            s.db.close()
+            reopened = store.Store(folder)
+            self.assertFalse(reopened.public()["options"]["instantCommands"])
+            reopened.db.close()
+
     def test_visible_only_default_and_persistence(self):
         with tempfile.TemporaryDirectory() as folder:
             s = store.Store(folder)

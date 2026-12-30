@@ -586,6 +586,13 @@ class Grammar:
             )
             if match and match[1] in self.rating_words:
                 return "rate", {"rating": self.rating_words[match[1]]}
+            match = re.fullmatch(
+                r"(?:the )?(?:score|grade|rating) (?:of|for) "
+                r"(?:this|the|the current) (?:flash ?card|card) (?:has to|should|must) be (\w+)",
+                words,
+            )
+            if match and match[1] in self.rating_words:
+                return "rate", {"rating": self.rating_words[match[1]]}
         for lead in self.rating_lead_ins:
             prefix = lead + " "
             if words.startswith(prefix):

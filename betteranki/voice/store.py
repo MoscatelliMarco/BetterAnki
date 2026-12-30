@@ -17,6 +17,7 @@ DEFAULT = dict(
     enabled=False,
     wake=False,
     visibleOnly=True,
+    instantCommands=True,
     phrase="Hey Anki",
     timeout=0,
     language="",

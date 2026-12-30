@@ -1153,6 +1153,51 @@ class VoiceActionsSafetyTest(unittest.TestCase):
             mw.reviewer._answerCard.assert_called_with(actions.RATINGS[rating])
             mw.reviewer._answerCard.reset_mock()
 
+    def test_instant_commands_route_to_tools_or_controller(self):
+        self.h.config["language"] = "en-US"
+        self.h.panel = MagicMock()
+        self.h.log = MagicMock()
+        self.h.answer = MagicMock()
+        self.h.execute = MagicMock()
+        for phrase in ("Good", "Again", "Hard", "Easy", "Show answer", "Open browser", "Search"):
+            action = actions.direct(phrase, False, "en")
+            self.assertIsNotNone(action)
+            self.h.config["instantCommands"] = True
+            voice.Voice.command(self.h, phrase)
+            self.h.execute.assert_called_once_with(*action, phrase)
+            self.h.answer.assert_not_called()
+            self.h.execute.reset_mock()
+            self.h.config["instantCommands"] = False
+            voice.Voice.command(self.h, phrase)
+            self.h.answer.assert_called_once_with(phrase)
+            self.h.execute.assert_not_called()
+            self.h.answer.reset_mock()
+        voice.Voice.command(self.h, "Stop listening")
+        self.h.execute.assert_called_once_with("close", {}, "Stop listening")
+        self.h.answer.assert_not_called()
+
+    def test_declarative_grade_applies_to_the_current_card(self):
+        mw.state = "review"
+        card = types.SimpleNamespace(id=1)
+        mw.reviewer.card = card
+        self.h.config["language"] = "en-US"
+        self.h.secondary_page = None
+        self.h.deck_reply_pending = False
+        self.h.panel = MagicMock()
+        self.h.log = MagicMock()
+        self.h.answer = MagicMock()
+        request = "The score of the card has to be good."
+
+        voice.Voice.command(self.h, request)
+        mw.reviewer._answerCard.assert_not_called()
+        self.assertIn("show the answer first", self.h.events[-1]["detail"])
+
+        mw.reviewer.state = "answer"
+        voice.Voice.command(self.h, request)
+        mw.reviewer._answerCard.assert_called_once_with(actions.RATINGS["good"])
+        mw.col.sched.answerButtons.assert_called_with(card)
+        self.h.answer.assert_not_called()
+
     def test_rate_guards_reveal_scale_negation_and_invention(self):
         mw.state = "review"
         mw.reviewer.card = types.SimpleNamespace(id=1)
@@ -1172,6 +1217,10 @@ class VoiceActionsSafetyTest(unittest.TestCase):
             ({"rating": "good"}, "Give this a good or easy"),
             ({"rating": "good"}, "If I got that right press good"),
             ({"rating": "good"}, "Same as before"),
+            ({"rating": "good"}, "The card that I'm currently studying."),
+            ({"rating": "good"}, "Should the score of the card be good?"),
+            ({"rating": "good"}, "The score of the card should not be good."),
+            ({"rating": "good"}, "The score of the card has to be good or easy."),
             ({"rating": "good"}, "good?"),
             ({"rating": "good"}, '"good"'),
             ({"rating": "easy"}, "good"),
