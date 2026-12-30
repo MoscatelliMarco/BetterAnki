@@ -46,7 +46,7 @@ function petPixels(kind, mode, frame, blink = false, reach = 0) {
   }
   const running = mode === "run";
   const walking = mode === "walk" || running;
-  const beat = walking ? Math.floor(frame*8/12) : frame%8;
+  const beat = walking ? Math.floor(frame*8/(kind==="bird" ? 14 : 12)) : frame%8;
   const wave = [0,1,2,1,0,-1,-2,-1][beat];
   const dig = mode === "dig" || mode === "emerge", fall = mode === "fall";
   const liftHead = thinking ? -1 : petted ? (mode === "purr" ? Math.sign(wave) : -1) :
@@ -136,10 +136,40 @@ function petPixels(kind, mode, frame, blink = false, reach = 0) {
       profileHead(14+shift,5);
     }
   } else if (kind === "bird") {
+    if (mode === "bank") {
+      // Face the viewer between profiles, with the wings spread into the turn.
+      const tip = 6+wave;
+      for (let i=0;i<11;i++) {
+        const top = Math.round(tip+(14-tip)*i/10);
+        const depth = 2+Math.floor(i*.7);
+        rect(i,top,1,depth,"u");
+        rect(i,top+1,1,depth-2,"t");
+        if (i%3) rect(i,top+2,1,depth-4,"a");
+      }
+      stamp(7,5,[
+        "....uu..u","....uatuu","...uttaat","..utaaaaa",".utaaaaaa",
+        ".taahhaaa","utaaaaaaa","utaaaaaww","utaaawwww","utaawwwww",
+        "utaawwnnw",".taawwwww",".utawwwyy",".utwwwwwr","..twwwwww",
+        "..twwwwww","..utwwwww","..utwcwww","...utwcww","....utcwc",
+        ".....uvuu","......vuv","......vuu",".......vv"
+      ]);
+      eye(12,14);
+      for (const row of grid) for (let i=0;i<16;i++) row[31-i] = row[i];
+      return grid;
+    }
     const y = brace ? 2 : airborne ? -2+(beat===2 || beat===3 ? 1 : 0) : 0;
     const wing = mode === "wiggle" || mode === "hearts" ? (wave>0 ? 1 : 2) : drag ? (beat<4 ? 1 : 0) : mode === "glide" ? 1 : mode === "hover" ? (beat<4 ? 1 : 2) :
       airborne || mode === "cheer" || mode === "confetti" ? [0,1,2,3,4,3,2,1][beat] : sad ? 4 : 2;
-    if (!airborne) {
+    if (walking) {
+      // Plant one foot for seven pixels of travel while the other lifts,
+      // passes under the body and reaches out for the next step.
+      for (const [hip,phase] of [[17,frame],[19,(frame+7)%14]]) {
+        const toe = hip+[4,3,2,1,0,-1,-2,-3,-3,-2,0,2,3,4][phase];
+        const ground = phase<=7 ? 30 : phase===8 || phase>=12 ? 29 : 28;
+        line(hip,25+y,toe,ground,2,"r");
+        rect(toe-1,ground,phase>7 && phase<11 ? 3 : 5,1,hip===17 ? "r" : "y");
+      }
+    } else if (!airborne) {
       rect(14,26,2,5,"r"); rect(20,26,2,5,"r");
       rect(13,30,5,1,"y"); rect(19,30,5,1,"y");
     } else {
@@ -151,7 +181,7 @@ function petPixels(kind, mode, frame, blink = false, reach = 0) {
       }
       if (wing < 2) stamp(7,2+wing*3,["uv","uuv.v",".uuvuv",".tuuuvv","..ttuuuv","...ttuuuv","....tuuuvv"]);
     }
-    const tailY = y+19+(airborne ? -2 : Math.sign(wave));
+    const tailY = y+19+(airborne ? -2 : walking ? 0 : Math.sign(wave));
     stamp(1,tailY,["uvv","uuuvvvv","vuttuuuvvv",".vvuuuuttuv","...vvvvvvv","..uuuuuvv",".vvvvvv"]);
     stamp(7,y+11,[
       "........tttttt","......ttaaaaattt","....tttaaaaaaaatt","...ttaaaaaaaaaaatt",
@@ -159,7 +189,7 @@ function petPixels(kind, mode, frame, blink = false, reach = 0) {
       "uuutttttaccwwwwwwww","uuuuttttccwwwwwwwww","vuuuuuttccwwwwwwwwc",".vuuuuutccwwcwwcwwc",
       "..vuuuutcccwwccwwc","...vvuuucccwwwwcc",".....vvuuccccccc","........vvvvvv"
     ]);
-    const headY = y+5+liftHead+(airborne ? 1 : beat===3 ? 1 : 0);
+    const headY = walking ? 5 : y+5+liftHead+(airborne ? 1 : beat===3 ? 1 : 0);
     stamp(11,headY,[
       "..uu......u","..uatu..utu","...uaattuau","....taaaaattt","..ttahhaaaattt",
       ".utaaaaaaaaaaat","utaaaaaaaaaaaat","utaaaaawwwwwwwtt","utaaaawwwwwwwwwt",
@@ -344,7 +374,8 @@ function pixelRenderer(canvas, kind) {
     const fps = mode === "rest" ? 2 : ["ponder","curious"].includes(mode) ? 4 :
       ["nuzzle","purr","nod","wiggle","hearts","confetti","cheer","grip"].includes(mode) ? 6 :
       mode === "fly" ? 28 : mode === "fall" || mode === "flutterDown" ? 20 : 12;
-    const cycle = mode === "run" ? Math.floor(distance/3)%12 : mode === "walk" ? Math.floor(distance)%12 : Math.floor(time*fps)%8;
+    const cycle = mode === "run" ? Math.floor(distance/3)%12 : mode === "walk" ?
+      Math.floor(distance)%(kind==="bird" ? 14 : 12) : Math.floor(time*fps)%8;
     const reach = mode === "grip" ? 4 : mode === "wall" ? Math.round(4*elapsed/duration) :
       mode === "flutterDown" && elapsed/duration>.65 ? 1 : 0;
     const blink = !reduced && time%4.5 < .12;

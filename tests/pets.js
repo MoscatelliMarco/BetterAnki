@@ -118,7 +118,7 @@ for (random of [.1, .5, .99]) {
   check(host()?.dataset.baPet === "cat", "Pet should appear after startup or manual activation");
   prefs.petPages = "study";
   dashboard.refresh();
-  for (let i=0;i<100 && document.querySelector("[data-ba-pet]");i++) step(40);
+  for (let i=0;i<360 && document.querySelector("[data-ba-pet]");i++) step(40);
   check(!document.querySelector("[data-ba-pet]"), "Dashboard pet should depart when hidden by petPages");
   dashboard.suspend();
   prefs.petPages = "all";
@@ -183,6 +183,120 @@ for (const [kind,roll,sign] of [["cat",.1,1],["dog",.5,-1]]) {
     "Closing Settings broke the flight");
   review.suspend();
   document.querySelectorAll("[data-ba-pet]").forEach(el => el.remove());
+}
+// Follow autonomous bird behaviour through a whole approach and return.
+{
+  prefs.pet = "bird";
+  random = .5;
+  const scene = studyPet(true);
+  scene.buttons(1280,80,[530,750]);
+  const bird = host();
+  const bounds = () => bird.getBoundingClientRect();
+  const state = () => scene.pose().animation.motion;
+  scene.restore({kind:"bird",fraction:.68});
+  step(6000);
+  check(state().mode==="walk","Bird always flew instead of walking");
+  const start = bounds().left;
+  for (let i=0;i<6;i++) step(40);
+  check(start-bounds().left>7 && start-bounds().left<8 && bounds().bottom===innerHeight,
+    "Bird should ease into a relaxed pace along the floor");
+  const feet = frame => petPixels("bird","walk",frame).slice(27).join("");
+  check(feet(2)!==feet(9),"Walking bird slid on stationary feet");
+  const upperBody = frame => petPixels("bird","walk",frame).slice(0,24).join("");
+  for (let frame=1;frame<14;frame++)
+    check(upperBody(frame)===upperBody(0),"Bird's head or body bobbed during a step");
+  for (const height of [80,0]) {
+    let jumped = false;
+    for (let i=0;i<240 && state().mode!=="rest";i++) {
+      step(16);
+      jumped ||= state().mode==="hop";
+      if (bounds().bottom>innerHeight-79) check(bounds().left>=749,"Bird cut through Show Answer");
+    }
+    check(jumped && state().mode==="rest" && Math.abs(scene.pose().height-height)<1,
+      "Bird missed its landing at height "+height);
+    step(6000);
+  }
+  check(state().mode==="walk" && scene.pose().facing===1,"Bird bounced straight back onto the button");
+
+  random = .1;
+  scene.restore({kind:"bird",fraction:.8});
+  step(6000);
+  const route = state();
+  check(route.bankAt && route.cruise>innerHeight-260,"Expected a low turning flight");
+  step(route.duration*route.bankAt*1000-60);
+  check(bird.dataset.pose==="bank" && scene.pose().facing===-1,"Missing bank into turn");
+  const saved = JSON.parse(JSON.stringify(scene.pose()));
+  step(240);
+  const after = scene.pose();
+  scene.restore(saved);
+  check(after.flying && after.facing===1 && after.height>80 && after.fraction>saved.fraction &&
+    scene.pose().fraction===after.fraction && scene.pose().facing===1,"Lost turn during handoff");
+  step(5000);
+  check(state().mode==="rest" && scene.pose().height===80,"Turn didn't finish on the perch");
+
+  // An excursion can use the floor only when the bird isn't on the row.
+  const excursion = (fraction,height,roll) => {
+    random = roll;
+    scene.restore({kind:"bird",fraction,height});
+    const saved = scene.pose();
+    saved.animation.nextTrip = saved.animation.last;
+    scene.restore(saved);
+    step(6000);
+  };
+  excursion(.5,80,.05);
+  check(state().mode==="fly","A perched bird walked through Show Answer");
+  excursion(.85,0,.2);
+  check(state().mode==="fly","Walk probability exceeded one in five");
+  excursion(.85,0,.199);
+  check(state().leaving && bird.dataset.pose==="walk" && scene.pose().facing===1,
+    "Bird should walk to the right without crossing the row");
+  for (let i=0;i<100 && state().mode!=="away";i++) {
+    step(50);
+    check(scene.pose().height===0,"Walking bird left the floor");
+  }
+  check(state().mode==="away" && scene.pose().fraction>1,"Walking bird didn't reach the edge");
+  step(5500);
+  check(state().mode==="fly","Walking bird didn't return after its excursion");
+
+  random = .5;
+  scene.restore({kind:"bird",fraction:.17});
+  step(6000);
+  step(40); step(40); step(40); step(40);
+  for (let i=0;i<45;i++) {
+    const before = bounds().left;
+    step(40);
+    check(Math.abs(bounds().left-before-58*.75*.04)<.01,
+      "Bird's walking speed changed mid-stride");
+  }
+  scene.suspend();
+  bird.remove();
+}
+// A manual walk-off keeps its direction and stride across a page change.
+{
+  random = .1;
+  const scene = studyPet(true);
+  scene.buttons(1280,80,[530,750]);
+  scene.restore({kind:"bird",fraction:.15});
+  prefs.showPet = false;
+  scene.refresh();
+  for (let i=0;i<8;i++) step(40);
+  const saved = scene.previewState();
+  const exit = saved.departures[0];
+  check(exit.animation.motion.leaving && !exit.flying && exit.fraction<.15 &&
+    exit.animation.motion.speed===58*.75*1.25,"Expected a slightly faster walk off the left edge");
+  scene.suspend();
+  document.querySelector("[data-ba-pet=bird]").remove();
+  random = .9;
+  const next = studyPet(false,{suspended:true});
+  next.resumeScene(JSON.parse(JSON.stringify(saved)));
+  step(40);
+  const continued = next.previewState().departures[0];
+  check(!continued.flying && continued.fraction<exit.fraction &&
+    continued.animation.distance>exit.animation.distance,"Walking departure restarted on handoff");
+  for (let i=0;i<120 && next.previewState().departures.length;i++) step(40);
+  check(!document.querySelector("[data-ba-pet=bird]"),"Retiring bird did not finish walking off");
+  next.suspend();
+  prefs.showPet = true;
 }
 prefs.pet = "cat";
 random = .5;
@@ -403,7 +517,8 @@ try {
   window.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape"}));
   place(.2,410);
   step(120);
-  check(mode()==="fall","Bird did not tumble");
+  check(mode()==="fall" && pet.pose().fraction>.202 && pet.pose().height>400,
+    "A gentle drop should drift sideways and ease into the descent");
   later(220);
   check(mode()==="fly","Bird did not recover");
   checkHandoff();
@@ -440,6 +555,8 @@ try {
   pet.rate(1);
   step(30);
   check(pose()==="slump","Strong negative reaction missing");
+  // Let the earlier ground pets finish walking off at their new pace.
+  later(12000);
   // Rapid re-selection cancels departures without duplicating sprites.
   const bird = host();
   prefs.pet = "dog";
@@ -454,22 +571,24 @@ try {
   const cat = host();
   step(80);
   check(dog.dataset.motion==="run" && mode()==="emerge","Depart and enter together");
+  const pace = pet.previewState().departures.find(p => p.kind==="dog").animation.motion.speed;
+  check(Math.abs(pace-58*.84*1.25)<.01 && dog.dataset.pose==="walk","Dog should leave at a brisk walk");
   prefs.pet = "dog";
   pet.refresh();
   step(50);
   check(host()===dog && mode()==="rest" && cat.dataset.motion==="emerge","Reuse dog, finish cat entrance");
   later(1900);
   check(cat.dataset.motion==="run","Finish emerging before running off");
-  later(1200);
+  later(11000);
   check(!cat.isConnected && !bird.isConnected,"Retiring animals must be cleaned up");
   random = .5;
   place(.5);
   prefs.pet = "bird";
   pet.refresh();
   step(100);
-  check(dog.dataset.motion==="hop","Jump down before sprinting");
+  check(dog.dataset.motion==="hop","Jump down before leaving");
   later(750);
-  check(dog.dataset.motion==="run","Expected sprint after landing");
+  check(dog.dataset.motion==="run","Expected a brisk walk after landing");
   prefs.pet = "dog";
   pet.refresh();
   place(.82);
@@ -478,15 +597,17 @@ try {
   pet.refresh();
   step(300);
   check(dog.dataset.motion==="dig" && !host(),"Removal can dig away");
-  later(3000);
+  later(6000);
   check(!document.querySelector("[data-ba-pet]"),"Animals remained after removal");
   prefs.pet = "bird";
   prefs.showPet = true;
   pet.refresh();
+  random = .25;
   place(.22);
   step(76000);
   check(mode()==="fly","Expected an occasional excursion");
   check(pet.pose().animation.motion.cruise>innerHeight-150,"Ground exit climbed too high");
+  random = .1;
   step(4000);
   check(mode()==="away" && pet.pose().fraction<0,"Bird should exit to the left");
   const away = pet.pose();
@@ -518,12 +639,15 @@ try {
     step(40);
     check(!host() && outgoing.isConnected && outgoing.dataset.motion === departMode,
       kind + " should " + departMode + " when hidden by petPages, got " + outgoing.dataset.motion);
+    const exit = pet.previewState().departures[0].animation.motion;
+    if (kind==="cat") check(Math.abs(exit.speed-58*.72*1.25)<.01,"Cat left too fast");
+    if (kind==="bird") check(exit.duration>1.2 && exit.duration<1.6,"Bird exit pace");
     prefs.petPages = "all";
     pet.refresh();
     step(40);
     check(!host() && outgoing.isConnected && outgoing.dataset.motion === departMode,
       kind + " should finish departing before re-entering");
-    for (let i=0;i<100 && outgoing.isConnected;i++) step(40);
+    for (let i=0;i<150 && outgoing.isConnected;i++) step(40);
     check(!outgoing.isConnected, kind + " departure should finish");
     check(!host() && timeoutDelay >= 500 && timeoutDelay <= 1500,
       kind + " should wait 0.5-1.5s before coming back, got " + timeoutDelay);
@@ -540,7 +664,7 @@ try {
     pet.refresh();
     prefs.petPages = "other";
     pet.refresh();
-    later(3500);
+    later(5500);
     check(!cancelled.isConnected && !document.querySelector("[data-ba-pet]"),
       kind + " should not return after switching back to other");
     prefs.petPages = "all";
@@ -674,6 +798,20 @@ try {
   later(6000);
 }
 
+// The lip should never squeeze the entire horizontal trip into a few frames.
+{
+  const b = {ceiling:0,floor:innerHeight,buttons:[{}],left:530,right:750,top:innerHeight-80};
+  for (const [from,to] of [[500,780],[780,500],[230,910]]) {
+    const path = birdRoute(from,b.floor,to,b.floor,58,b,false);
+    let prev = flightPoint(path,0);
+    for (let i=1;i<=200;i++) {
+      const point = flightPoint(path,i/200);
+      check(Math.abs(point.x-prev.x)*200/path.duration<350,"Bird raced across the button");
+      if (point.x>501 && point.x<779) check(point.y<=b.top,"Flight clipped the button");
+      prev = point;
+    }
+  }
+}
 // Two visible media bands leave a single clear gap through the middle.
 const card = document.createElement("section");
 card.id = "qa";
@@ -687,7 +825,7 @@ try {
   check(path.cruise>340 && path.cruise<440,"Bird did not choose the clear image gap");
   card.lastElementChild.remove();
   card.firstElementChild.style.visibility = "hidden";
-  check(birdRoute(150,b.floor,1100,b.floor,58,b,true).cruise<280,"Bird ignored the higher route");
+  check(birdRoute(150,b.floor,1100,b.floor,58,b,true).cruise>b.floor-200,"Bird climbed too high with a clear route");
 } finally {
   card.remove();
 }

@@ -276,7 +276,6 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
   const now = () => ((performance.timeOrigin ?? 0)+performance.now())/1000;
   const clamp = (n,low,high) => Math.max(low, Math.min(n,high));
   const between = (lo,hi) => lo + Math.random()*(hi-lo);
-  const birdTumble = elapsed => 32*Math.sin(16*elapsed);
   function sound(cue) {
     if (!prefs.petSounds || !prefs.showPet) return;
     if (prefs.browser) petAudio.play([kind,cue]);
@@ -350,25 +349,44 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
     frame = requestAnimationFrame(tick);
   }
 
-  function rest(delay = kind === "bird" ? between(5.5,10) : between(4.5,8.5)) {
+  function rest(delay = kind === "bird" ? between(2.8,5.5) : between(4.5,8.5)) {
     y = support(x);
     motion = {mode:"rest", until:now()+delay};
   }
 
-  function walk(target) {
-    const speed = size*(kind === "dog" ? .84 : .72);
+  function walk(target, leaving = false) {
+    const speed = size*(kind === "dog" ? .84 : kind === "bird" ? .75 : .72);
     facing = Math.sign(target-x) || facing;
-    motion = {mode:"walk", target, speed};
+    motion = {mode:leaving ? "run" : "walk", target, speed:speed*(leaving ? 1.25 : 1), leaving};
+    if (kind === "bird") {
+      distance = 0;
+      motion.walkTime = 0;
+    }
   }
 
-  function fly(target, leaving = false, velocity = 0) {
+  function birdStep(m,dt) {
+    // Ease into a steady pace. Slow down only at a stop, never mid-stride
+    // or while crossing the screen edge.
+    const ramp = .14;
+    const travelled = t => m.speed*(t < ramp ? t*t/(2*ramp) : t-ramp/2);
+    const before = travelled(m.walkTime);
+    m.walkTime += dt;
+    const step = travelled(m.walkTime)-before;
+    const remaining = Math.abs(m.target-x);
+    if (m.leaving || remaining >= m.speed*ramp/2+step) return step;
+    const timeLeft = remaining < m.speed*ramp/2 ?
+      Math.sqrt(2*ramp*remaining/m.speed) : remaining/m.speed+ramp/2;
+    return Math.min(step,remaining-travelled(Math.max(0,timeLeft-dt)));
+  }
+
+  function fly(target, {leaving = false, velocity = 0, vy = 0, turnX} = {}) {
     const landing = leaving ? clamp(y,ceiling(),Math.max(ceiling(),bounds.floor-size*1.25)) : support(target);
     // Arrive already in flight so the new bird is visible during a short exit.
     const arriving = !leaving && (x <= 0 || x >= bounds.width);
-    const route = birdRoute(x,y,target,landing,size,bounds,studying,arriving ? 360 : velocity,leaving);
-    if (leaving) route.duration = Math.max(.45,Math.min(route.duration,.42+Math.abs(target-x)/490));
+    const route = birdRoute(x,y,target,landing,size,bounds,studying,
+      {velocity:arriving ? 215 : velocity, leaving, vy, turnX});
     facing = Math.sign(target-x) || facing;
-    motion = {...route, mode:"fly", start:now(), leaving};
+    motion = {...route, mode:"fly", start:now()};
   }
 
   function flightSpeed() {
@@ -381,7 +399,8 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
     if (event.newState !== "open" || !event.target.matches(birdPanelSelector) ||
         reduced.matches || departing || menu || motion.leaving) return;
     const panels = birdPanels(size);
-    if (motion.mode === "rest" && birdOverlaps(panels,x,y)) {
+    if (["rest","walk"].includes(motion.mode) && (birdOverlaps(panels,x,y) ||
+        motion.mode === "walk" && birdOverlaps(panels,motion.target,y))) {
       fly(birdLanding(false));
       layout();
     } else if (motion.mode === "fly") {
@@ -393,7 +412,7 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
         if (!birdOverlaps(panels,point.x,point.y)) continue;
         const target = birdOverlaps(panels,motion.target,motion.landing) ? birdLanding(false) : motion.target;
         const speed = flightSpeed();
-        fly(target,false,(target-x)*speed > 0 ? speed : 0);
+        fly(target,{velocity:(target-x)*speed > 0 ? speed : 0});
         break;
       }
     }
@@ -411,7 +430,7 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
       Math.min(x,target)-half < bounds.right;
     const apex = Math.max(ceiling(),Math.min(y,landing,bump && crosses ? bounds.top : Infinity)-lift);
     const up = Math.sqrt(Math.max(0,y-apex)), down = Math.sqrt(Math.max(0,landing-apex));
-    const duration = downHop ? Math.max((up+down)/Math.sqrt(kind==="bird" ? 490 : 820),distance/460) :
+    const duration = downHop ? Math.max((up+down)/Math.sqrt(kind==="bird" ? 490 : 820),distance/(kind==="bird" ? 280 : 460)) :
       bump ? .52 : .44+distance/650;
     const speed = (up+down)/duration;
     facing = Math.sign(target-x) || facing;
@@ -424,6 +443,12 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
       end = Math.min(1,(up+lip)/(up+down));
     }
     motion = {mode, start:now(), duration, from:x, target, feet:y, speed, up, landing, begin, end};
+    if (kind === "bird" && mode === "hop" && !downHop) {
+      // Start moving during the spring if there's a runway before the lip.
+      const room = Math.max(0,bounds.left-half-x,x-bounds.right-half);
+      motion.begin *= 1-Math.min(1,room/Math.max(1,distance*.35));
+      motion.start += .09;
+    }
     if (downHop) {
       // Push off with bent legs. Clear the lip before the paws pass below it,
       // then carry horizontal speed through the rest of the descent.
@@ -437,7 +462,11 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
 
   function fall(vx = 0, vy = 0) {
     motion = {mode:"fall", vx, vy, start:now()};
-    if (vx) facing = Math.sign(vx);
+    if (kind === "bird" && Math.abs(vx)<60) {
+      // Spread the wings and drift into open space on a gentle release.
+      facing = y > bounds.top && !overRow(x) ? sideOf(x) : -sideOf(x);
+      motion.drift = facing*Math.min(105,Math.max(0,support(x)-y)*1.5);
+    } else if (vx) facing = Math.sign(vx);
   }
 
   // Expanding answer rows, changing sizes and opening the lookup panel can
@@ -489,16 +518,12 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
       if (kind === "bird" || safe) {
         nextTrip = time+(kind === "bird" ? between(85,150) : between(100,190));
         const exit = side < 0 ? -half : bounds.width+half;
-        if (kind === "bird") fly(exit,true);
+        if (kind === "bird") exitBird(side);
         else if (Math.random() < .55) {
           facing = -side;
           sound("dig");
           motion = {mode:"dig", start:time, duration:2.35};
-        } else {
-          walk(exit);
-          motion.leaving = true;
-          motion.speed *= 1.65;
-        }
+        } else walk(exit,true);
         return true;
       }
     }
@@ -577,7 +602,7 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
     const scale = bounds.width/state.width;
     const shift = bounds.floor-state.floor;
     motion = {...state.motion};
-    for (const key of ["from","target","wall"]) {
+    for (const key of ["from","target","wall","turnX"]) {
       if (motion[key] != null) motion[key] *= scale;
     }
     for (const key of ["feet","landing","cruise"]) {
@@ -622,7 +647,7 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
       y = clamp(bounds.floor-saved.height,ceiling(),support(x));
       if (saved.flying && kind === "bird" && saved.flight) {
         const {target,velocity,leaving} = saved.flight;
-        fly(leaving ? (facing<0 ? -half : bounds.width+half) : onScreen(target*bounds.width),leaving,velocity);
+        fly(leaving ? (facing<0 ? -half : bounds.width+half) : onScreen(target*bounds.width),{leaving,velocity});
       } else if (saved.flying && kind === "bird") fly(onScreen(x+facing*size*4));
       else if (!queuedBump && y < support(x)-1) fall();
     }
@@ -668,10 +693,8 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
     finished(kind, wasPageExit);
   }
 
-  function sprint(side) {
-    facing = side;
-    motion = {mode:"run", target:side<0 ? -half : bounds.width+half,
-      speed:Math.max(345,size*5.4), leaving:true};
+  function leaveOnFoot(side) {
+    walk(side<0 ? -half : bounds.width+half,true);
   }
 
   function exitGround() {
@@ -691,13 +714,19 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
       facing = -side;
       sound("dig");
       motion = {mode:"dig",start:now(),duration:1.75};
-    } else sprint(side);
+    } else leaveOnFoot(side);
   }
 
-  function exitBird() {
+  function exitBird(side = sideOf(x)) {
+    if (motion.leaving) return;
     const airborne = motion.mode === "fly";
-    const side = airborne ? facing : sideOf(x);
-    fly(side<0 ? -half : bounds.width+half,true,airborne ? 310 : 0);
+    if (airborne) side = facing;
+    else if (!overRow(x) && Math.abs(y-bounds.floor)<1 &&
+        !["hop","fall","bump"].includes(motion.mode) && Math.random()<.2) {
+      // One in five floor departures is a walk. Stay on this side of the row.
+      return leaveOnFoot(bounds.buttons.length ? (x<bounds.left ? -1 : 1) : sideOf(x));
+    }
+    fly(side<0 ? -half : bounds.width+half,{leaving:true,velocity:airborne ? flightSpeed() : 0});
   }
 
   function depart(saved, forPages = false) {
@@ -1051,7 +1080,15 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
   function roam() {
     const b = bounds;
     turn++;
-    if (kind === "bird" && (!overRow(x) || Math.random()<.3)) return fly(birdLanding());
+    if (kind === "bird" && Math.random()<.3) {
+      const target = birdLanding();
+      // Occasionally pass the landing spot and circle back to it.
+      if (Math.random()<.35 && !birdPanels(size).length) {
+        const beyond = onScreen(target+Math.sign(target-x)*between(3.2,5)*size);
+        if (Math.abs(beyond-target)>=size*2.5) return fly(target,{turnX:beyond});
+      }
+      return fly(target);
+    }
     if (overRow(x)) {
       let side = x < (b.left+b.right)/2 ? -1 : 1;
       if (!hasRoom(side)) side *= -1;
@@ -1059,7 +1096,7 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
         const edge = side < 0 ? b.left : b.right;
         // Walk along a wide row before stepping off. Head for the wall
         // afterwards, so we don't immediately jump back onto the same button.
-        if (kind !== "bird" && Math.abs(edge-x) > size*1.25) {
+        if (Math.abs(edge-x) > size*1.25) {
           walk(edge-side*half);
           motion.dropSide = side;
           return;
@@ -1075,6 +1112,20 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
     const leftSide = x < b.left;
     const min = b.buttons.length && !leftSide ? b.right+half+3 : half;
     const max = leftSide ? b.left-half-3 : b.width-half;
+    if (kind === "bird") {
+      const gap = leftSide ? max-x : x-min;
+      const stride = between(1.2,2.4)*size;
+      const toward = b.buttons.length && !visitWall;
+      visitWall = false;
+      if (toward && gap <= size*1.3) return arc(buttonCenter(nearest(x)),"hop");
+      const direction = (b.buttons.length ? leftSide : x < b.width/2) ? 1 : -1;
+      const travel = toward ? Math.min(stride,gap-size*.85) : b.buttons.length ? -stride : stride;
+      const next = clamp(x+direction*travel,min,max);
+      if (birdOverlaps(birdPanels(size),next,y) || Math.abs(next-x)<3) return fly(birdLanding());
+      walk(next);
+      motion.perch = toward && gap-stride <= size*1.3;
+      return;
+    }
     const wall = leftSide || (!b.buttons.length && x < b.width/2) ? half : b.width-half;
     const nearWall = Math.abs(x-wall) < size*1.8;
     if (!b.buttons.length && turn%4 === 3) visitWall = true;
@@ -1127,9 +1178,10 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
       return;
     }
     if (motion.mode === "away") return;
-    if (departing && motion.mode === "run") {
+    if (motion.mode === "run") {
       motion.target = facing<0 ? -half : b.width+half;
       if (facing>0 && x>motion.target) x = motion.target;
+      if (kind === "bird" && overRow(x)) return fly(motion.target,{leaving:true,velocity:motion.speed});
       y = support(x);
       return;
     }
@@ -1228,6 +1280,7 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
       case "fly": {
         const t = clamp((time-m.start)/m.duration,0,1);
         const point = flightPoint(m,t);
+        if (m.bankAt) facing = Math.sign(m.turnX-m.from)*(t < m.bankAt ? 1 : -1);
         x = point.x;
         y = clamp(point.y,ceiling(),support(x));
         if (t===1) {
@@ -1244,12 +1297,18 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
         }
         return;
       case "run": case "walk": {
-        const step = Math.min(Math.abs(m.target-x),m.speed*dt);
+        const step = Math.min(Math.abs(m.target-x),kind==="bird" ? birdStep(m,dt) : m.speed*dt);
         x += facing*step;
         distance += step*32/size;
         if (Math.abs(m.target-x) < .1) {
           if (m.leaving) return returnLater();
-          if (m.dropSide && overRow(x) && hasRoom(m.dropSide)) return hopDown(m.dropSide);
+          if (m.dropSide && overRow(x) && hasRoom(m.dropSide)) {
+            if (kind === "bird") visitWall = true;
+            return hopDown(m.dropSide);
+          }
+          if (m.perch && b.buttons.length && !overRow(x) &&
+              Math.min(Math.abs(x-b.left),Math.abs(x-b.right)) <= size*1.9)
+            return arc(buttonCenter(nearest(x)),"hop");
           rest();
         }
         return;
@@ -1275,6 +1334,7 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
         // Substep fast throws so the feet cannot tunnel through a button edge.
         for (let remaining=dt;remaining>0;remaining-=1/120) {
           const h = Math.min(remaining,1/120);
+          if (m.drift) m.vx += (m.drift-m.vx)*(1-Math.exp(-7*h));
           x += m.vx*h;
           m.vx *= Math.exp(-.65*h);
           if (x < half || x > b.width-half) {
@@ -1282,14 +1342,17 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
             m.vx *= -.56;
           }
           if (y > b.top+1 && overRow(x)) return displace(m.vx > 0 ? -1 : 1);
-          y += m.vy*h + 820*h*h;
-          m.vy += 1640*h;
+          // Wing drag limits a dropped bird's descent to 200 px/s.
+          const gravity = kind === "bird" ? 800-4*m.vy : 1640;
+          y += m.vy*h + gravity*h*h/2;
+          m.vy += gravity*h;
           if (y < ceiling()) { y = ceiling(); m.vy = Math.abs(m.vy)*.38; }
           // Finish the full frame of travel before handing momentum to the glide.
-          if (kind === "bird" && remaining <= 1/120 && time-m.start > .24 && m.vy > -120) {
+          if (kind === "bird" && remaining <= 1/120 && time-m.start > .24 && m.vy > -120 &&
+              y < support(x)-size) {
             const direction = Math.sign(m.vx) || -sideOf(x);
-            fly(onScreen(x+direction*clamp(Math.abs(m.vx)*.72,150,740)),false,m.vx);
-            motion.tumble = time-m.start;
+            const reach = clamp(Math.max(Math.abs(m.vx)*.72,(b.floor-y)*.85),size*1.6,740);
+            fly(onScreen(x+direction*reach),{velocity:m.vx,vy:m.vy});
             return;
           }
           if (y >= support(x) && m.vy >= 0) {
@@ -1305,7 +1368,7 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
             } else {
               if (overRow(x) && !b.buttons.some(r => x >= r.left+half*.3 && x <= r.right-half*.3))
                 walk(buttonCenter(nearest(x)));
-              else motion = {mode:"land", until:time+.16};
+              else motion = {mode:"land", until:time+.16, touchdown:kind==="bird", start:time};
               return;
             }
           }
@@ -1328,9 +1391,9 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
         x = m.from+(m.target-m.from)*progress;
         y = m.feet+(m.speed*m.duration*t-m.up)**2-m.up**2;
         if (t === 1) {
-          if (m.exitSide) sprint(m.exitSide);
+          if (m.exitSide) leaveOnFoot(m.exitSide);
           else if (m.mode === "wall") motion = {mode:"grip", start:time, feet:y};
-          else if (m.push) {
+          else if (m.push || kind === "bird" && m.mode === "hop") {
             sound("land");
             motion = {mode:"land",touchdown:true,start:time,until:time+.18};
           }
@@ -1354,7 +1417,9 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
     const stars = time < stunned && !reduced.matches && (mode !== "bump" || elapsed >= 0);
     const wave = Math.sin(elapsed*10);
     let pose = motion.name || mode, angle = 0, dx = 0;
-    if (motion.push) {
+    if (mode === "run") {
+      pose = "walk";
+    } else if (motion.push || kind === "bird" && mode === "hop") {
       const rising = progress < motion.up/(motion.speed*motion.duration);
       pose = elapsed<0 ? "brace" : kind==="bird" ? "flutterDown" : rising ? "spring" : "reachDown";
       angle = -facing*10*Math.sin(2*Math.PI*progress);
@@ -1373,14 +1438,20 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
       angle = clamp(sway*.014,-16,16) + wave*3;
       dx = -sway*.005;
     } else if (mode === "fall") {
-      angle = kind === "bird" ? birdTumble(elapsed) : clamp(motion.vx*.02,-23,23);
+      angle = kind === "bird" ? facing*(clamp(motion.vy*.05,-12,12)+3*wave) : clamp(motion.vx*.02,-23,23);
     } else if (mode === "fly") {
-      const {climb} = motion;
-      const gliding = progress > climb && progress < 1-climb*.65 && elapsed%1.55>.42;
-      if (gliding) pose = "glide";
-      angle = facing*(-16*Math.sin(Math.PI*Math.min(1,progress/climb)) +
-        10*Math.sin(Math.PI*Math.max(0,1-(1-progress)/climb)) + wave*2);
-      if (motion.tumble) angle += birdTumble(motion.tumble+elapsed)*Math.exp(-7*elapsed);
+      const next = flightPoint(motion,Math.min(1,progress+.04/motion.duration));
+      const pitch = clamp((next.y-y)*1.25,-15,11);
+      const flare = !motion.leaving && motion.duration-elapsed<.24;
+      if (flare) pose = "flutterDown";
+      else if (pitch > -6 && elapsed%1.25>.52) pose = "glide";
+      angle = facing*(pitch+wave*2);
+      if (motion.bankAt) {
+        const offset = (progress-motion.bankAt)*motion.duration;
+        const roll = Math.max(0,1-Math.abs(offset)/.32);
+        if (Math.abs(offset)<.105) pose = "bank";
+        angle = angle*(1-roll) - Math.sign(motion.turnX-motion.from)*roll*21;
+      }
     } else if (mode === "bump") {
       if (elapsed < 0) pose = "brace";
       else {
