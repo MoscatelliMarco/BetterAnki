@@ -1520,6 +1520,8 @@ button:disabled {
 .forecastLegend { color: var(--fg); font-size: 13px; }
 .bulk .muted { font-weight: 300; }
 .name mark { background: transparent; color: var(--red); }
+#preferences .settings mark { background: transparent; color: var(--red); font: inherit; padding: 0; }
+#preferences .settings .empty { padding: 24px 0; border-top: 1px solid var(--rule); }
 #swiss .details > .title { margin-top: -4px; }
 #swiss .home .today { margin-block: 2px 12px; }
 @media (min-width: 1100px) {
@@ -2089,11 +2091,11 @@ button:disabled {
   border-radius: 0 0 var(--radius2) var(--radius2);
 }
 #preferences, #popup { border-radius: var(--dialog-radius); }
-#swiss :is(.dropmenu, .pick, .search, .lookup, .branch, .tagChip, .access, #dayTooltip, #message, .details .xpPanel) {
+#swiss :is(.dropmenu, .pick, .lookup, .branch, .tagChip, .access, #dayTooltip, #message, .details .xpPanel) {
   border-radius: var(--radius2);
 }
 @supports (corner-shape: squircle) {
-  #swiss :is(dialog, button, .parent, .panel, .branch, .qualityFilter, .dropmenu, .search, .lookup, #dayTooltip, #message) {
+  #swiss :is(dialog, button, .parent, .panel, .branch, .qualityFilter, .dropmenu, .lookup, #dayTooltip, #message) {
     corner-shape: superellipse(1.35);
   }
 }
@@ -2149,6 +2151,21 @@ body:has(> #swiss.nativeStudy) > [data-ba-pet] { display: none !important; }
 }
 #preferences .line { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .prefContent > .line { padding: 20px var(--inset) 16px; }
+.prefContent > .line:has(.shortcutSearch) { flex-wrap: wrap; row-gap: 8px; }
+.prefContent .shortcutSearch {
+  margin-left: auto;
+  padding: 4px 0;
+  font-size: 14px;
+  min-width: 0;
+  justify-content: flex-start;
+}
+.prefContent .shortcutSearch svg { width: 16px; height: 16px; flex: none; }
+.prefContent .shortcutSearch input { width: 140px; min-width: 0; }
+.prefContent .shortcutSearch input:is(:focus, :not(:placeholder-shown)) { width: 220px; }
+@media (prefers-reduced-motion: no-preference) {
+  .prefContent .shortcutSearch input { transition: width 200ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+  .prefContent .shortcutSearch { transition: box-shadow 180ms ease; }
+}
 #preferences .line h2 { font: 700 22px/1.2 var(--f); margin: 0; letter-spacing: -.035em; }
 #preferences [data-close-settings] { width: 32px; height: 32px; margin-right: -6px; color: var(--sub); }
 #preferences [data-close-settings]:hover { color: var(--fg); background: var(--tint); opacity: 1; }
@@ -2160,6 +2177,17 @@ body:has(> #swiss.nativeStudy) > [data-ba-pet] { display: none !important; }
 #preferences .settings .mcpSummary { font-weight: 500; }
 #preferences .settings section { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 #preferences .choices { display: flex; }
+#preferences .uiSizes button {
+  flex: 1 0 auto;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 12px;
+}
+#preferences .uiSizes small {
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
 #preferences [data-pref="accent"]::before {
   content: "";
   width: 14px;
@@ -2301,6 +2329,11 @@ body:has(> #swiss.nativeStudy) > [data-ba-pet] { display: none !important; }
     20%, 60% { transform: translateX(-3px); }
     40%, 80% { transform: translateX(3px); }
   }
+}
+@media (max-width: 520px) {
+  .prefContent .shortcutSearch { order: 3; flex: 1 0 100%; margin-left: 0; }
+  .prefContent .shortcutSearch input,
+  .prefContent .shortcutSearch input:is(:focus, :not(:placeholder-shown)) { flex: 1; width: auto; }
 }
 @media (max-width: 670px) {
   .prefWindow { grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); }

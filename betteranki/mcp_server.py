@@ -137,9 +137,10 @@ class Transport:
 
 
 class MCPServer:
-    def __init__(self, busy, on_usage):
+    def __init__(self, busy, on_usage, preferences):
         self.busy = busy
         self.on_usage = on_usage
+        self.preferences = preferences
         self.listener = None
         self.allowed = set()
         self.counts = {}
@@ -148,7 +149,8 @@ class MCPServer:
         profile = mw.pm.profile
         self.path = Path(mw.pm.profileFolder()) / ".betteranki-mcp-token"
         self.port = profile.get("betterankiPort", 28761)
-        self.allowed = TOOLS.keys() & set(profile.get("betterankiTools", READ_ONLY))
+        # Existing clients should not gain access to profile preferences on upgrade.
+        self.allowed = TOOLS.keys() & set(profile.get("betterankiTools", READ_ONLY - {"get_settings"}))
         self.counts = profile.get("betterankiToolCalls", {})
         if profile.get("betterankiMCP") is True:
             self.start()
@@ -261,6 +263,13 @@ class MCPServer:
         mw.pm.profile["betterankiToolCalls"] = self.counts
         mw.pm.save()
         self.on_usage(self.counts)
+        if name in ("get_settings", "set_settings"):
+            # UI and profile settings are owned by the main thread, outside collection undo.
+            try:
+                result = self.preferences(**args)
+            except (ValueError, OSError) as exc:
+                return send(result=tool_result(str(exc), True))
+            return send(result=tool_result(result))
         if name == "get_current_card":
             reviewer = mw.reviewer
             if mw.state != "review" or not reviewer.card or reviewer.state not in ("question", "answer"):

@@ -52,6 +52,7 @@ from aqt.qt import (
     QVBoxLayout,
 )
 from PyQt6.QtGui import QRegion
+from PyQt6.QtWebEngineWidgets import QWebEngineView
 from aqt.customstudy import CustomStudy
 from aqt import sync as native_sync
 from aqt.addons import AddonsDialog
@@ -67,7 +68,7 @@ from aqt.theme import theme_manager
 from aqt.utils import GetTextDialog, no_bundled_libs, shortcut, showText, tr
 from aqt.webview import AnkiWebView
 
-from . import collection as db, lookup, native as native_ui
+from . import collection as db, lookup, native as native_ui, sizing
 from .forecast import forecast
 from .xp import history as challenge_history
 from .mcp_server import MCPServer
@@ -85,6 +86,7 @@ PET_SCRIPTS = ("pet-flight.js", "pet-art.js", "pets.js")
 COMMON = ("art.js", "locales.js", "shared.js")
 KEYS = {
     **lookup.KEYS,
+    "sizeUp": ["Ctrl++", "Ctrl+="], "sizeDown": ["Ctrl+-"],
     "voiceSession": ["Ctrl+Shift+J"], "voiceWake": ["Ctrl+Alt+J"],
     "deck": ["Space", "Enter"], "home": ["Tab+Enter"], "back": ["Ctrl+["],
     "find": ["Ctrl+D"], "sync": ["Ctrl+S"], "show": ["Space", "Enter"],
@@ -143,6 +145,7 @@ def normalize_key(key):
     return key
 DEFAULTS = {
     **lookup.OPTIONS,
+    "uiSize": ("default", "xs", "s", "l", "xl"),
     "showPinned": (False, True),
     "language": ("auto", "en", "it", "es", "fr", "pt", "de", "hu", "pl"),
     "showXP": (False, True),
@@ -321,7 +324,7 @@ class BetterAnki(QObject):
         self.voice = None
         self.stats_views = set()
         self.last_snapshot = None
-        self.mcp = MCPServer(self.busy, self.mcp_usage)
+        self.mcp = MCPServer(self.busy, self.mcp_usage, self.mcp_preferences)
         self.titlebar = None
         self.original = mw.app.windowIcon(), mw.windowIcon()
         image = QPixmap()
@@ -342,6 +345,8 @@ class BetterAnki(QObject):
         self.audit_cache = {}
         self.dashboard_cache = db.DashboardCache()
         self.conf = mw.addonManager.getConfig(__package__) or {}
+        self.ui_scale = 1.0
+        self.notice = None
         if self.conf.get("design") == "steel":
             self.conf["design"] = "still"
         self.active_design = self.conf.get("design", "swiss")
@@ -477,7 +482,9 @@ class BetterAnki(QObject):
             else:
                 original_tooltip(msg, *args, **kwargs)
         native_sync.tooltip = sync_tooltip
+        AnkiWebView._onHeight = wrap(AnkiWebView._onHeight, sizing.scaled_height, "around")
         mw.app.installEventFilter(self)
+        self.scale_interface(self.prefs_size())
         gui_hooks.profile_did_open.append(self.start)
         gui_hooks.profile_will_close.append(self.stop)
         gui_hooks.state_will_change.append(self.before_state)
@@ -601,6 +608,55 @@ class BetterAnki(QObject):
             initiator=mw.deckBrowser
         )
 
+    def mcp_preferences(self, name=None, value=None):
+        """Only address listed preferences. Never pass arbitrary provider paths to Voice."""
+        from .voice.store import DEFAULT as voice_defaults, PROVIDERS
+
+        voice = self.voice
+        store = voice.store
+        voice_keys = {"voice." + key: key for key in voice_defaults}
+        voice_keys.update({"voice.tools." + key: "tool/" + key for key in store.permissions})
+        for kind in PROVIDERS:
+            voice_keys[f"voice.{kind}Model"] = f"{kind}/{voice.config[kind]}/model"
+        voice_keys["voice.thinking"] = f"controller/{voice.config['controller']}/thinking"
+        if name is not None and name not in DEFAULTS and name not in voice_keys:
+            raise ValueError("Unknown or private setting.")
+        if value is not None:
+            if name in DEFAULTS:
+                if type(value) is not type(DEFAULTS[name][0]):
+                    raise ValueError("Invalid setting type.")
+                if name == "uiSize" and isinstance(value, str):
+                    value = value.casefold()
+                self.apply_pref(name, value, voice=True)
+            else:
+                if name.startswith("voice.tools.") and type(value) is not bool:
+                    raise ValueError("Tool permissions require a boolean.")
+                if name == "voice.askDefault" and value and value not in lookup.CHATS:
+                    raise ValueError("Unknown assistant.")
+                if name in ("voice.controllerModel", "voice.speechModel", "voice.thinking") and not isinstance(value, str):
+                    raise ValueError("Use a model or thinking option from Voice settings.")
+                voice.set_preference(voice_keys[name], value)
+                self.send("settings", self.dashboard_prefs(self.prefs()))
+
+        # Read stored preferences, not computed theme colors or connection credentials.
+        values = {k: self.conf.get(k) if self.conf.get(k) in opts else opts[0] for k, opts in DEFAULTS.items()}
+        values.update({"voice." + k: voice.config[k] for k in voice_defaults})
+        values.update({"voice.tools." + k: v for k, v in store.permissions.items()})
+        for kind in PROVIDERS:
+            values[f"voice.{kind}Model"] = store.profile(kind).get("model", "")
+        budget = store.thinking_budget()
+        values["voice.thinking"] = budget["value"]
+        if name is not None:
+            return {name: values[name]}
+        choices = {**DEFAULTS, **{"voice." + k: list(v) for k, v in PROVIDERS.items()},
+                   "voice.timeout": [0, 30, 60, 120, 300, 600], "voice.panelStyle": ["solid", "transparent"],
+                   "voice.askDefault": ["", *lookup.CHATS], "voice.thinking": budget["options"]}
+        for kind in PROVIDERS:
+            if voice.config[kind] == "Local":
+                choices[f"voice.{kind}Model"] = [key for key, model in voice.runtime.catalog().items()
+                                              if model["kind"] == kind and model["ready"]]
+        return dict(values=values, choices=choices, sizePercent=sizing.PERCENT)
+
     def mcp_usage(self, counts):
         self.send("mcpUsage", counts)
         for web in list(self.stats_views):
@@ -641,7 +697,7 @@ class BetterAnki(QObject):
         p = self.prefs()
         keep = ("lang", "showPinned", "showRecents", "showXP", "showFacts",
                 "showDeckOverview", "pins", "factHistory", "showPet", "pet",
-                "petSize", "petPages", "petSpeech", "petSounds", "hideStudyNav",
+                "petSize", "petPages", "petSpeech", "petSounds", "hideStudyNav", "uiScale",
                 "dark", "design")
         out = {k: p[k] for k in keep}
         out["nativePet"] = True
@@ -747,7 +803,7 @@ class BetterAnki(QObject):
         )
         menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         menu.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        menu.setStyleSheet(f"""
+        sheet = f"""
             QMenu {{
                 background: {bg};
                 color: {fg};
@@ -773,7 +829,9 @@ class BetterAnki(QObject):
                 background: {rule};
                 margin: 4px 8px;
             }}
-        """)
+        """
+        menu.setProperty("baMenuSheet", sheet)
+        menu.setStyleSheet(sizing.stylesheet(sheet, self.ui_scale))
 
     def style_menu(self, menu):
         if self.is_native():
@@ -787,8 +845,6 @@ class BetterAnki(QObject):
             menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
             menu.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
             self.style_dialog(menu)
-            if self.prefs()["design"] == "still":
-                menu.setStyleSheet(menu.styleSheet() + "QMenu { border-radius: 8px; }")
 
     def review_menu_action_map(self):
         return {
@@ -975,6 +1031,10 @@ class BetterAnki(QObject):
     def bindings(self):
         saved = (mw.pm.profile or {}).get("betterankiKeys", {})
         bindings = {**KEYS, **saved}
+        # An upgrade must not take over a user's existing deck or action shortcut.
+        for action in ("sizeUp", "sizeDown"):
+            if action not in saved:
+                bindings[action] = [key for key in KEYS[action] if not any(key in keys for keys in saved.values())]
         # macOS maps physical Control to Qt Meta. Preserve existing assignments.
         if sys.platform == "darwin" and "find" not in saved and not any("Meta+D" in keys for keys in saved.values()):
             bindings["find"] = ["Ctrl+D", "Meta+D"]
@@ -995,6 +1055,51 @@ class BetterAnki(QObject):
         if migrate or changes:
             mw.pm.save()
 
+    def prefs_size(self):
+        size = self.conf.get("uiSize")
+        return size if size in DEFAULTS["uiSize"] else "default"
+
+    def change_size(self, request, *, notify=False):
+        current = self.prefs_size()
+        size = sizing.resolve_size(current, request)
+        if size != current:
+            self.apply_pref("uiSize", size)
+        labels = desktop_labels(self.prefs()["lang"])
+        label = labels.get("Default", "Default") if size == "default" else size.upper()
+        text = f'{labels.get("Interface size", "Interface size")} · {label} · {sizing.PERCENT[size]}%'
+        if notify:
+            window = mw.app.activePopupWidget() or mw.app.activeModalWidget() or mw.app.activeWindow() or mw
+            if window is mw and self.pages.currentWidget() is self.view:
+                self.send("toast", text)
+            else:
+                self.show_notice(text, window)
+        return text
+
+    def scale_interface(self, size):
+        scale = sizing.PERCENT[size] / 100
+        if scale == self.ui_scale:
+            return
+        self.ui_scale = scale
+        if not mw.menuBar().isNativeMenuBar():
+            sizing.scale_window(mw.menuBar(), scale)
+        for widget in mw.app.allWidgets():
+            if isinstance(widget, QWebEngineView):
+                sizing.scale_web(widget, scale)
+            elif widget.isWindow() and widget is not mw and widget.isVisible():
+                sizing.scale_window(widget, scale)
+                if isinstance(widget, QMenu) and (sheet := widget.property("baMenuSheet")):
+                    widget.setStyleSheet(sizing.stylesheet(sheet, scale))
+                    if hasattr(widget, "resize_lookup_items"):
+                        widget.resize_lookup_items(scale)
+                    widget.adjustSize()
+        if self.open:
+            self.clear_notice()
+            for bar in (mw.toolbarWeb, mw.bottomWeb):
+                bar.adjustHeightToFit()
+            # Size changes must leave the current card, unsaved edits and focus intact.
+            self.send("resizeInterface", dict(uiSize=size, uiScale=scale))
+            mw.web.eval(f"window.baPet?.scale({scale})")
+
     def apply_pref(self, name, value, *, voice=False):
         if value not in DEFAULTS[name]:
             raise ValueError("Invalid option.")
@@ -1008,6 +1113,17 @@ class BetterAnki(QObject):
         if name in lookup.OPTIONS:
             self.reconcile_shortcuts()
         mw.addonManager.writeConfig(__package__, self.conf)
+        if name == "uiSize":
+            self.scale_interface(value)
+            p = self.prefs()
+            self.style_voice_panel(p)
+            self.style_titlebar(None if self.is_native() else p["dark"])
+            if self.lookup_panel:
+                self.lookup_panel.apply_appearance(p, desktop_labels(p["lang"]))
+            for widget in mw.app.topLevelWidgets():
+                if widget.isVisible() and widget.property("betterAnkiDialog") and not isinstance(widget, QMenu):
+                    self.style_dialog(widget)
+            return
         self.appearance(explicit_theme=(name == "theme"))
         if name in ("showXP", "showPinned"):
             self.refresh()
@@ -1346,6 +1462,11 @@ class BetterAnki(QObject):
         sheet = asset("dialogs.qss")
         for key, pair in colors.items():
             sheet = sheet.replace("@" + key, pair[prefs["dark"]])
+        if isinstance(dialog, QMenu):
+            if prefs["design"] == "still":
+                sheet += "QMenu { border-radius: 8px; }"
+            dialog.setProperty("baMenuSheet", sheet)
+        sheet = sizing.stylesheet(sheet, self.ui_scale)
         if dialog.styleSheet() != sheet:
             dialog.setStyleSheet(sheet)
 
@@ -1361,6 +1482,28 @@ class BetterAnki(QObject):
         return accepted
 
     def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.Show and isinstance(obj, QWidget):
+            if isinstance(obj, QWebEngineView):
+                sizing.scale_web(obj, self.ui_scale)
+            elif obj.isWindow() and obj is not mw:
+                sizing.scale_window(obj, self.ui_scale)
+        if (self.open and not self.recording and isinstance(obj, QWidget)
+                and event.type() in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress)):
+            key = QKeySequence(event.keyCombination()).toString().replace("Num+", "")
+            if key in ("Ctrl+Shift++", "Ctrl+Shift+="):
+                key = "Ctrl++"
+            key = normalize_key(key.replace("Return", "Enter"))
+            bindings = self.bindings()
+            for action, request in (("sizeUp", "increase"), ("sizeDown", "decrease")):
+                if key not in bindings[action]:
+                    continue
+                if (not event.modifiers() and (self.finding or self.dashboard_finder or self.settings_open
+                        or obj.inputMethodQuery(Qt.InputMethodQuery.ImEnabled))):
+                    break
+                event.accept()
+                if event.type() == QEvent.Type.KeyPress:
+                    self.change_size(request, notify=True)
+                return True
         if (self.open and not self.recording
                 and event.type() in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress)
                 and isinstance(obj, QWidget) and obj.window() is not mw
@@ -1511,6 +1654,7 @@ class BetterAnki(QObject):
             key: self.conf.get(key) if self.conf.get(key) in opts else opts[0]
             for key, opts in DEFAULTS.items()
         }
+        p["uiScale"] = sizing.PERCENT[p["uiSize"]] / 100
         # Keep the user's Swiss accent in config when Still or Native is selected.
         if p["design"] in ("still", "native"):
             p["accent"] = p["design"]
@@ -1541,6 +1685,7 @@ class BetterAnki(QObject):
         return p
 
     def dashboard_prefs(self, prefs):
+        prefs["uiSizes"] = sizing.PERCENT
         prefs["mathJaxUrl"] = self.view.webBundlePath("js/vendor/mathjax/tex-chtml-full.js")
         prefs["keyChanges"] = mw.pm.profile.get("betterankiKeyChanges", [])
         prefs["browseSections"] = mw.pm.profile.get("betterankiBrowseSections") or {}
@@ -1614,8 +1759,6 @@ class BetterAnki(QObject):
                 set_value(label, b"setLineBreakMode:", c_long, 4)  # Truncate long profile names.
                 send(label, b"setContentCompressionResistancePriority:forOrientation:", None,
                      (c_float, 1), (c_long, 0))
-                font = send(get_class(b"NSFont"), b"boldSystemFontOfSize:", c_void_p, (c_double, 13))
-                set_value(label, b"setFont:", c_void_p, font)
                 set_value(bar, b"addSubview:", c_void_p, label)
                 for anchor, target in ((b"centerXAnchor", bar), (b"centerYAnchor", button)):
                     constraint = send(send(label, anchor), b"constraintEqualToAnchor:", c_void_p,
@@ -1642,6 +1785,8 @@ class BetterAnki(QObject):
 
         label = self.titlebar[3]
         if label:
+            font = send(get_class(b"NSFont"), b"boldSystemFontOfSize:", c_void_p, (c_double, 13 * self.ui_scale))
+            set_value(label, b"setFont:", c_void_p, font)
             set_value(label, b"setTextColor:", c_void_p, rgb(173, 174, 167) if dark else rgb(91, 92, 86))
             set_value(window, b"setTitleVisibility:", c_long, 1)
         background = rgb(25, 26, 24) if dark else rgb(250, 250, 247)
@@ -1671,9 +1816,11 @@ class BetterAnki(QObject):
             p["dark"],
             PALETTES[p["accent"]]["accent-text"][int(p["dark"])],
             transparent=self.voice.config["panelStyle"] == "transparent",
+            scale=p["uiScale"],
         )
 
     def appearance(self, *, explicit_theme=False):
+        self.scale_interface(self.prefs_size())
         was_native = self.active_design == "native"
         now_native = self.is_native()
         crossed_native = was_native != now_native
@@ -2252,7 +2399,7 @@ class BetterAnki(QObject):
             if (pet_handoff and web is mw.web) or (entering_review and not self.pet_overlay):
                 ack = f"requestAnimationFrame(() => {ack})"
             if entering_review and web is mw.web:
-                width, height = web.width(), web.height()
+                width, height = web.width() / web.zoomFactor(), web.height() / web.zoomFactor()
                 web.eval(f"""(() => {{
                     let tries = 0;
                     const ready = () => {{
@@ -2493,10 +2640,18 @@ class BetterAnki(QObject):
                 lambda translated: self.show_notice(translated or key),
             )
 
-    def show_notice(self, text):
-        if not mw.isVisible():
+    def clear_notice(self):
+        from PyQt6 import sip
+        if self.notice is not None and not sip.isdeleted(self.notice):
+            self.notice.hide()
+            self.notice.deleteLater()
+        self.notice = None
+
+    def show_notice(self, text, window=mw):
+        if not window.isVisible():
             return
-        notice = QLabel(mw)
+        self.clear_notice()
+        notice = self.notice = QLabel(window)
         notice.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         notice.setTextFormat(Qt.TextFormat.PlainText)
         notice.setText(text)
@@ -2506,11 +2661,18 @@ class BetterAnki(QObject):
             background, foreground = ("#dadada", "#181818") if self.tone() == "dark" else ("#171717", "#fafafa")
         elif self.is_native():
             background, foreground = ("#363636", "#fcfcfc") if self.tone() == "dark" else ("#202020", "#ffffff")
-        notice.setStyleSheet(f"background: {background}; color: {foreground}; font-size: 14px; padding: 10px 16px;")
-        notice.setMaximumWidth(int(mw.width() * .9))
+        notice.setStyleSheet(sizing.stylesheet(
+            f"background: {background}; color: {foreground}; font-size: 14px; padding: 10px 16px;", self.ui_scale))
+        notice.setMaximumWidth(int(window.width() * .9))
         notice.setWordWrap(True)
         notice.adjustSize()
-        notice.move((mw.width() - notice.width()) // 2, mw.height() - notice.height() - 21)
+        bottom = window.height() - round(21 * self.ui_scale)
+        if window is mw and self.pages.currentWidget() is not self.view:
+            if mw.bottomWeb.isVisible():
+                bottom = mw.bottomWeb.mapTo(mw, QPoint()).y() - round(8 * self.ui_scale)
+            elif self.pet_overlay:
+                bottom -= round((104 if mw.state == "review" else 60) * self.ui_scale)
+        notice.move((window.width() - notice.width()) // 2, max(0, bottom - notice.height()))
         effect = QGraphicsOpacityEffect(notice)
         notice.setGraphicsEffect(effect)
         animation = QParallelAnimationGroup(notice)
@@ -3092,7 +3254,7 @@ class BetterAnki(QObject):
 
     def pet_prefs(self):
         prefs = self.prefs()
-        result = {key: prefs[key] for key in ("lang", "pet", "petSize", "showPet", "petPages", "petSpeech", "petSounds", "hideStudyNav", "design")}
+        result = {key: prefs[key] for key in ("lang", "pet", "petSize", "showPet", "petPages", "petSpeech", "petSounds", "hideStudyNav", "design", "uiScale")}
         result["nativePet"] = True
         if self.shares_dashboard_pet(mw.state):
             result["petPose"] = self.pet_pose
@@ -3179,6 +3341,10 @@ class BetterAnki(QObject):
         if isinstance(context, TopToolbar):
             if self.is_native():
                 content.head += '<style id="ba-native-toolbar-style">' + asset("native-pages.css") + "</style>"
+                content.body += """<script>
+                    const header = document.querySelector(".header");
+                    if (header) new ResizeObserver(() => window.pycmd?.("better-nav:height")).observe(header);
+                </script>"""
                 return
             content.head += (
                 style(*CSS, "still.css")
@@ -3449,7 +3615,9 @@ class BetterAnki(QObject):
                 else:
                     self.drop_bar_cover()
             return True, None
-        if self.open and context is mw.reviewer and self.pending_page == "Settings" and msg.startswith("better-pet-bar:"):
+        if self.open and context is mw.reviewer and msg.startswith("better-pet-bar:"):
+            if self.pending_page != "Settings":
+                return True, None
             payload = msg.removeprefix("better-pet-bar:")
             if len(payload) <= 2048:
                 try:
@@ -3525,6 +3693,9 @@ class BetterAnki(QObject):
             return True, None
         if context in (mw.reviewer, mw.overview) and msg == "better-settings":
             self.go("Settings")
+            return True, None
+        if isinstance(context, ReviewerBottomBar) and msg == "better-review-height":
+            mw.bottomWeb.adjustHeightToFit()
             return True, None
         if isinstance(context, ReviewerBottomBar) and msg.startswith("better-controls:"):
             self.review_controls(msg.removeprefix("better-controls:"))

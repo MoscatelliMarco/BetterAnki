@@ -1,6 +1,7 @@
 {
   "language": "auto",
   "design": "swiss",
+  "uiSize": "default",
   "theme": "system",
   "accent": "orange",
   "icon": "default",

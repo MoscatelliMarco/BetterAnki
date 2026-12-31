@@ -11,6 +11,9 @@ window.baCounts = (numbers, active) => {
   publishControls();
 };
 document.getElementById("outer").append(counts);
+new ResizeObserver(() => {
+  if (document.body.classList.contains("ba-native-bottom")) window.pycmd?.("better-review-height");
+}).observe(document.getElementById("outer"));
 window.baSyncBottomClass = () => {
   const isNative = document.documentElement.dataset.baDesign === "native";
   document.body.classList.toggle("ba-native-bottom", isNative);

@@ -78,6 +78,23 @@ body:is(:not(.fancy), .flat) .ba-native-tray {
     padding: 5px 8px !important;
   }
 }
+/* Keep the Settings gear and all five Anki links reachable at larger zoom. */
+@media (max-width: 580px) {
+  .header:has(.ba-native-tray) {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+  }
+  .header:has(.ba-native-tray) .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    min-width: 0;
+  }
+  .header:has(.ba-native-tray) .toolbar .hitem { padding-inline: 5px; }
+  .header .ba-native-tray { margin-right: 0; }
+}
 
 :root {
   --ba-native-width: min(760px, calc(100% - 32px));
@@ -939,6 +956,41 @@ dialog.ba-native-dialog .challengeList [role=status] {
 }
 /* Use one count row even when Anki supplies its own inside Show Answer. */
 body.ba-native-bottom #innertable { box-sizing: border-box; padding-inline: 20px; }
+@media (max-width: 650px) {
+  body.ba-native-bottom #outer {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+  }
+  body.ba-native-bottom #innertable,
+  body.ba-native-bottom #innertable > tbody {
+    display: block;
+    width: 100%;
+    padding: 0 4px;
+  }
+  body.ba-native-bottom #innertable > tbody > tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: center;
+    row-gap: 4px;
+  }
+  body.ba-native-bottom #innertable .stat {
+    display: block;
+    padding: 0;
+  }
+  body.ba-native-bottom #innertable .stat:first-child { grid-column: 1; grid-row: 1; justify-self: start; }
+  body.ba-native-bottom #innertable .stat:last-child { grid-column: 2; grid-row: 1; justify-self: end; }
+  body.ba-native-bottom #innertable #middle { grid-column: 1 / -1; grid-row: 2; }
+  body.ba-native-bottom #innertable button { margin: 3px; min-width: 0; padding-inline: 6px; }
+  body.ba-native-bottom #middle table { border-spacing: 0; margin-inline: auto; }
+  body.ba-native-bottom #middle td { padding-inline: 0; }
+  body.ba-native-bottom #middle button[data-ease] {
+    box-sizing: border-box;
+    width: min(94px, calc((100vw - 56px) / 4));
+    padding-inline: 1px;
+  }
+}
 body.ba-native-bottom .stat button[hidden],
 body.ba-native-bottom #ansbut .stattxt,
 body.ba-native-bottom[data-remaining="never"] #ba-counts {

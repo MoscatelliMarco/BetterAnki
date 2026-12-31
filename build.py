@@ -77,6 +77,7 @@ def build():
             "facts.py",
             "facts.txt",
             "desktop.py",
+            "sizing.py",
             "native.py",
             "lookup.py",
             "mcp_server.py",

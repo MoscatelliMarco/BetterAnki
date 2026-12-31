@@ -1,5 +1,7 @@
 {
   "it": {
+    "Interface size": "Dimensione interfaccia",
+    "Default": "Predefinita",
     "Search with {name}": "Cerca con {name}",
     "Address or search": "Indirizzo o ricerca",
     "Search or enter an address": "Cerca o inserisci un indirizzo",
@@ -75,6 +77,8 @@
     "Easy": "Facile"
   },
   "es": {
+    "Interface size": "Tamaño de la interfaz",
+    "Default": "Predeterminado",
     "Search with {name}": "Buscar con {name}",
     "Address or search": "Dirección o búsqueda",
     "Search or enter an address": "Busca o introduce una dirección",
@@ -150,6 +154,8 @@
     "Easy": "Fácil"
   },
   "fr": {
+    "Interface size": "Taille de l’interface",
+    "Default": "Par défaut",
     "Search with {name}": "Rechercher avec {name}",
     "Address or search": "Adresse ou recherche",
     "Search or enter an address": "Rechercher ou saisir une adresse",
@@ -225,6 +231,8 @@
     "Easy": "Facile"
   },
   "pt": {
+    "Interface size": "Tamanho da interface",
+    "Default": "Padrão",
     "Search with {name}": "Pesquisar com {name}",
     "Address or search": "Endereço ou pesquisa",
     "Search or enter an address": "Pesquise ou digite um endereço",
@@ -300,6 +308,8 @@
     "Easy": "Fácil"
   },
   "de": {
+    "Interface size": "Oberflächengröße",
+    "Default": "Standard",
     "Search with {name}": "Mit {name} suchen",
     "Address or search": "Adresse oder Suche",
     "Search or enter an address": "Suchen oder Adresse eingeben",
@@ -375,6 +385,8 @@
     "Easy": "Einfach"
   },
   "hu": {
+    "Interface size": "Felület mérete",
+    "Default": "Alapértelmezett",
     "Search with {name}": "Keresés · {name}",
     "Address or search": "Cím vagy keresés",
     "Search or enter an address": "Keresés vagy cím megadása",
@@ -450,6 +462,8 @@
     "Easy": "Könnyű"
   },
   "pl": {
+    "Interface size": "Rozmiar interfejsu",
+    "Default": "Domyślny",
     "Search with {name}": "Szukaj w {name}",
     "Address or search": "Adres lub wyszukiwanie",
     "Search or enter an address": "Wyszukaj lub wpisz adres",

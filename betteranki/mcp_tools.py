@@ -18,6 +18,8 @@ DECK = dict(ID, description="Deck ID including its subdecks. Omit for all decks.
 DECK_NAME = dict(TEXT, description="Full deck name. Use :: between parent and child names.")
 LIMIT = {"type": ["integer", "null"], "minimum": 0, "maximum": 9999,
          "description": "Use null to clear a deck or today override."}
+SETTING = dict(TEXT, description="A General or Study key such as uiSize, voice.<option>, "
+               "voice.controllerModel, voice.speechModel, voice.thinking or voice.tools.<tool>.")
 
 
 def tool(description, properties=None, required=(), *, write=False, destructive=False):
@@ -58,6 +60,12 @@ TOOLS = {
              new_cards_ignore_review_limit={"type": "boolean", "description": "Collection-wide."},
              limits_start_from_top={"type": "boolean", "description": "Collection-wide."}),
         ["deck_id"], write=True, destructive=True),
+    "get_settings": tool("Read General, Study and Voice preferences.",
+                         dict(name=dict(SETTING, description="Omit to list settings and their choices."))),
+    "set_settings": tool("Change a General, Study or Voice preference.",
+                         dict(name=SETTING, value={"type": ["string", "boolean", "integer"], "maxLength": 4096,
+                              "description": "Use the type shown by get_settings. uiSize accepts xs, s, default, l or xl."}),
+                         ["name", "value"], write=True),
 }
 READ_ONLY = {name for name, spec in TOOLS.items() if spec["annotations"]["readOnlyHint"]}
 
@@ -74,6 +82,8 @@ def validate(name, args):
                      and 0 < len(value) <= 19 and not value.startswith("0") and int(value) < 2**63)
         elif "enum" in spec:
             valid = value in spec["enum"]
+        elif spec["type"] == ["string", "boolean", "integer"]:
+            valid = type(value) in (bool, int) or (isinstance(value, str) and len(value) <= spec["maxLength"])
         elif spec["type"] == "object":
             valid = isinstance(value, dict) and value and all(
                 isinstance(v, str) and len(v) <= spec["additionalProperties"]["maxLength"] for v in value.values())

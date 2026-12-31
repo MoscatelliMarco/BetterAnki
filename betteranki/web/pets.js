@@ -202,6 +202,10 @@ function studyPet(studying, {startup = false, suspended = false} = {}) {
   refresh();
   return {
     refresh,
+    scale(value) {
+      prefs.uiScale = value;
+      for (const actor of pets.values()) actor.sync();
+    },
     rate(ease) { active?.rate(ease); },
     pose() { return active?.pose() ?? null; },
     previewState(forSettings = true) {
@@ -284,6 +288,8 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
   let host, sprite, bubble, bounds, frame, timeout, speechTimer;
   let needsMeasure = true, resizing, paint, distance = 0;
   let size, half, x, y, facing, drag, motion, last, turn, visitWall;
+  let uiScale = prefs.uiScale || 1;
+  const petSize = () => (petSizes[prefs.petSize] || petSizes.small) / uiScale;
   let answers = 0, spoke = -Infinity, lastLine;
   let menu, strokes;
   let nextTrip, nextWash, stunned = 0, queuedBump = false;
@@ -666,9 +672,20 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
   function sync() {
     ({studying,preview,nativeBar} = stage);
     syncTheme();
+    // Physics and pointer input use CSS pixels. Keep the sprite and hit area
+    // at the chosen physical size, including during an exit or pet-size change.
+    const ratio = uiScale / (prefs.uiScale || 1);
+    if (ratio !== 1) {
+      uiScale = prefs.uiScale || 1;
+      setSize(size * ratio);
+      if (resizing) {
+        resizing.from *= ratio;
+        resizing.to *= ratio;
+      }
+    }
     if (!departing) {
-      const nextSize = petSizes[prefs.petSize] || petSizes.small;
-      if ((resizing?.to ?? size) !== nextSize) {
+      const nextSize = petSize();
+      if (Math.abs((resizing?.to ?? size) - nextSize) > .001) {
         resizing = {from:size, to:nextSize, start:now()};
         if (motion.mode === "walk") walk(onScreen(motion.target));
       }
@@ -788,7 +805,7 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
     host.style.cssText = "position:fixed;inset:0 auto auto 0;display:block;margin:0;padding:0;z-index:80;overflow:visible";
     host.role = "img";
     host.ariaLabel = petWords()[kind];
-    setSize(petSizes[prefs.petSize] || petSizes.small);
+    setSize(petSize());
     const root = host.attachShadow({mode:"open"});
     root.innerHTML = `<style>${petStyles}</style><span hidden></span><canvas width="32" height="32" aria-hidden="true"></canvas><canvas class="fx" width="48" height="48" aria-hidden="true"></canvas>`;
     sprite = root.querySelector("canvas");

@@ -19,7 +19,7 @@ function toast(text, error = false) {
   msg.id = "message";
   msg.textContent = text;
   msg.setAttribute("role", error ? "alert" : "status");
-  ($("#studyEditor")?.open ? $("#studyEditor") : $("#swiss")).append(msg);
+  ([...document.querySelectorAll("dialog:modal")].at(-1) || $("#swiss")).append(msg);
   clearTimeout(timer);
   const duration = error ? 7500 : 4000;
   if (matchMedia("(prefers-reduced-motion: no-preference)").matches) {
@@ -127,6 +127,7 @@ function settings() {
       ]
     ],
     ["accent", "Main color", Object.keys(palettes).filter(key => key !== "still" && key !== "native").map(key => [key, key[0].toUpperCase() + key.slice(1)])],
+    ["uiSize"],
     [
       "icon",
       "App icon",
@@ -153,6 +154,16 @@ function settings() {
   const hidden = tab => category === tab ? "" : "hidden";
   const sections = groups => groups.map(([k, label, options]) => {
     if (k === "design") return themeSetting();
+    if (k === "uiSize") {
+      if (!prefs.uiSizes) return "";
+      return `<section><h3 id="uiSizeLabel">${t("Interface size")}</h3>
+        <div class="choices uiSizes" role="group" aria-labelledby="uiSizeLabel">
+          ${Object.entries(prefs.uiSizes).map(([size, percent]) =>
+            `<button data-pref="uiSize" data-value="${size}" aria-pressed="${size === prefs.uiSize}">
+              ${size === "default" ? t("Default") : size.toUpperCase()}<small>${percent}%</small>
+            </button>`).join("")}
+        </div></section>`;
+    }
     if (k === "accent" && (prefs.design === "still" || prefs.design === "native")) return "";
     return `<section><h3>${t(label)} ${k === "icon" ? infoButton(prefs.browser ? "Changes the study tab icon." : "The app icon changes only while Anki is open.") : ""}</h3><div class="choices">${options
          .map(
@@ -664,13 +675,21 @@ async function click(e) {
 document.addEventListener("click", click);
 document.addEventListener("input", e => {
   if (e.target.id === "lookup") drawPicker();
-  if (e.target.matches(".search input")) {
+  if (e.target.id === "shortcutSearch") updateShortcutSearch(e.target.value);
+  if (e.target.matches(".decktable .search input")) {
     query = e.target.value;
     $(".rows").innerHTML = treeRows("home", opened, query);
   }
 });
 document.addEventListener("keydown", e => {
   if (recording) return captureKey(e);
+  if (e.target.id === "shortcutSearch" && e.key === "Escape" && !e.isComposing && e.target.value) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    e.target.value = "";
+    updateShortcutSearch("");
+    return;
+  }
   const menu = $(".dropmenu:not([hidden])");
   const key = chord(e);
   const editing = e.target.closest("input,textarea,select,[contenteditable=true]");
@@ -857,6 +876,13 @@ window.BA = {
       render(true);
       if (screen === "Browse") search(false);
     }
+  },
+  resizeInterface({uiSize, uiScale}) {
+    $("#message")?.remove();
+    prefs.uiSize = uiSize;
+    companion.scale(uiScale);
+    for (const button of document.querySelectorAll("[data-pref=uiSize]"))
+      button.setAttribute("aria-pressed", String(button.dataset.value === uiSize));
   },
   settings(p) {
     const soundEnabled = p.petSounds && !prefs.petSounds;

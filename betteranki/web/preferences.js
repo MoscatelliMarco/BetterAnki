@@ -39,19 +39,62 @@ const reviewCardActions = {
 };
 Object.assign(keyActions, reviewCardActions);
 const categories = ["General", "Study", "Shortcuts", "MCP server"];
+if (prefs.uiSizes) {
+  keyActions.sizeUp = ["Increase interface size"];
+  keyActions.sizeDown = ["Decrease interface size"];
+}
 if (!prefs.browser && prefs.voice) {
   categories.splice(2, 0, "Voice");
   keyActions.voiceSession = ["Toggle voice assistant"];
   keyActions.voiceWake = ["Toggle wake phrase"];
 }
-let category = "General", recording;
+let category = "General", recording, shortcutQuery = "";
 const assistants = ["ChatGPT", "Claude", "Gemini", "Grok", "DeepSeek", "Copilot", "Muse", "Qwen"];
 const pairHelp = "You can use the same shortcut for both actions. Selected text takes priority. With no selection, the whole card is used.";
 const expandedProviders = new Set();
 let shortcutNotice = [];
+const foldShortcutText = s => String(s ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+function shortcutWords(query = shortcutQuery) {
+  return foldShortcutText(query).trim().split(/\s+/).filter(Boolean);
+}
+function matchesShortcut(text, words) {
+  if (!words.length) return true;
+  const folded = foldShortcutText(text);
+  return words.every(word => folded.includes(word));
+}
+function highlightShortcut(text, words) {
+  const source = String(text ?? "");
+  if (!words.length || !source) return esc(source);
+  // Map normalized matches back to the original letters, including combining accents.
+  const folded = foldShortcutText(source);
+  const hits = new Uint8Array(folded.length);
+  for (const word of words) {
+    for (let i = folded.indexOf(word); i >= 0; i = folded.indexOf(word, i + 1))
+      hits.fill(1, i, i + word.length);
+  }
+  let offset = 0, html = "", chunk = "", marked = false;
+  const flush = () => {
+    if (!chunk) return;
+    html += marked ? `<mark>${esc(chunk)}</mark>` : esc(chunk);
+    chunk = "";
+  };
+  for (const match of source.matchAll(/.\p{M}*/gsu)) {
+    const length = foldShortcutText(match[0]).length;
+    const hit = hits.subarray(offset, offset + length).includes(1);
+    if (hit !== marked) {
+      flush();
+      marked = hit;
+    }
+    chunk += match[0];
+    offset += length;
+  }
+  flush();
+  return html;
+}
 function checkShortcuts() {
   const changed = new Set(shortcutNotice.map(([name]) => name.split(":")[1]));
   category = "Shortcuts";
+  shortcutQuery = "";
   drawSettings(true);
   const target = [...document.querySelectorAll("[data-shortcut-group]")]
     .find(el => changed.has(el.dataset.shortcutGroup));
@@ -85,7 +128,7 @@ function lookupSettings() {
       summary, `<div class="choices">${assistants.map(name =>
         `<button data-extra="${name}" aria-pressed="${!!prefs["also"+name]}">${badge(name)}${name}</button>`).join("")}</div>`) + notice;
 }
-function lookupKeys() {
+function lookupKeys(words = []) {
   if (prefs.browser) return "";
   const groups = [];
   if (prefs.webSearch) groups.push(["web", t("Search the web")]);
@@ -93,8 +136,16 @@ function lookupKeys() {
     for (const name of assistants)
       if (prefs["also"+name]) groups.push([name, t("Ask {name}").replace("{name}", name)]);
   }
-  return groups.map(([id, label]) => `<div class="line" data-shortcut-group="${id}" tabindex="-1"><h3>${label} ${infoButton(pairHelp)}</h3></div>
-    ${bindingRow("lookup:"+id+":selection")}${bindingRow("lookup:"+id+":card")}`).join("");
+  return groups.map(([id, label]) => {
+    const names = ["lookup:"+id+":selection", "lookup:"+id+":card"];
+    const visible = words.length
+      ? names.filter(name => matchesShortcut(label + " " + bindingLabel(name), words))
+      : names;
+    if (!visible.length) return "";
+    const heading = words.length ? highlightShortcut(label, words) : esc(label);
+    return `<div class="line" data-shortcut-group="${id}" tabindex="-1"><h3>${heading} ${infoButton(pairHelp)}</h3></div>
+    ${visible.map(name => bindingRow(name, words)).join("")}`;
+  }).join("");
 }
 function lookupLabel(name) {
   const [, target, scope] = name.split(":");
@@ -115,24 +166,52 @@ function keyCaps(binding) {
   const parts = binding.split(/\+(?=.)/);
   return parts.map(part => `<kbd>${esc(part === "+" ? "+" : keyLabel(part))}</kbd>`).join("");
 }
-function bindingRow(name) {
-  const keys = prefs.keys[name] || [];
+function bindingLabel(name) {
   const rating = prefs.passFail && {again:"Fail", good:"Pass"}[name];
-  const label = esc(rating ? t(rating) : actionName(name));
-  return `<div class="binding"><span>${label}</span>${[0, 1].map(i =>
+  return rating ? t(rating) : actionName(name);
+}
+function bindingRow(name, words = []) {
+  const keys = prefs.keys[name] || [];
+  const rawLabel = bindingLabel(name);
+  const label = esc(rawLabel);
+  const display = words.length ? highlightShortcut(rawLabel, words) : label;
+  return `<div class="binding"><span>${display}</span>${[0, 1].map(i =>
     `<button data-record="${name}" data-slot="${i}" aria-label="${label} · ${i+1}">${keyCaps(keys[i])}</button>`
   ).join("")}${name.startsWith("deck:") ? `<button data-remove-key="${name}" aria-label="${t("Remove")}">${ic("close")}</button>` : ""}</div>`;
 }
 function keySettings() {
+  const words = shortcutWords();
   const cardSet = new Set(Object.keys(reviewCardActions));
-  const actions = Object.keys(keyActions).filter(name => !cardSet.has(name) && (!prefs.passFail || !["hard", "easy"].includes(name)));
-  return `${actions.map(bindingRow).join("")}
-    <div class="line"><h3>${t("Card actions")}</h3></div>
-    ${Object.keys(reviewCardActions).map(bindingRow).join("")}
-    ${lookupKeys()}
-    <div class="line"><h3>${t("Study a specific deck")}</h3>
+  const actions = Object.keys(keyActions)
+    .filter(name => !cardSet.has(name) && (!prefs.passFail || !["hard", "easy"].includes(name)))
+    .filter(name => matchesShortcut(bindingLabel(name), words));
+  const cardActions = Object.keys(reviewCardActions)
+    .filter(name => matchesShortcut(bindingLabel(name), words));
+  const lookupHtml = lookupKeys(words);
+  const deckActions = Object.keys(prefs.keys)
+    .filter(k => k.startsWith("deck:") && matchesShortcut(bindingLabel(k), words));
+  const parts = [];
+  if (actions.length) parts.push(actions.map(name => bindingRow(name, words)).join(""));
+  if (cardActions.length) {
+    parts.push(`<div class="line"><h3>${t("Card actions")}</h3></div>
+    ${cardActions.map(name => bindingRow(name, words)).join("")}`);
+  }
+  if (lookupHtml) parts.push(lookupHtml);
+  if (!words.length || deckActions.length) {
+    parts.push(`<div class="line"><h3>${t("Study a specific deck")}</h3>
     <button data-picker="binding">${ic("plus")}${t("Choose deck")}</button></div>
-    ${Object.keys(prefs.keys).filter(k => k.startsWith("deck:")).map(bindingRow).join("")}`;
+    ${deckActions.map(name => bindingRow(name, words)).join("")}`);
+  }
+  return parts.join("") || `<div class="empty">${t("No shortcuts found")}</div>`;
+}
+function updateShortcutSearch(value) {
+  shortcutQuery = value;
+  const container = $("#preferences .settings");
+  if (!container || category !== "Shortcuts") return;
+  hideDay();
+  stopRecording();
+  container.innerHTML = keySettings();
+  container.scrollTop = 0;
 }
 function stopRecording() {
   if (!recording) return;
@@ -167,6 +246,7 @@ function saveKeys(name, keys) {
 }
 function addDeckBinding(id) {
   const name = "deck:" + id;
+  if (shortcutQuery && !matchesShortcut(bindingLabel(name), shortcutWords())) shortcutQuery = "";
   if (!prefs.keys[name]) saveKeys(name, []);
   listen(document.querySelector(`[data-record="${name}"]`));
 }
@@ -190,7 +270,10 @@ function captureKey(e) {
         button.classList.add("keyError");
         button.setAttribute("aria-invalid", "true");
         button.setAttribute("aria-describedby", "keyStatus");
+        // Keep the active slot under the pointer when the error wraps at larger sizes.
+        const top = button.getBoundingClientRect().top;
         $("#keyStatus").textContent = keyLabel(key) + " · " + t("Already assigned to") + " " + actionName(other);
+        button.closest(".settings").scrollTop += button.getBoundingClientRect().top - top;
         return;
       }
     }
@@ -203,13 +286,17 @@ function drawSettings(reset = false) {
   // moves focus, or focusout removes the insertion point mid-replacement.
   hideDay();
   if (category !== "Study") shortcutNotice = [];
+  if (category !== "Shortcuts") shortcutQuery = "";
   const dialog = $("#preferences");
   dialog.setAttribute("aria-label", t("Settings"));
   const y = reset ? 0 : dialog.querySelector(".settings")?.scrollTop;
   stopRecording();
+  const searchBar = category === "Shortcuts"
+    ? `<label class="search shortcutSearch">${ic("search")}<input type="search" id="shortcutSearch" placeholder="${esc(t("Search shortcuts"))}" aria-label="${esc(t("Search shortcuts"))}" value="${esc(shortcutQuery)}" autocomplete="off" spellcheck="false"></label>`
+    : "";
   const markup = `<div class="prefWindow"><div class="prefNav"><h1>${t("Settings")}</h1>
     ${categories.map(c => `<button data-category="${c}" aria-pressed="${category===c}">${t(c)}</button>`).join("")}</div>
-    <div class="prefContent"><div class="line"><h2>${t(category)}</h2>
+    <div class="prefContent"><div class="line"><h2>${t(category)}</h2>${searchBar}
       <button data-close-settings aria-label="${t("Close")}">${ic("close")}</button></div>
       ${category === "Shortcuts" || (category === "Voice" && voiceTab === "Behavior") ? `<div class="keyGuide">
         <div role="status" id="keyStatus"></div>
@@ -293,6 +380,7 @@ function openSettings(overlay) {
     });
     dialog.onclose = () => {
       shortcutNotice = [];
+      shortcutQuery = "";
       stopRecording();
       dialog.remove();
       if (!overlay) rpc("settingsOpen", {open:false});
@@ -306,6 +394,7 @@ function openSettings(overlay) {
     };
   }
   if (!overlay) rpc("settingsOpen", {open:true});
+  shortcutQuery = "";
   drawSettings(true);
   dialog.showModal();
   if (category === "Voice" && voiceTab === "History") refreshVoiceHistory();

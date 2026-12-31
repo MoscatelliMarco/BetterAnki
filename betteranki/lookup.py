@@ -16,6 +16,8 @@ from PyQt6.QtGui import QImage, QPainterPath, QRegion
 from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineScript
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 
+from . import sizing
+
 ENGINES = {
     "Google": "https://www.google.com/search?q=",
     "Bing": "https://www.bing.com/search?q=",
@@ -206,7 +208,6 @@ def keycaps(menu, bindings, prefs, logos):
     # Overlay mouse-transparent labels so native menu navigation stays intact.
     names = {"Ctrl": "⌘", "Shift": "⇧", "Alt": "⌥", "Meta": "⌃"} if prefs["mac"] else {}
     caps = []
-    widest = 0
     for action, binding in bindings:
         if not binding:
             continue
@@ -214,45 +215,60 @@ def keycaps(menu, bindings, prefs, logos):
         row.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         layout = QHBoxLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(3)
         for part in re.split(r"\+(?=.)", binding):
             cap = QLabel(names.get(part, part))
             cap.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            cap.setStyleSheet("QLabel {background: rgba(130,130,130,0.15); border: 1px solid "
-                              "rgba(130,130,130,0.3); border-radius: 4px; padding: 1px 4px;"
-                              " min-width: 10px; font-size: 12px;}")
             layout.addWidget(cap)
-        row.adjustSize()
-        widest = max(widest, row.width())
         caps.append((action, row))
     if not caps and not logos:
         return
     icons = {}
-    for action, pixmap in logos.items():
+    for action in logos:
         icon = QLabel(menu)
         icon.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        icon.setFixedSize(18, 18)
         icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
         icon.setStyleSheet("background: transparent; padding: 0; border: none")
-        scaled = pixmap.scaled(54, 54, Qt.AspectRatioMode.KeepAspectRatio,
-                               Qt.TransformationMode.SmoothTransformation)
-        scaled.setDevicePixelRatio(3)
-        icon.setPixmap(scaled)
         icons[action] = icon
-    left = 37 if icons else 12
-    menu.setStyleSheet(menu.styleSheet() + f"QMenu::item {{padding: 9px {widest + 30}px 9px {left}px;}}")
+
+    def resize(scale):
+        widest = 0
+        for _, row in caps:
+            row.layout().setSpacing(round(3 * scale))
+            row.setStyleSheet(sizing.stylesheet(
+                "QLabel {background: rgba(130,130,130,0.15); border: 1px solid "
+                "rgba(130,130,130,0.3); border-radius: 4px; padding: 1px 4px;"
+                " min-width: 10px; font-size: 12px;}", scale))
+            row.adjustSize()
+            widest = max(widest, row.width())
+        side = round(18 * scale)
+        for action, icon in icons.items():
+            icon.setFixedSize(side, side)
+            scaled = logos[action].scaled(3 * side, 3 * side, Qt.AspectRatioMode.KeepAspectRatio,
+                                          Qt.TransformationMode.SmoothTransformation)
+            scaled.setDevicePixelRatio(3)
+            icon.setPixmap(scaled)
+        left = round((37 if icons else 12) * scale)
+        padding = round(9 * scale)
+        menu.setStyleSheet(menu.styleSheet() + f"QMenu::item {{padding: {padding}px {widest + round(30 * scale)}px "
+                           f"{padding}px {left}px;}}")
+        menu.adjustSize()
+        place()
 
     def place():
+        scale = menu.property("baWindowScale") or 1
+        padding = round(9 * scale)
         for action, icon in icons.items():
             rect = menu.actionGeometry(action)
-            icon.move(rect.x() + 10, rect.y() + (rect.height() - icon.height()) // 2)
+            icon.move(rect.x() + round(10 * scale), rect.y() + (rect.height() - icon.height()) // 2)
             icon.show()
         for action, row in caps:
             rect = menu.actionGeometry(action)
-            row.move(rect.right() - row.width() - 9, rect.y() + (rect.height() - row.height()) // 2)
+            row.move(rect.right() - row.width() - padding, rect.y() + (rect.height() - row.height()) // 2)
             row.show()
     # Native menu geometry can change between aboutToShow and Show on macOS.
     menu.place_lookup_items = place
+    menu.resize_lookup_items = resize
+    resize(prefs["uiScale"])
 
 
 _EDIT_KEYS = {
@@ -297,7 +313,7 @@ class Browser(QWebEngineView):
             return
         # Clip the rendered page itself. A stylesheet only rounds its wrapper.
         w, h = self.width(), self.height()
-        r = min(14, w / 2, h / 2)
+        r = min(14 * self.zoomFactor(), w / 2, h / 2)
         path = QPainterPath()
         path.moveTo(r, 0)
         path.lineTo(w, 0)
@@ -324,8 +340,8 @@ class Browser(QWebEngineView):
 class Grip(QWidget):
     def mouseMoveEvent(self, event):
         panel = self.parentWidget()
-        panel.preferred = panel.parentWidget().width() - panel.parentWidget().mapFromGlobal(
-            event.globalPosition().toPoint()).x()
+        panel.preferred = (panel.parentWidget().width() - panel.parentWidget().mapFromGlobal(
+            event.globalPosition().toPoint()).x()) / panel.scale
         panel.arrange()
 
 
@@ -368,7 +384,9 @@ class BrowserButton(QPushButton):
             path.lineTo(10, 10)
             path.moveTo(0, 10)
             path.lineTo(10, 0)
-        painter.translate(self.rect().toRectF().center() - path.boundingRect().center())
+        painter.translate(self.rect().toRectF().center())
+        painter.scale(self.width() / TOOLBAR_HEIGHT, self.height() / TOOLBAR_HEIGHT)
+        painter.translate(-path.boundingRect().center())
         painter.drawPath(path)
         painter.end()
 
@@ -490,7 +508,7 @@ class Panel(QWidget):
         column = QVBoxLayout()
         column.setSpacing(0)
         row.addLayout(column, 1)
-        bar = QHBoxLayout()
+        bar = self.bar = QHBoxLayout()
         bar.setContentsMargins(6, 9, 10, 9)
         bar.setSpacing(8)
         column.addLayout(bar)
@@ -501,7 +519,7 @@ class Panel(QWidget):
         self.close_button.clicked.connect(self.dismiss)
         bar.addWidget(self.close_button)
         bar.addWidget(self.site, 1)
-        controls = QHBoxLayout()
+        controls = self.control_layout = QHBoxLayout()
         controls.setSpacing(4)
         bar.addLayout(controls)
         self.controls = {}
@@ -543,6 +561,18 @@ class Panel(QWidget):
         return self.labels.get(key, key)
 
     def apply_appearance(self, prefs, labels=None):
+        scale = self.scale = prefs["uiScale"]
+        sizing.scale_web(self.browser, scale)
+        self.bar.setContentsMargins(*(round(v * scale) for v in (6, 9, 10, 9)))
+        self.bar.setSpacing(round(8 * scale))
+        self.control_layout.setSpacing(round(4 * scale))
+        side = round(TOOLBAR_HEIGHT * scale)
+        self.site.setFixedHeight(side)
+        for button in (self.close_button, *self.controls.values()):
+            button.setFixedSize(side, side)
+        for button in self.image_buttons:
+            button.setFixedSize(round(26 * scale), round(26 * scale))
+        self.grip.setFixedWidth(round(7 * scale))
         self.labels = labels or {}
         self.site.setAccessibleName(self.text("Address or search"))
         self.site.setPlaceholderText(self.text("Search or enter an address"))
@@ -583,19 +613,21 @@ class Panel(QWidget):
             hover = "#60a5fa" if dark else "#3b82f6"
         elif prefs["design"] == "still":
             hover = "#666666" if dark else "#aaaaaa"
-        self.site.setStyleSheet(f"""
+        self.site.setStyleSheet(sizing.stylesheet(f"""
             QLineEdit {{ background: {field}; color: {fg}; border: 1px solid {line};
               border-radius: 11px; font-size: 13px; font-weight: 400; padding: 0 10px; }}
             QLineEdit:hover, QLineEdit:focus {{ border-color: {hover}; }}
-        """)
+        """, scale))
         button_style = f"""
             QPushButton {{ background: {field}; color: {fg}; border: 1px solid {line};
               margin: 0; padding: 0; border-radius: 11px; }}
             QPushButton:hover, QPushButton:focus {{ border-color: {hover}; }}
         """
-        self.image_bar.setStyleSheet(f"QLabel {{ color: {fg}; font-size: 12px; }}")
+        self.image_bar.setStyleSheet(sizing.stylesheet(f"QLabel {{ color: {fg}; font-size: 12px; }}", scale))
         for button in (self.close_button, *self.controls.values(), *self.image_buttons):
-            button.setStyleSheet(button_style)
+            button.setStyleSheet(sizing.stylesheet(button_style, scale))
+        if self.isVisible():
+            self.arrange()
 
     def bind_controls(self):
         for name, button in self.controls.items():
@@ -642,8 +674,8 @@ class Panel(QWidget):
 
     def arrange(self):
         host = self.parentWidget()
-        split = host.width() >= 820
-        width = max(380, min(self.preferred, host.width() - 440)) if split else host.width()
+        split = host.width() >= round(820 * self.scale)
+        width = round(max(380 * self.scale, min(self.preferred * self.scale, host.width() - 440 * self.scale))) if split else host.width()
         self.grip.setVisible(split)
         host.layout().setContentsMargins(0, 0, width if split else 0, 0)
         self.setGeometry(host.width() - width, 0, width, host.height())
@@ -651,7 +683,7 @@ class Panel(QWidget):
         self.raise_()
 
     def align_grip(self):
-        self.grip.setGeometry(0, self.browser.y(), 7, self.browser.height())
+        self.grip.setGeometry(0, self.browser.y(), self.grip.width(), self.browser.height())
         self.grip.raise_()
 
     def snapshot(self):
@@ -691,6 +723,7 @@ class Panel(QWidget):
     def reset_page(self):
         page = QWebEnginePage(self.browser.page().profile(), self.browser)
         page.setBackgroundColor(self.browser_background)
+        page.setZoomFactor(self.scale)
         self.browser.setPage(page)
         self.bind_controls()
         self.location(QUrl())

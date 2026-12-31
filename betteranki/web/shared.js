@@ -6,6 +6,13 @@ const esc = v =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 const italian = {
+  "Interface size": "Dimensione interfaccia",
+  "Default": "Predefinita",
+  "Increase interface size": "Aumenta la dimensione dell’interfaccia",
+  "Decrease interface size": "Riduci la dimensione dell’interfaccia",
+  "Increase, decrease or set the interface size.": "Aumenta, riduci o imposta la dimensione dell’interfaccia.",
+  "Read General, Study and Voice preferences.": "Leggi le preferenze di Generali, Studio e Voce.",
+  "Change a General, Study or Voice preference.": "Modifica una preferenza di Generali, Studio o Voce.",
   "Choose a transcriber.": "Scegli un trascrittore.",
   "Choose a controller model.": "Scegli un modello di controllo.",
   "Download the selected model first.": "Scarica prima il modello selezionato.",
@@ -217,6 +224,8 @@ const italian = {
   "Each flashcard has only two answers. Fail counts as Again and Pass counts as Good.": "Ogni carta ha solo due risposte. Bocciata equivale a «Di nuovo» e Promossa a «Bene».",
   "General": "Generali",
   "Shortcuts": "Scorciatoie",
+  "Search shortcuts": "Cerca scorciatoie",
+  "No shortcuts found": "Nessuna scorciatoia trovata",
   "Show pinned decks": "Mostra mazzi fissati",
   "Pinned": "Fissati",
   "Unpin": "Rimuovi dai fissati",

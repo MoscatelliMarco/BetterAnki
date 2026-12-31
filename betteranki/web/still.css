@@ -321,6 +321,9 @@
   :is(.fieldPreview, .editor [data-field], .tagBox, .browseSearch) { background: var(--cardbg); }
   :is(#popup, #preferences) { background: var(--cardbg); border-color: var(--rule); }
   .prefNav { background: var(--bg); }
+  .prefContent .shortcutSearch { color: var(--sub); gap: 7px; border-radius: var(--radius2); padding: 4px 8px; }
+  .prefContent .shortcutSearch:focus-within { color: var(--fg); box-shadow: none; background: var(--tint); }
+  #preferences .settings mark { text-decoration: underline; text-underline-offset: 3px; }
   #preferences::backdrop, #popup::backdrop { background: #00000070; }
   #preferences .prefNav [aria-pressed=true] {
     background: var(--choice-active);
