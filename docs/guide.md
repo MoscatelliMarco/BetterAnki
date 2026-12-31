@@ -14,7 +14,11 @@ Requires **Anki Desktop 26.05 or later** (Qt 6).
 2. In Anki, choose **Tools → Add-ons → Install from file** and open `dist/BetterAnki.ankiaddon`.
 3. Restart Anki and open **Anki → Settings** in the upper-left corner.
 
-In **Settings → General → Theme**, choose **Swiss** (the original design and default) or **Still** (a minimalist design). Under **Color mode**, choose **Light**, **Dark** or **System** to follow your desktop. Switching themes keeps your study settings and the current card. Still uses a fixed monochrome palette. Swiss remembers your accent when you switch themes. With Swiss selected, under **Main color**, choose **Orange** (default), **Blue**, **Green**, **Yellow**, or **Purple**. Your choice applies to both modes and is saved with the add-on settings. You can also change the language and app icon here.
+In **Settings → General → Theme**, choose **Swiss** (the default), **Still** (a minimalist design) or **Native** (Anki’s own design). Under **Color mode**, choose **Light**, **Dark** or **System** to follow your desktop. Switching themes keeps your study settings and the current card. Still uses a fixed monochrome palette. Swiss remembers your accent when you switch themes. With Swiss selected, under **Main color**, choose **Orange** (default), **Blue**, **Green**, **Yellow**, or **Purple**. Your choice applies to both modes and is saved with the add-on settings. You can also change the language and app icon here.
+
+**Settings → General → Interface size** adjusts text and controls together. Choose **XS (80%)**, **S (90%)**, **Default (100%)**, **L (110%)** or **XL (120%)**. Default preserves your existing Anki and display scaling. The change takes effect immediately across themes, including review cards, dialogs, notifications and the voice panel. Pets keep the size selected under **Study**.
+
+Press **⌘+** or **⌘=** to increase the size and **⌘−** to decrease it. On Windows and Linux use **Ctrl** in place of **⌘**. A message shows the selected size and percentage. You can reassign these keys under **Settings → Shortcuts**.
 
 Click a deck in All decks or Recent to see its overview, including subdecks. Press **Space** or **Enter**, or click **Study now**, to begin. The total includes cards scheduled for later. If Anki has no cards ready in that deck, the finished page offers **Custom Study** for extra practice.
 
@@ -35,7 +39,7 @@ Pets react to ratings at most once every 32 seconds. Longer runs of **Good** or 
 
 **Pet sound effects** is off by default. Turn it on for short sounds when you pet or pick up your companion, when it bumps into a control, digs or lands, and when it reacts to a rating. Sounds and messages have separate switches.
 
-In the desktop reviewer, right-click a selection to copy, search or ask an LLM. Right-click without a selection to use the whole card. Drag the divider to resize the browser. Below 820 px it covers the reviewer. Click **×** to return.
+In the desktop reviewer, right-click a selection to copy, search or ask an LLM. Right-click without a selection to use the whole card. Drag the divider to resize the browser. Below 820 px at the default size it covers the reviewer. This threshold follows the interface size. Click **×** to return.
 
 **Settings → Study** lets you disable either feature, switch from Google to Bing, DuckDuckGo, Ecosia, Yandex, Brave Search or Qwant, and enable assistants individually. ChatGPT is enabled by default. When enabled assistants share a shortcut, priority goes to ChatGPT, Claude, Gemini, Grok, DeepSeek, Copilot, Muse, then Qwen. Shortcuts lists any cleared bindings the next time you open it.
 
@@ -122,10 +126,11 @@ On Linux, detection depends on the desktop and display backend. If the desktop d
 
 The same voice panel follows you across Decks, Add, Browse, Stats, Settings, deck overview and review, including separate Native windows. Apple Speech and local models show partial text as you speak. Cloud transcription shows “Transcribing…” until the service returns the final text. If a command requires an active card, the panel explains why it cannot run outside review.
 
-The panel opens at the bottom left at 364 px wide. Drag it to move it or drag either side to adjust its width. Assistant replies, tool results and errors appear as text only. Click **Stop** or start a new command to cancel a response in progress.
+The panel opens at the bottom left at 364 px wide at the default interface size. Drag it to move it or drag either side to adjust its width. Assistant replies, tool results and errors appear as text only. Click **Stop** or start a new command to cancel a response in progress.
 
 In review, BetterAnki sends a short command (up to half a second) for transcription after 0.5 seconds of silence. Longer requests get 1.1 seconds to allow for pauses. BetterAnki uses the default microphone. It checks for steady background noise over 400 milliseconds and filters low-frequency rumble when it detects that noise. It ignores standalone microphone transcripts such as “Thank you” and “Thanks for watching” unless prompted for a text selection. If capture fails to start or stalls for three seconds, packaged macOS builds try a second microphone backend once. If capture still fails, check your system input device and reopen voice control.
 
+- Say “Make the text bigger”, “Decrease the text size”, “Set the interface size to XL”, “Set text size to 90 percent” or “Reset the font size”. The `set_size` permission under **Voice → Tools** starts enabled and works independently of the general settings tool.
 - Say “Find my biology deck” or describe what you want to study. The controller suggests up to five relevant matches above **Show tool calls**. Say or click **None of those** to dismiss them. Say “None of those, try searching for genetics” to replace them or “None of those, try something else” to look for related alternatives. Say “More” for the next matches from the same search. Say a number or a unique deck name, or click a row. For one match, say or click **Yes** to study or **No** to dismiss it and try another search. Voice selections skip the deck overview. Reply immediately with **Yes** for one match or a listed number for multiple matches to start studying without calling the controller. On a deck overview, say “Start studying” to study the displayed deck.
 - Say “Show” or “Show answer”. “Show answered” also works. Once the answer appears, say “Again”, “Hard”, “Good” or “Easy”. If a single word is hard to hear, try “Rate this card good” or “Score it easy”. Pass/Fail mode accepts “Pass” and “Fail”. Say “Undo my last answer” or “Go back to the previous flashcard” to restore the previous question if that review is still the latest undoable operation.
 - Say “Undo” to reverse the latest rating, side browser opening, close or search. Undoing a search restores the previous page and scroll position, or closes the browser if the search opened it. Reopening the browser brings back the page you closed. BetterAnki keeps up to 32 browser actions in memory until you leave review.
@@ -139,7 +144,7 @@ In review, BetterAnki sends a short command (up to half a second) for transcript
 - “Search” uses your Study search engine with the selected text or just the question. “Search selected text” prompts for a phrase if nothing is highlighted.
 - “Ask AI” drafts a message on the default enabled chat site. “Ask Claude” overrides it once. The draft includes the question before reveal and both sides afterward. You can explicitly request either side or both. Asking about a hidden answer leaves grading locked. A website requiring login needs manual sign-in.
 
-Manage each permission in **Tools**. Changes to General and Study settings and control of the MCP server start disabled. Shortcuts stay under manual control. Open **Show tool calls** to inspect results or undo an eligible rating or browser action. Individual entries stay in the list.
+Manage each permission in **Tools**. The broader `update_settings` tool for General, Study and MCP controls starts disabled. Disabling `set_size` also blocks size changes through `update_settings`. Shortcuts stay under manual control. Open **Show tool calls** to inspect results or undo an eligible rating or browser action. Individual entries stay in the list.
 
 ### Privacy and storage
 
@@ -190,7 +195,13 @@ For manual setup, use the URL shown in Settings (by default `http://127.0.0.1:28
 | Access | Tools | Default selection |
 | --- | --- | --- |
 | Read | `list_decks`, `list_note_types`, `search_cards`, `get_card`, `get_current_card`, `get_review_history`, `get_review_schedule`, `get_daily_limits` | Selected for new configurations |
+| Read settings | `get_settings` | Off |
+| Write settings | `set_settings` | Off |
 | Write | `add_note`, `update_note`, `delete_note`, `add_deck`, `rename_deck`, `delete_deck`, `update_daily_limits` | Off |
+
+Enable each settings permission separately. Call `get_settings` with no arguments to list current values, choices and size percentages, or pass `{"name":"uiSize"}` to read one preference. Call `set_settings` with one name and value, for example `{"name":"uiSize","value":"xl"}`, `{"name":"voice.timeout","value":120}` or `{"name":"voice.tools.set_size","value":false}`.
+
+Settings access includes General, Study and Voice preferences. A client with write access can enable voice and wake listening, select providers and models, and change voice tool permissions. Only grant it to a trusted client. Credentials, endpoint URLs, voice history and the MCP server’s own permissions stay outside these tools.
 
 `get_current_card` returns the active card ID, deck ID, side and question. It includes the answer after you reveal it and returns `null` outside review. The separate `get_card` permission grants access to all fields on any card.
 
@@ -237,6 +248,8 @@ BA_TEST_NATIVE=1 BA_TEST_STUDY_CLICK=1 PYTHONPATH="$contents/Resources/app_packa
 Replace `BA_TEST_STUDY_CLICK=1` with `BA_TEST_STUDY_SPEED=1` to time five openings each of a due and a finished deck. The test measures from the mouse click to Qt switching to the prepared native page. It excludes the display compositor. It also checks the prepared documents, completion screen, walking motion and the trajectory of a cat thrown in both directions.
 
 BetterAnki prepares an empty reviewer only when no other add-ons or custom reviewer scripts are active. With a pet on all pages it also prepares the empty answer bar. Anki selects the card, starts the timer and supplies the controls on demand. A change to either generated document forces a regular load of that document. Completion screens with scheduling details, deck descriptions or filtered deck actions use Anki's full page.
+
+Use `BA_TEST_SIZES=1` for the five sizes in Swiss, Still and Native, including native dialogs, keyboard feedback and pet sizes. Use `BA_TEST_SIZE_TOOLS=1` for the local MCP server and voice command tests with simulated audio and controller responses.
 
 For focused offscreen runs, set one of `BA_TEST_THEMES=1`, `BA_TEST_STUDY_KEYS=1`, `BA_TEST_FINISHED_BACK=1`, `BA_TEST_FINDER=1`, `BA_TEST_NATIVE_FINDER=1`, `BA_TEST_MOTION=1` or `BA_TEST_PETS=1` when running `tests/desktop.py`. Set `BETTERANKI_SHOTS` to an existing directory to save screenshots.
 
