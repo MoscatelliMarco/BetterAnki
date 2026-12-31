@@ -13,7 +13,7 @@ from aqt.qt import QTimer
 from .. import lookup
 from . import study_stats
 from .audio import normalized
-from .commands import fold, grammar, mentions_answer
+from .commands import fold, grammar, mentions_answer, size_command
 from .phrases import RATING_LABELS
 from .providers import FLAGS, language_base
 
@@ -37,6 +37,7 @@ LABELS = dict(
     browser_open="Open browser",
     browser_scroll="Scroll browser",
     browser_close="Close browser",
+    set_size="Interface size",
     get_settings="Read settings",
     update_settings="Change settings",
     close="Close voice assistant",
@@ -81,8 +82,10 @@ _REJECT_DECKS = re.compile(
 # Match a rejection of deck navigation, not a rejection of one particular deck.
 # Patterns operate on folded transcripts, including speech without punctuation.
 _DECK_EXIT = {
-    "en": r"(?:(?:wait|no|stop|actually|hold on) )*(?:i )?(?:(?:do|did)(?: not|n t)|dont|didnt) "
-          r"(?:want|mean)(?: to (?:go (?:to|into)|switch to|open|choose|select|study|enter|find|search for))? "
+    "en": r"(?:(?:wait|no|stop|actually|hold on) )*"
+          r"(?:(?:this|that|it) (?:is|was) not a deck(?: ending)? question )?"
+          r"(?:i )?(?:(?:do|did)(?: not|n t)|dont|didnt) "
+          r"(?:want|mean)(?:(?: you)? to (?:go (?:to|into)|switch to|open|choose|select|study|enter|find|search for))? "
           r"(?:(?:a|any|another|the|some|new) )*decks?",
     "it": r"(?:(?:aspetta|no) )*non (?:voglio|volevo) (?:(?:andare|entrare) (?:in|su)|aprire|scegliere)?"
           r" ?(?:(?:un|nessun|alcun|il) )?mazzo",
@@ -110,7 +113,7 @@ def deck_correction(text, choosing, language=""):
     else:
         if not choosing or code not in ("", "en"):
             return None
-        match = _REJECT_DECKS.match(words) or re.match(r"^(?:no|wait|nope)\b", words)
+        match = _REJECT_DECKS.match(words) or re.match(r"^(?:no wait|no|wait|nope)\b", words)
         if not match:
             return None
         if match.group() == "no" and not re.match(r"no[,!.:]", text.strip(), re.I):
@@ -125,7 +128,7 @@ def deck_correction(text, choosing, language=""):
     request = text[end:].lstrip(" ,.!;:–—-")
     if code in ("", "en"):
         request = re.sub(
-            r"^(?:instead |actually |but )*(?:i (?:just |actually )?(?:want|wanted|meant) (?:you )?to )?",
+            r"^(?:(?:instead|actually|but)[, ]+)*(?:i (?:just |actually )?(?:want|wanted|meant) (?:you )?to )?",
             "", request, flags=re.I,
         )
     return request
@@ -345,7 +348,10 @@ def direct(text, choosing, language=""):
             "how am i doing": "stats",
             "daily stats": "stats",
         }
-        if re.fullmatch(r"open (?:the )?(?:side )?browser", words):
+        if re.fullmatch(
+            r"(?:(?:can|could|would) you (?:please )?)?open (?:the )?"
+            r"(?:(?:llm|l l m|lm|l m|ai|a i) )?(?:side )?browser", words
+        ):
             return "browser_open", {}
         if words in simple:
             return simple[words], {}
@@ -359,6 +365,9 @@ def direct(text, choosing, language=""):
             return "decks", {"query": "software engineering"}
     raw_words = commands.strip_polite(normalized(text))
     folded = commands.strip_polite(fold(text))
+    if not _is_question_or_quote(text) or (text.endswith("?") and folded.startswith(("could you ", "can you ", "would you "))):
+        if size := size_command(folded, commands.code):
+            return "set_size", {"size": size}
     if commands.english and folded.startswith("stop show "):
         folded = folded.removeprefix("stop ")
     if not _is_question_or_quote(text):
@@ -770,6 +779,8 @@ class Actions:
                         1,
                         lambda ok: self.finish(entry, desc if ok else "Scroll limit reached"),
                     )
+            if name == "set_size":
+                return self.finish(entry, self.app.change_size(args["size"]), display=True)
             if name == "get_settings":
                 key = args.get("name")
                 prefs = {**self.app.prefs(), "mcpEnabled": bool(self.app.mcp.settings()["enabled"])}
@@ -798,6 +809,10 @@ class Actions:
                 )
                 if value is None:
                     raise ValueError("Unknown setting value.")
+                if key == "uiSize":
+                    if not self.allowed("set_size"):
+                        raise ValueError("Enable set_size in Voice settings to change the interface size.")
+                    return self.finish(entry, self.app.change_size(value), display=True)
                 self.app.apply_pref(key, value, voice=True)
                 return self.finish(entry, f"{key} · {self.app.prefs()[key]}")
             self.finish(entry)

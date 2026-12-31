@@ -209,6 +209,8 @@ class Audio:
                 return
             if self.loud or voiced:
                 self.playback = True
+        elif voiced and self.owner.active and not self.playback:
+            self.owner.panel.wave.feed(level)
 
         if not self.loud:
             if not voiced:

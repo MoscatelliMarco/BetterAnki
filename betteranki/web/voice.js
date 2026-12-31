@@ -548,6 +548,7 @@ const voiceToolLabels = {
   set_flag: "Set or clear the card flag", mark_card: "Mark or unmark the note", bury_card: "Bury card",
   stats: "Statistics", search: "Search the web", ask: "Ask an LLM", scroll: "Scroll the study page",
   browser_open: "Open side browser", browser_scroll: "Scroll side browser", browser_close: "Close side browser",
+  set_size: "Increase, decrease or set the interface size.",
   get_settings: "Read settings and MCP status", update_settings: "Change settings and MCP status",
   close: "Close voice assistant"
 };

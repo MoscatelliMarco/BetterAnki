@@ -141,47 +141,50 @@ class Voice(Actions):
     def downloads(self):
         return {name: job.public() for name, job in self.installs.items()}
 
+    def set_preference(self, name, value):
+        if name in ("speech/Local/model", "controller/Local/model"):
+            if value not in self.runtime.catalog() or not self.runtime.available(value):
+                raise ValueError("Download the selected model first.")
+        self.store.change(name, value)
+        if name in ("controller", "controller/Local/model"):
+            self.runtime.stop_controller()
+        if name == "speech" or name.startswith("speech/Local/"):
+            self.runtime.stop_speech()
+        if (name in ("wake", "phrase") and not self.active) or name.startswith("tool/"):
+            self.cancel_processing()
+            self.selection_request = None
+            if self.active and not self.pending:
+                self.panel.update_text("Listening")
+        if not name.endswith("/thinking") and not name.startswith("tool/") and name not in (
+            "wake",
+            "phrase",
+            "timeout",
+            "visibleOnly",
+            "instantCommands",
+            "panelStyle",
+            "askDefault",
+        ):
+            self.close()
+        if name == "panelStyle":
+            self.app.style_voice_panel()
+        if name == "tool/decks" and not self.allowed("decks"):
+            self.decks = []
+            self.panel.choices([])
+        if not self.allowed("undo"):
+            self.clear_browser_history()
+        if name == "tool/undo" and self.last_grade:
+            self.last_grade[2]["canUndo"] = self.allowed("undo")
+            self.panel.refresh()
+        if not self.config["enabled"]:
+            self.panel.reset()
+            self.last_grade = None
+            self.runtime.stop()
+        self.listen()
+
     def rpc(self, p, reply):
         action = p["op"]
         if action == "set":
-            if p["name"] in ("speech/Local/model", "controller/Local/model"):
-                if not self.runtime.available(p["value"]):
-                    raise ValueError("Download the selected model first.")
-            self.store.change(p["name"], p["value"])
-            if p["name"] in ("controller", "controller/Local/model"):
-                self.runtime.stop_controller()
-            if p["name"] == "speech" or p["name"].startswith("speech/Local/"):
-                self.runtime.stop_speech()
-            if (p["name"] in ("wake", "phrase") and not self.active) or p["name"].startswith("tool/"):
-                self.cancel_processing()
-                self.selection_request = None
-                if self.active and not self.pending:
-                    self.panel.update_text("Listening")
-            if not p["name"].endswith("/thinking") and not p["name"].startswith("tool/") and p["name"] not in (
-                "wake",
-                "phrase",
-                "timeout",
-                "visibleOnly",
-                "instantCommands",
-                "panelStyle",
-                "askDefault",
-            ):
-                self.close()
-            if p["name"] == "panelStyle":
-                self.app.style_voice_panel()
-            if p["name"] == "tool/decks" and not self.allowed("decks"):
-                self.decks = []
-                self.panel.choices([])
-            if not self.allowed("undo"):
-                self.clear_browser_history()
-            if p["name"] == "tool/undo" and self.last_grade:
-                self.last_grade[2]["canUndo"] = self.allowed("undo")
-                self.panel.refresh()
-            if not self.config["enabled"]:
-                self.panel.reset()
-                self.last_grade = None
-                self.runtime.stop()
-            self.listen()
+            self.set_preference(p["name"], p["value"])
             return reply(self.public())
         if action == "models":
             kind = p["kind"]
@@ -685,10 +688,22 @@ class Voice(Actions):
         tools = [k for k in LABELS if self.allowed(k)]
         if deck_rejected:
             tools = [tool for tool in tools if tool not in ("decks", "find_deck", "start")]
+        rating = explicit_rating(text, self.config["language"])
         if state.get("retry_deck_search"):
             tools = ["decks"]
-        elif state.get("side") == "answer" and explicit_rating(text, self.config["language"]):
+        elif rating and state.get("side") == "answer" and rating in state["ratings"]:
             tools = ["rate"] if self.allowed("rate") else []
+            state["ratings"] = [rating]
+        elif rating:
+            tools = []
+        else:
+            # Never offer a grade the execution guard would reject.
+            tools = [tool for tool in tools if tool != "rate"]
+        shortcut = direct(text, False, self.config["language"])
+        if shortcut and shortcut[0] == "set_size":
+            tools = ["set_size"] if self.allowed("set_size") else []
+        if shortcut == ("browser_open", {}):
+            tools = ["browser_open"] if self.allowed("browser_open") else []
         if stats:
             if not self.allowed("stats"):
                 return
@@ -775,10 +790,15 @@ class Voice(Actions):
             base, secret = self.runtime.start(model, on_loading=model_progress) if provider == "Local" else (url, key)
             if self.dead or epoch != self.epoch:
                 return
-            return providers.control(
-                provider, base, secret, model, text, state, tools,
-                progress=progress, on_thinking=on_thinking, budget=budget, history=history,
-            )
+            try:
+                return providers.control(
+                    provider, base, secret, model, text, state, tools,
+                    progress=progress, on_thinking=on_thinking, budget=budget, history=history,
+                )
+            except providers.InvalidCommand:
+                if stats:
+                    return "reply", {"text": stats}
+                return "reply", {"text": "I didn’t catch that. Could you repeat the command?"}
 
         def done(result=None, error=None):
             if not self.active or epoch != self.epoch or not self.check_visibility():

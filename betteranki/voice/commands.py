@@ -136,6 +136,53 @@ def _strip_trailing_phrase(text, phrases):
 
 
 
+# Whole utterances only. "Small", "large" and bare numbers can be card
+# content, deck picks, or scroll distances, so require a size target.
+_SIZE_NAMES = {
+    "xs": ("xs", "x s", "extra small", "smallest", "minimum", "80", "eighty"),
+    "s": ("s", "small", "90", "ninety"),
+    "default": ("default", "normal", "medium", "regular", "100", "one hundred"),
+    "l": ("l", "large", "110", "one hundred ten", "one hundred and ten"),
+    "xl": ("xl", "x l", "extra large", "largest", "biggest", "maximum", "120",
+           "one hundred twenty", "one hundred and twenty"),
+}
+_SIZE_ALIASES = {word: size for size, words in _SIZE_NAMES.items() for word in words}
+_SIZE_TARGET = r"(?:(?:the|my) )?(?:(?:text|font|interface|ui|screen|display|app)(?: size)?|size(?: of (?:the )?(?:text|font|interface|ui))?|zoom)"
+_SIZE_COMMANDS = {
+    "it": (r"(?:aumenta|ingrandisci)", r"(?:riduci|diminuisci|rimpicciolisci)", "imposta", r"(?:il testo|la dimensione del testo|le dimensioni del testo|l interfaccia)"),
+    "es": ("aumenta", r"(?:reduce|disminuye)", "ajusta", r"(?:el texto|el tamano del texto|la interfaz)"),
+    "fr": ("augmente", r"(?:reduis|diminue)", "regle", r"(?:le texte|la taille du texte|l interface)"),
+    "pt": ("aumente", r"(?:reduza|diminua)", "defina", r"(?:o texto|o tamanho do texto|a interface)"),
+    "de": ("vergrossere", "verkleinere", "setze", r"(?:die schrift|den text|die schriftgrosse)"),
+    "hu": ("noveld", "csokkentsd", "allitsd", r"(?:a betumeretet|a szoveg meretet)"),
+    "pl": ("zwieksz", "zmniejsz", "ustaw", r"(?:tekst|rozmiar tekstu|rozmiar czcionki)"),
+}
+
+
+def size_command(words, code):
+    if code in ("", "en"):
+        request = re.sub(r"^(?:(?:can|could|would) you (?:please )?|i want you to |i d like you to )", "", words)
+        for action, verbs, adjectives, direction in (
+            ("increase", "increase|enlarge|raise", "bigger|larger", "in"),
+            ("decrease", "decrease|shrink|reduce|lower", "smaller", "out"),
+        ):
+            if re.fullmatch(rf"(?:(?:{verbs}) {_SIZE_TARGET}|make {_SIZE_TARGET} (?:a bit )?(?:{adjectives})|zoom {direction})", request):
+                return action
+        if re.fullmatch(rf"reset {_SIZE_TARGET}(?: to (?:the )?default)?", request):
+            return "default"
+        if match := re.fullmatch(rf"(?:(?:set|change|make|switch) )?{_SIZE_TARGET} (?:to )?(.+?)(?: percent)?", request):
+            return _SIZE_ALIASES.get(match[1])
+    for language, (up, down, set_to, target) in _SIZE_COMMANDS.items():
+        if code and code != language:
+            continue
+        if re.fullmatch(rf"{up} {target}", words):
+            return "increase"
+        if re.fullmatch(rf"{down} {target}", words):
+            return "decrease"
+        if match := re.fullmatch(rf"{set_to} {target} (?:a|al|auf|na|para) (xs|x s|s|l|xl|x l|80|90|100|110|120)", words):
+            return _SIZE_ALIASES[match[1]]
+
+
 def _alt(items):
     return "(?:" + "|".join(items) + ")" if items else "(?!)"
 
@@ -580,6 +627,14 @@ class Grammar:
         if words in self.rating_words:
             return "rate", {"rating": self.rating_words[words]}
         if self.english:
+            # "Say good" alone can mean repeat a word. Require a review target.
+            spoken = re.fullmatch(
+                r"(?:(?:i (?:want|wanted|need) you to|you have to|please) )?"
+                r"(?:say|write|put|answer) (\w+) (?:(?:to|for|on) (?:this|the|my) "
+                r"(?:answer|question|card|flash ?card)|here)", words,
+            )
+            if spoken and spoken[1] in self.rating_words:
+                return "rate", {"rating": self.rating_words[spoken[1]]}
             match = re.fullmatch(
                 r"(?:rate|grade|score|mark) (?:this|the|that|the current) (?:flash ?card|card|answer)"
                 r"(?: as)? (\w+)", words

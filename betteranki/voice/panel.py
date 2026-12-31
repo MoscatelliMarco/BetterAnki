@@ -21,6 +21,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from ..sizing import stylesheet
+
 STATUS_NAMES = {"cancelled": "Cancelled", "done": "Done", "failed": "Failed", "running": "Running", "undone": "Undone"}
 
 ICON_SVGS = {
@@ -92,6 +94,56 @@ def icon_label(kind, color, size=14):
     return widget
 
 
+class MicWave(QWidget):
+    """Scroll recent microphone peaks and stop repainting once silent."""
+
+    def __init__(self, panel):
+        super().__init__()
+        self.panel = panel
+        self.setFixedSize(74, 20)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.timer = QTimer(self)
+        self.timer.setInterval(45)
+        self.timer.timeout.connect(self.advance)
+        self.clear()
+
+    def clear(self):
+        self.timer.stop()
+        self.peak = 0
+        self.bars = [0] * 15
+        self.update()
+
+    def feed(self, level):
+        if not self.isVisible() or self.panel.reduced_motion():
+            return
+        self.peak = max(self.peak, min(1, math.sqrt(level / 4200)))
+        if not self.timer.isActive():
+            self.timer.start()
+
+    def advance(self):
+        self.bars = self.bars[1:] + [self.peak]
+        self.peak = 0
+        if not any(self.bars) or self.panel.reduced_motion():
+            self.clear()
+        else:
+            self.update()
+
+    def hideEvent(self, event):
+        self.clear()
+        super().hideEvent(event)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(self.panel.palette_tokens["accent"]))
+        painter.scale(self.panel.scale, self.panel.scale)
+        for index, value in enumerate(self.bars[-((round(self.width() / self.panel.scale) + 1) // 5):]):
+            height = 4 + 15 * value
+            painter.drawRoundedRect(QRectF(0.5 + index * 5, (20 - height) / 2, 3, height), 1.5, 1.5)
+        painter.end()
+
+
 class SpinnerLabel(QWidget):
     """Lightweight arc spinner driven by the panel's single animation timer."""
 
@@ -110,10 +162,10 @@ class SpinnerLabel(QWidget):
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        pen = QPen(self.color, 1.4)
+        pen = QPen(self.color, 1.4 * self.panel.scale)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         painter.setPen(pen)
-        pad = 2.0
+        pad = 2.0 * self.panel.scale
         rect = QRectF(pad, pad, self.width() - pad * 2, self.height() - pad * 2)
         # Both shapes use the same bounds and stroke, including at fractional scales.
         if self.spinning:
@@ -202,7 +254,7 @@ class ReplyView(QTextBrowser):
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         doc = ReplyDocument(self)
         font = self.font()
-        font.setPixelSize(13)
+        font.setPixelSize(round(13 * palette.get("scale", 1)))
         doc.setDefaultFont(font)
         doc.setDocumentMargin(2)
         doc.parse(text)
@@ -303,6 +355,7 @@ def text_width(widget, text, pixel_size=13):
 
 def build_tool_row(event, *, expanded, on_toggle, palette, on_undo=None, width=280, spinner_host=None):
     """Build a flat trace-style tool row with a vertical connector and inset detail box."""
+    px = spinner_host.px if spinner_host else int
     translate = spinner_host.text if spinner_host else str
     status = event.get("status", "running")
     failed = status == "failed"
@@ -316,11 +369,11 @@ def build_tool_row(event, *, expanded, on_toggle, palette, on_undo=None, width=2
     wrapper.setObjectName("traceRow")
     outer = QVBoxLayout(wrapper)
     outer.setContentsMargins(0, 0, 0, 0)
-    outer.setSpacing(4)
+    outer.setSpacing(px(4))
 
     head_row = QHBoxLayout()
     head_row.setContentsMargins(0, 0, 0, 0)
-    head_row.setSpacing(4)
+    head_row.setSpacing(px(4))
 
     summary = translate("Tool call") + " · " + translate(event.get("label") or tool or "Unknown")
     detail = event.get("detail")
@@ -351,35 +404,35 @@ def build_tool_row(event, *, expanded, on_toggle, palette, on_undo=None, width=2
     toggle.clicked.connect(lambda: on_toggle(event))
 
     toggle_layout = QHBoxLayout(toggle)
-    toggle_layout.setContentsMargins(2, 2, 2, 2)
-    toggle_layout.setSpacing(6)
+    toggle_layout.setContentsMargins(px(2), px(2), px(2), px(2))
+    toggle_layout.setSpacing(px(6))
     lead = (
-        SpinnerLabel(spinner_host, icon_color, 14)
+        SpinnerLabel(spinner_host, icon_color, px(14))
         if status == "running" and spinner_host is not None
-        else icon_label(icon_kind, icon_color, 14)
+        else icon_label(icon_kind, icon_color, px(14))
     )
-    lead.setFixedHeight(16)
+    lead.setFixedHeight(px(16))
     title = label(summary, name="failure" if failed else "stepText")
     title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-    chevron = icon_label("chevron_down" if expanded else "chevron_right", icon_color, 12)
-    chevron.setFixedHeight(16)
+    chevron = icon_label("chevron_down" if expanded else "chevron_right", icon_color, px(12))
+    chevron.setFixedHeight(px(16))
 
-    extra_buttons_w = 44 if event.get("canUndo") and on_undo else 0
-    title_w = max(60, width - 48 - extra_buttons_w)
-    single_w = text_width(title, summary, 13)
+    extra_buttons_w = px(44) if event.get("canUndo") and on_undo else 0
+    title_w = max(px(60), width - px(48) - extra_buttons_w)
+    single_w = text_width(title, summary, px(13))
     if "\n" not in summary and single_w <= title_w:
-        chosen_w = max(16, single_w)
+        chosen_w = max(px(16), single_w)
         title.setWordWrap(False)
     else:
         chosen_w = title_w
         title.setWordWrap(True)
     title.setFixedWidth(chosen_w)
-    title_h = max(16, title.heightForWidth(chosen_w)) if title.wordWrap() else max(16, title.sizeHint().height())
+    title_h = max(px(16), title.heightForWidth(chosen_w)) if title.wordWrap() else max(px(16), title.sizeHint().height())
     toggle_layout.addWidget(lead, 0, Qt.AlignmentFlag.AlignTop)
     toggle_layout.addWidget(title, 0, Qt.AlignmentFlag.AlignTop)
     toggle_layout.addWidget(chevron, 0, Qt.AlignmentFlag.AlignTop)
     toggle_layout.addStretch(1)
-    toggle.setMinimumHeight(title_h + 4)
+    toggle.setMinimumHeight(title_h + px(4))
 
     head_row.addWidget(toggle, 1)
     if event.get("canUndo") and on_undo:
@@ -392,13 +445,13 @@ def build_tool_row(event, *, expanded, on_toggle, palette, on_undo=None, width=2
 
     if expanded:
         detail_row = QHBoxLayout()
-        detail_row.setContentsMargins(2, 0, 2, 2)
-        detail_row.setSpacing(6)
+        detail_row.setContentsMargins(px(2), 0, px(2), px(2))
+        detail_row.setSpacing(px(6))
 
         rail_wrap = QWidget()
-        rail_wrap.setFixedWidth(14)
+        rail_wrap.setFixedWidth(px(14))
         rail_layout = QHBoxLayout(rail_wrap)
-        rail_layout.setContentsMargins(0, 1, 0, 1)
+        rail_layout.setContentsMargins(0, px(1), 0, px(1))
         rail_line = QFrame()
         rail_line.setObjectName("railLine")
         rail_line.setFixedWidth(1)
@@ -408,8 +461,8 @@ def build_tool_row(event, *, expanded, on_toggle, palette, on_undo=None, width=2
         box = QFrame()
         box.setObjectName("toolBoxFailed" if failed else "toolBox")
         box_layout = QVBoxLayout(box)
-        box_layout.setContentsMargins(10, 8, 10, 8)
-        box_layout.setSpacing(3)
+        box_layout.setContentsMargins(px(10), px(8), px(10), px(8))
+        box_layout.setSpacing(px(3))
 
         box_layout.addWidget(label(translate("Parameters"), name="meta"))
         if params:
@@ -439,6 +492,7 @@ def build_tool_row(event, *, expanded, on_toggle, palette, on_undo=None, width=2
 
 def build_thinking_row(event, *, expanded, on_toggle, palette, width=280, spinner_host=None):
     """Build a collapsible thinking/trace row matching tool call styling."""
+    px = spinner_host.px if spinner_host else int
     translate = spinner_host.text if spinner_host else str
     dur = format_duration(event, spinner_host.lang if spinner_host else "en")
     cancelled = bool(event.get("cancelled"))
@@ -456,7 +510,7 @@ def build_thinking_row(event, *, expanded, on_toggle, palette, width=280, spinne
     wrapper.setObjectName("traceRow")
     outer = QVBoxLayout(wrapper)
     outer.setContentsMargins(0, 0, 0, 0)
-    outer.setSpacing(4)
+    outer.setSpacing(px(4))
 
     toggle = QPushButton()
     toggle.setObjectName("toolHead")
@@ -466,44 +520,44 @@ def build_thinking_row(event, *, expanded, on_toggle, palette, width=280, spinne
     toggle.clicked.connect(lambda: on_toggle(event))
 
     toggle_layout = QHBoxLayout(toggle)
-    toggle_layout.setContentsMargins(2, 2, 2, 2)
-    toggle_layout.setSpacing(6)
+    toggle_layout.setContentsMargins(px(2), px(2), px(2), px(2))
+    toggle_layout.setSpacing(px(6))
     lead = (
-        SpinnerLabel(spinner_host, icon_color, 14)
+        SpinnerLabel(spinner_host, icon_color, px(14))
         if running and spinner_host is not None
-        else icon_label(icon_kind, icon_color, 14)
+        else icon_label(icon_kind, icon_color, px(14))
     )
-    lead.setFixedHeight(16)
+    lead.setFixedHeight(px(16))
     title = label(summary, name="mutedStep")
     title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-    chevron = icon_label("chevron_down" if expanded else "chevron_right", icon_color, 12)
-    chevron.setFixedHeight(16)
-    title_w = max(60, width - 48)
-    single_w = text_width(title, summary, 13)
+    chevron = icon_label("chevron_down" if expanded else "chevron_right", icon_color, px(12))
+    chevron.setFixedHeight(px(16))
+    title_w = max(px(60), width - px(48))
+    single_w = text_width(title, summary, px(13))
     if "\n" not in summary and single_w <= title_w:
-        chosen_w = max(16, single_w)
+        chosen_w = max(px(16), single_w)
         title.setWordWrap(False)
     else:
         chosen_w = title_w
         title.setWordWrap(True)
     title.setFixedWidth(chosen_w)
-    title_h = max(16, title.heightForWidth(chosen_w)) if title.wordWrap() else max(16, title.sizeHint().height())
+    title_h = max(px(16), title.heightForWidth(chosen_w)) if title.wordWrap() else max(px(16), title.sizeHint().height())
     toggle_layout.addWidget(lead, 0, Qt.AlignmentFlag.AlignTop)
     toggle_layout.addWidget(title, 0, Qt.AlignmentFlag.AlignTop)
     toggle_layout.addWidget(chevron, 0, Qt.AlignmentFlag.AlignTop)
     toggle_layout.addStretch(1)
-    toggle.setMinimumHeight(title_h + 4)
+    toggle.setMinimumHeight(title_h + px(4))
     outer.addWidget(toggle)
 
     if expanded:
         detail_row = QHBoxLayout()
-        detail_row.setContentsMargins(2, 0, 2, 2)
-        detail_row.setSpacing(6)
+        detail_row.setContentsMargins(px(2), 0, px(2), px(2))
+        detail_row.setSpacing(px(6))
 
         rail_wrap = QWidget()
-        rail_wrap.setFixedWidth(14)
+        rail_wrap.setFixedWidth(px(14))
         rail_layout = QHBoxLayout(rail_wrap)
-        rail_layout.setContentsMargins(0, 1, 0, 1)
+        rail_layout.setContentsMargins(0, px(1), 0, px(1))
         rail_line = QFrame()
         rail_line.setObjectName("railLine")
         rail_line.setFixedWidth(1)
@@ -513,8 +567,8 @@ def build_thinking_row(event, *, expanded, on_toggle, palette, width=280, spinne
         box = QFrame()
         box.setObjectName("toolBox")
         box_layout = QVBoxLayout(box)
-        box_layout.setContentsMargins(10, 8, 10, 8)
-        box_layout.setSpacing(3)
+        box_layout.setContentsMargins(px(10), px(8), px(10), px(8))
+        box_layout.setSpacing(px(3))
 
         if event.get("model"):
             box_layout.addWidget(label(translate("Model"), name="meta"))
@@ -627,7 +681,7 @@ class TraceView:
         bar = self.scroll.verticalScrollBar()
         old_val = bar.value()
         stick = self._stick
-        width = max(120, self.panel.inner_width() - 10)
+        width = max(120, self.panel.inner_width() - self.panel.px(10))
         palette = self.panel.palette_tokens
         clear(self.rows)
         for event in self.entries:
@@ -663,9 +717,9 @@ class TraceView:
                 row.setObjectName("traceRow")
                 line = QHBoxLayout(row)
                 line.setContentsMargins(2, 2, 2, 2)
-                line.setSpacing(6)
-                icon = icon_label("failed", palette["error"], 14)
-                icon.setFixedHeight(16)
+                line.setSpacing(self.panel.px(6))
+                icon = icon_label("failed", palette["error"], self.panel.px(14))
+                icon.setFixedHeight(self.panel.px(16))
                 line.addWidget(icon, 0, Qt.AlignmentFlag.AlignTop)
                 line.addWidget(label(str(event.get("text", "")), name="failure", selectable=True), 1)
             elif kind == "user":
@@ -677,11 +731,11 @@ class TraceView:
                 bubble = QFrame()
                 bubble.setObjectName("userBubble")
                 bubble_box = QVBoxLayout(bubble)
-                bubble_box.setContentsMargins(11, 6, 11, 6)
+                bubble_box.setContentsMargins(*[self.panel.px(v) for v in (11, 6, 11, 6)])
                 raw_user = str(event.get("text", ""))
                 text_lbl = label(raw_user, name="userText")
                 max_bw = max(100, int(width * 0.78))
-                uw = text_width(text_lbl, raw_user, 13)
+                uw = text_width(text_lbl, raw_user, self.panel.px(13))
                 if "\n" not in raw_user and uw <= max_bw:
                     text_lbl.setWordWrap(False)
                     text_lbl.setFixedWidth(uw)
@@ -750,7 +804,7 @@ class ToolCalls:
             return
         bar = self.scroll.verticalScrollBar()
         old_val = bar.value()
-        width = max(120, self.panel.inner_width() - 10)
+        width = max(120, self.panel.inner_width() - self.panel.px(10))
         palette = self.panel.palette_tokens
         clear(self.rows)
         if not self.entries:
@@ -807,8 +861,8 @@ class EdgeGrip(QWidget):
         start_x, orig = self.start
         dx = event.globalPosition().toPoint().x() - start_x
         parent = self.panel.parentWidget()
-        min_w = min(Panel.MIN_WIDTH, max(1, parent.width() - 24))
-        max_w = min(Panel.MAX_WIDTH, max(min_w, parent.width() - 24))
+        min_w = min(self.panel.px(Panel.MIN_WIDTH), max(1, parent.width() - 24))
+        max_w = min(self.panel.px(Panel.MAX_WIDTH), max(min_w, parent.width() - 24))
         if self.side == "right":
             width = max(min_w, min(max_w, parent.width() - orig.x(), orig.width() + dx))
             x = orig.x()
@@ -816,7 +870,7 @@ class EdgeGrip(QWidget):
             right = orig.x() + orig.width()
             width = max(min_w, min(max_w, right, orig.width() - dx))
             x = right - width
-        self.panel.custom_width = width
+        self.panel.custom_width = width / self.panel.scale
         if self.panel.pos_saved is None and self.side == "right":
             self.panel.refresh(animate=False)
             event.accept()
@@ -873,6 +927,7 @@ class Panel(QFrame):
         self.choose = choose
         self.reduced_motion = reduced_motion
         self.drag = self.pos_saved = None
+        self.scale = 1.0
         self.custom_width = self.DEFAULT_WIDTH
         self.expanded = self.large_trace = False
         self.bottom_pinned = False
@@ -909,6 +964,8 @@ class Panel(QFrame):
         self.stop_reply.setFixedSize(22, 22)
         self.stop_reply.setIconSize(QSize(12, 12))
         self.stop_reply.hide()
+        self.wave = MicWave(self)
+        top.addWidget(self.wave)
         top.addWidget(self.stop_reply)
         top.addStretch()
         self.resize_trace = button("More", self.toggle_trace_size, "Expand trace", name="headerBtn")
@@ -1004,11 +1061,14 @@ class Panel(QFrame):
             self.show()
             self.raise_()
 
+    def px(self, value):
+        return round(value * self.scale)
+
     def target_width(self):
         avail = max(1, self.parentWidget().width() - 24)
-        min_w = min(self.MIN_WIDTH, avail)
-        max_w = min(self.MAX_WIDTH, avail)
-        return max(min_w, min(max_w, self.custom_width))
+        min_w = min(self.px(self.MIN_WIDTH), avail)
+        max_w = min(self.px(self.MAX_WIDTH), avail)
+        return max(min_w, min(max_w, self.px(self.custom_width)))
 
     def inner_width(self):
         margins = self.box.contentsMargins()
@@ -1033,7 +1093,31 @@ class Panel(QFrame):
                 control.setText(self.text(control.property("answer")))
         self.update_toggle()
 
-    def theme(self, design, dark, accent, *, transparent=False):
+    def theme(self, design, dark, accent, *, transparent=False, scale=1.0):
+        self.scale = scale
+        px = self.px
+        self.box.setContentsMargins(px(13), px(10), px(13), px(9))
+        self.box.setSpacing(px(6))
+        self.header.layout().setSpacing(px(6))
+        self.rows.setContentsMargins(0, px(7), px(2), px(1))
+        self.rows.setSpacing(px(3))
+        self.trace.rows.setContentsMargins(0, 0, px(2), px(8))
+        self.trace.rows.setSpacing(px(6))
+        self.calls.rows.setSpacing(px(6))
+        self.toggle.layout().setSpacing(px(6))
+        for button in (self.stop_reply, self.close_button):
+            button.setFixedSize(px(22), px(22))
+        self.stop_reply.setIconSize(QSize(px(12), px(12)))
+        self.resize_trace.setIconSize(QSize(px(13), px(13)))
+        self.indicator.setFixedSize(px(14), px(14))
+        self.toggle_icon.setFixedSize(self.indicator.size())
+        self.wave.setFixedHeight(px(20))
+        self.toggle.layout().setContentsMargins(0, px(11), px(2), px(5))
+        self.toggle.setFixedHeight(px(34))
+        for control in self.choice_buttons.values():
+            if control.property("answer"):
+                control.setFixedHeight(px(28))
+
         # Match the Settings surface, its outer line and the lighter internal rules.
         still = design == "still"
         if still:
@@ -1077,6 +1161,7 @@ class Panel(QFrame):
             "error": error,
             "edge": edge_hex,
             "accent": accent,
+            "scale": scale,
         }
 
         number_css = (
@@ -1086,12 +1171,12 @@ class Panel(QFrame):
         )
         self.indicator.set_color(error if self.status == "Error" else accent)
 
-        self.frame_colors = (bg_c, edge_c, radius, still)
+        self.frame_colors = (bg_c, edge_c, px(radius), still)
         self.update()
         hover_bg = box_bg
         control_css = muted_css if design == "native" else ("#979797" if dark else "#707070")
-        stop_icon = QIcon(render_icon("stop", control_css, 12))
-        stop_icon.addPixmap(render_icon("stop", fg_hex, 12), QIcon.Mode.Active)
+        stop_icon = QIcon(render_icon("stop", control_css, px(12)))
+        stop_icon.addPixmap(render_icon("stop", fg_hex, px(12)), QIcon.Mode.Active)
         self.stop_reply.setIcon(stop_icon)
         err_box_bg = box_bg if still else rgba(err_c, 28 if dark else 16)
         err_box_edge = rgba(edge_c, edge_c.alpha()) if still else rgba(err_c, 84 if dark else 64)
@@ -1099,7 +1184,7 @@ class Panel(QFrame):
         thumb_hover = rgba(fg_c, 122 if dark else 104)
         self.setProperty("panelStyle", "transparent" if transparent else "solid")
 
-        self.setStyleSheet(f"""
+        self.setStyleSheet(stylesheet(f"""
             QWidget#content, QWidget#items, QWidget#traceItems, QWidget#choiceItems, QWidget#traceRow {{background:transparent;border:0}}
             QLabel, QPushButton {{color:{fg_hex};font-size:13px;background:transparent;border:none}}
             QLabel#status, QLabel#errorStatus {{color:{accent};font-weight:500}}
@@ -1146,7 +1231,7 @@ class Panel(QFrame):
             QScrollBar::handle:vertical:hover {{background:{thumb_hover}}}
             QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{height:0px;background:transparent;border:none}}
             QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{background:transparent}}
-        """)
+        """, scale))
         self.update_toggle()
         if self.isVisible():
             self.refresh(animate=False)
@@ -1177,7 +1262,7 @@ class Panel(QFrame):
         count = len(self.calls.entries)
         self.toggle_label.setText(name + (f"   ·   {count}" if count else ""))
         self.toggle_icon.setPixmap(
-            render_icon("chevron_down" if self.expanded else "chevron_right", self.palette_tokens["muted"], 12)
+            render_icon("chevron_down" if self.expanded else "chevron_right", self.palette_tokens["muted"], self.px(12))
         )
         self.toggle.setAccessibleName(name)
         self.toggle.setChecked(self.expanded)
@@ -1221,6 +1306,7 @@ class Panel(QFrame):
 
     def update_text(self, status, preview=""):
         self.status = status
+        self.wave.setVisible(status in ("Listening", "Transcribing…"))
         err = status == "Error"
         answering = status in ("Thinking…", "Replying…")
         self.stop_reply.setVisible(answering or status in ("Transcribing…", "Loading the model…", "Study statistics…"))
@@ -1277,9 +1363,9 @@ class Panel(QFrame):
                 "", lambda value=str(i): self.choose(value), name="deckRow"
             )
             layout = QHBoxLayout(choice)
-            padding = 6 if single else 10
-            layout.setContentsMargins(padding, 4, padding, 4)
-            layout.setSpacing(8)
+            padding = self.px(6 if single else 10)
+            layout.setContentsMargins(padding, self.px(4), padding, self.px(4))
+            layout.setSpacing(self.px(8))
             if not single:
                 choice.setAccessibleName(f"{i}. {name}")
                 number = label(str(i), name="deckNumber", wrap=False)
@@ -1294,7 +1380,7 @@ class Panel(QFrame):
             if path:
                 names.addWidget(ElidedLabel(" › ".join(path), name="muted"))
             layout.addLayout(names, 1)
-            choice.setMinimumHeight(max(28, layout.sizeHint().height()))
+            choice.setMinimumHeight(max(self.px(28), layout.sizeHint().height()))
             self.rows.addWidget(choice)
             choice.show()
         answers = QWidget()
@@ -1304,7 +1390,7 @@ class Panel(QFrame):
         for key, answer in actions:
             control = button(self.text(answer), lambda value=answer: self.choose(value), name="deckAnswer")
             control.setProperty("answer", answer)
-            control.setFixedHeight(28)
+            control.setFixedHeight(self.px(28))
             row.addWidget(control)
             self.choice_buttons[key] = control
         self.rows.addWidget(answers)
@@ -1355,14 +1441,15 @@ class Panel(QFrame):
             measure_layout(self.calls.rows, scroll_w) + 2 if not drawer.isHidden() else 0
         )
 
-        self.resize_trace.setVisible(not self.trace.scroll.isHidden() and trace_full > 168)
+        self.resize_trace.setVisible(not self.trace.scroll.isHidden() and trace_full > self.px(168))
         # Leave room for the status and Stop at the narrowest panel widths.
-        self.resize_trace.setText("" if inner_w < 280 else self.text("Less" if self.large_trace else "More"))
+        self.wave.setFixedWidth(self.px(39 if inner_w < self.px(280) else 74))
+        self.resize_trace.setText("" if inner_w < self.px(280) else self.text("Less" if self.large_trace else "More"))
         hint = self.text("Collapse trace" if self.large_trace else "Expand trace")
         self.resize_trace.setAccessibleName(hint)
         self.resize_trace.setToolTip(hint)
         icon = "chevron_up" if self.large_trace else "chevron_down"
-        self.resize_trace.setIcon(QIcon(render_icon(icon, self.palette_tokens["muted"], 13)))
+        self.resize_trace.setIcon(QIcon(render_icon(icon, self.palette_tokens["muted"], self.px(13))))
 
         # Partial recognition can alternate between short and long hypotheses.
         # Reserve two lines and share the height cap with the scrolling history.
@@ -1372,14 +1459,14 @@ class Panel(QFrame):
         chrome = margins.top() + margins.bottom() + self.header.sizeHint().height() + self.toggle.height()
         chrome += preview_height
         visible_count = 2 + int(preview)
-        trace_cap = 316 if self.large_trace else 168
+        trace_cap = self.px(316 if self.large_trace else 168)
         if preview:
             trace_cap -= preview_height + spacing
         closing = not self.scroll.isEnabledTo(self) and not self.choice_delay.isActive()
         sections = [
-            (self.trace.scroll, min(trace_cap, max(28, trace_full))),
-            (self.scroll, min(260, max(28, choices_full))),
-            (drawer, min(216, max(16, drawer_full))),
+            (self.trace.scroll, min(trace_cap, max(self.px(28), trace_full))),
+            (self.scroll, min(self.px(260), max(self.px(28), choices_full))),
+            (drawer, min(self.px(216), max(self.px(16), drawer_full))),
         ]
         active = [(w, h) for w, h in sections if not w.isHidden() and not (w is self.scroll and closing)]
         total_items = visible_count + len(active)
@@ -1400,7 +1487,7 @@ class Panel(QFrame):
             full -= drawer.height() + spacing
         height = min(parent.height(), max(1, full))
         if self.pos_saved is None:
-            x, y = 28, parent.height() - 28 - height
+            x, y = self.px(28), parent.height() - self.px(28) - height
         else:
             x = self.pos_saved.x()
             y = self.pos_saved.y() - (height if self.bottom_pinned else 0)
