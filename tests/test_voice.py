@@ -164,6 +164,9 @@ class Providers(unittest.TestCase):
                 ("set_flag", {"color": "red", "mode": "toggle"}),
                 ("mark_card", {"action": "mark"}),
                 ("bury_card", {"if_flag": "flagged"}),
+                ("set_size", {"size": "increase"}),
+                ("set_size", {"size": "decrease"}),
+                ("set_size", {"size": "xl"}),
                 ("get_settings", {"name": "passFail"}),
                 ("update_settings", {"name": "passFail", "value": "true"}),
                 ("stats", {}),
@@ -334,7 +337,7 @@ class Providers(unittest.TestCase):
         self.assertTrue({"show", "good", "easy", "bene", "bien", "correct", "bom", "gut", "jó", "dobra"}.issubset(auto))
         self.assertNotIn("good", api.vocabulary(language="et-EE"))
         self.assertIn("Bocconi", api.speech_prompt(("Bocconi",)))
-        for phrase in ("show answer", "show the answer"):
+        for phrase in ("show answer", "show the answer", "text size"):
             self.assertIn(phrase, api.speech_prompt().rstrip(".").split(", "))
         for language, phrase in [
             ("en-US", "open the deck"), ("it-IT", "apri il mazzo"), ("fr-CA", "ouvre le paquet"),
@@ -343,7 +346,7 @@ class Providers(unittest.TestCase):
         ]:
             with self.subTest(language=language):
                 hints = api.vocabulary(("Bocconi", "BOCCONI"), language=language)
-                self.assertEqual(len(hints), 66 if language == "en-US" else 53)
+                self.assertEqual(len(hints), 67 if language == "en-US" else 53)
                 if language == "en-US":
                     self.assertTrue(set(api.REVIEW_TERMS).issubset(hints))
                     self.assertTrue(set(api.REVIEW_TERMS).issubset(auto))

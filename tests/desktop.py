@@ -46,6 +46,8 @@ def install(manager):
     updated = manager.install(str(src / "dist" / "BetterAnki.ankiaddon"))
     assert isinstance(updated, InstallOk) and updated.compatible, updated
     assert manager.getConfig("betteranki")["accent"] == "blue"
+    if os.getenv("BA_TEST_SIZES"):
+        defaults["uiSize"] = "xl"
     manager.writeConfig("betteranki", defaults)
     load_addons(manager)
 
@@ -474,7 +476,10 @@ def check_preferences(addon):
     click(".brand")
     click("[data-remove-key]")
     click("[data-category=Study]")
-    assert js("document.querySelectorAll('.prefToggle [role=switch][data-toggle-pref]').length === 10")
+    assert set(js("Array.from(document.querySelectorAll('.prefToggle [role=switch][data-toggle-pref]'), el=>el.dataset.togglePref)")) == {
+        "showXP", "showFacts", "showDeckOverview", "showPinned", "showRecents", "showEditButton",
+        "showMoreButton", "hideStudyNav", "passFail", "showPet", "webSearch", "askAI",
+    }
     heights = js("""Array.from(document.querySelectorAll('.prefToggle [data-toggle-pref]'),
         input => input.closest('.prefToggle').getBoundingClientRect().height)""")
     assert len(set(heights)) == 1, heights
@@ -2012,6 +2017,8 @@ def check_voice_pages(addon):
     from aqt.qt import QLabel, QKeySequence, QEvent, QKeyEvent
 
     voice = addon.voice
+    if size := os.getenv("BA_VOICE_PAGE_SIZE"):
+        addon.apply_pref("uiSize", size)
     panel = voice.panel
     audio = voice.audio
     voice.config.update(enabled=True, controller="Ollama", speech="Local", language="en-US",
@@ -2914,7 +2921,8 @@ def check_lookup(addon):
     assert not mask.contains(QPoint(panel.browser.width()-1, panel.browser.height()-1))
     buttons = {b.accessibleName(): b for b in panel.findChildren(lookup.BrowserButton)}
     assert all(b.height() == panel.site.height() == 34 and b.y() == panel.site.y() for b in buttons.values())
-    assert all(not widget.toolTip() and widget.accessibleName() for widget in [panel.site, *buttons.values()])
+    assert panel.site.accessibleName() and not panel.site.toolTip()
+    assert all(b.toolTip() == b.accessibleName() == b.action_name for b in buttons.values())
     assert buttons["Close browser"].x() == 6
     assert panel.site.x() < buttons["Back"].x() < buttons["Forward"].x() < buttons["Reload"].x()
     panel.location(QUrl("https://example.org/" + "long-path/" * 16))
@@ -3328,6 +3336,377 @@ def check_dialog_themes(addon):
             options.require_close()
             pump(100)
             print("Dialog themes passed", design, tone)
+
+
+def check_size_tools(addon):
+    from unittest.mock import patch
+    from betteranki.sizing import PERCENT
+    from betteranki.voice import providers
+
+    voice = addon.voice
+    if directory := os.getenv("BA_VOICE_SIZE_AUDIO"):
+        import wave
+        voice.config.update(enabled=True, controller="Ollama", speech="Local", language="en-US")
+        voice.store.profile("controller")["model"] = "test"
+        voice.store.profile("speech")["model"] = "mac"
+        with patch.object(voice.audio, "start"), patch.object(voice, "answer") as fallback:
+            voice.open()
+            for clip, expected in (("increase", "l"), ("smaller", "default"), ("xl", "xl"),
+                                   ("xs", "xs"), ("default", "default")):
+                with wave.open(str(Path(directory) / (clip + ".wav"))) as source:
+                    assert source.getparams()[:3] == (1, 2, 16000)
+                    voice.audio.capture(source.readframes(source.getnframes()) + bytes(38400))
+                assert voice.active and voice.processing, (clip, voice.panel.state.text())
+                for _ in range(500):
+                    pump(40)
+                    if not voice.processing and not voice.pending:
+                        break
+                fallback.assert_not_called()
+                assert addon.prefs_size() == expected, (clip, voice.panel.trace.entries[-2:])
+                assert voice.panel.calls.entries[0]["tool"] == "set_size"
+                print("Recognized", clip, expected)
+            voice.close()
+        voice.config["enabled"] = False
+    addon.mcp.port = 0
+    addon.mcp.configure("server", True)
+    addon.mcp.port = addon.mcp.listener.port
+    for tool in ("get_settings", "set_settings"):
+        assert mcp_request(addon, name=tool)["error"]["code"] == -32602
+        addon.mcp.configure(tool, True)
+    voice.store.profile("controller", "Custom").update(key="secret-test-key", url="https://private.test")
+    settings = mcp_call(addon, "get_settings")
+    assert settings["values"]["uiSize"] == "default" and settings["sizePercent"] == PERCENT
+    assert settings["values"]["voice.tools.set_size"] is True
+    assert "secret-test-key" not in str(settings) and "private.test" not in str(settings)
+    for key, value in (("uiSize", "xxl"), ("uiSize", True), ("voice.tool/set_size", False),
+                       ("voice.tools.rate", "false"), ("voice.timeout", 14), ("voice.speechModel", "unknown"),
+                       ("voice.controller/Custom/key", "secret"), ("voice.url", "bad"), ("mcpEnabled", False)):
+        request = mcp_request(addon, name="set_settings", arguments=dict(name=key, value=value))
+        assert request["result"]["isError"], request
+    assert addon.ui_scale == 1 and voice.store.permissions["rate"] and voice.config["timeout"] == 0
+
+    def change(key, value):
+        out = mcp_call(addon, "set_settings", name=key, value=value)
+        assert out == mcp_call(addon, "get_settings", name=key)
+        return out[key]
+
+    with patch.object(voice.audio, "start"), patch.object(voice, "check"):
+        for key, value in (("uiSize", "xl"), ("voice.enabled", True), ("voice.language", "en-US"),
+                           ("voice.timeout", 120), ("voice.visibleOnly", False), ("voice.panelStyle", "transparent"),
+                           ("voice.controller", "Ollama"), ("voice.controllerModel", "test"),
+                           ("voice.phrase", "Hey cards"), ("voice.tools.set_size", False)):
+            assert change(key, value) == value
+        assert abs(view.zoomFactor() - 1.2) < .001
+        assert voice.panel.property("panelStyle") == "transparent"
+        voice.open()
+        assert voice.active
+        voice.command("Make the text smaller")
+        assert voice.panel.calls.entries[0]["status"] == "failed" and addon.prefs_size() == "xl"
+        change("voice.tools.set_size", True)
+        for design in ("swiss", "still", "native"):
+            addon.apply_pref("design", design)
+            pump(600)
+            voice.panel.expand(True, animate=False)
+            for sentence, expected in (("Set the font size to extra small", "xs"),
+                                       ("I want you to increase the size of the text", "s"),
+                                       ("Could you make the text bigger?", "default"),
+                                       ("Zoom in", "l"), ("Set interface size to XL", "xl"),
+                                       ("Increase text size", "xl"), ("Decrease the text size", "l"),
+                                       ("Reset the font size", "default")):
+                voice.command(sentence)
+                pump(170)
+                event = voice.panel.calls.entries[0]
+                assert event["tool"] == "set_size" and event["status"] == "done", event
+                assert addon.prefs_size() == expected and voice.active and not voice.pending
+                assert f"{PERCENT[expected]}%" in event["detail"]
+                assert mw.rect().contains(voice.panel.geometry())
+                assert voice.panel.width() == round(voice.panel.DEFAULT_WIDTH * PERCENT[expected] / 100)
+                assert voice.panel.state.font().pixelSize() == round(13 * PERCENT[expected] / 100)
+                assert voice.panel.close_button.isVisible() and voice.panel.toggle.isVisible()
+                if expected in ("xs", "xl"):
+                    shot(design + "-voice-panel-" + expected)
+            voice.execute("get_settings", {"name": "uiSize"})
+            assert "default" in voice.panel.calls.entries[0]["detail"]
+        change("voice.tools.update_settings", True)
+        voice.execute("update_settings", {"name": "uiSize", "value": "S"})
+        assert addon.prefs_size() == "s"
+        change("voice.instantCommands", False)
+        with patch.object(providers, "control", return_value=("set_size", {"size": "increase"})) as model:
+            voice.command("Increase the text size")
+            for _ in range(100):
+                pump(30)
+                if not voice.processing:
+                    break
+            assert model.call_args.args[6] == ["set_size"], model.call_args
+            assert addon.prefs_size() == "default"
+        change("voice.enabled", False)
+        assert not voice.active and voice.panel.isHidden()
+    addon.mcp.configure("set_settings", False)
+    assert mcp_request(addon, name="set_settings", arguments={"name": "uiSize", "value": "xl"})["error"]["code"] == -32602
+    addon.mcp.configure("server", False)
+    print("MCP and voice interface size checks passed")
+
+
+def check_sizes(addon):
+    import aqt.utils
+    from aqt.qt import QEvent, QKeyEvent, QKeySequence, QMenu, QPoint
+    from aqt.webview import AnkiWebView
+    from aqt.browser.card_info import CardInfoDialog
+    from aqt.deckoptions import DeckOptionsDialog
+    from betteranki.sizing import PERCENT
+
+    def press(key, target=view):
+        seq = QKeySequence(key)[0]
+        for kind in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress):
+            app.sendEvent(target.focusProxy() or target, QKeyEvent(kind, seq.key(), seq.keyboardModifiers()))
+        pump(150)
+
+    def verify(web, scale):
+        assert abs(web.zoomFactor() - scale) < .001, (page, web, web.zoomFactor(), scale)
+        if web.isVisible():
+            width = js("innerWidth", web)
+            assert abs(width * scale - web.width()) < 2, (page, width, scale, web.width())
+
+    def check_page(name, web=None, selector=None, *, pet=False, host=mw):
+        nonlocal page
+        page = design + "-" + name
+        print("Checking", page)
+        for size in ("xs", "s", "default", "l", "xl"):
+            addon.apply_pref("uiSize", size)
+            pump(155)
+            scale = PERCENT[size] / 100
+            assert host.isVisible()
+            if web:
+                assert web.isVisible(), page
+                verify(web, scale)
+                if selector:
+                    assert js(f"!!document.querySelector('{selector}')", web), (page, selector)
+                if pet:
+                    width = js("document.querySelector('#ba-pet')?.getBoundingClientRect().width", web)
+                    assert width and abs(width * scale - 58) < 1, (page, width, scale)
+            if host is not mw:
+                for child in host.findChildren(AnkiWebView):
+                    if child.isVisible():
+                        verify(child, scale)
+            for bar in (mw.toolbarWeb, mw.bottomWeb):
+                if bar.isVisible():
+                    verify(bar, scale)
+                    # Native's transparent toolbar has a full-window backdrop.
+                    # Measure the clickable controls, not the backdrop.
+                    if native and bar is mw.toolbarWeb:
+                        assert js("""[...document.querySelectorAll('a,button')].every(b =>
+                            !b.offsetWidth || b.getBoundingClientRect().bottom <= innerHeight + 1)""", bar), page
+                    else:
+                        height = js("document.documentElement.offsetHeight", bar)
+                        assert abs(height * scale - bar.height()) <= 2, (page, size, height, bar.height())
+            if size in ("xs", "xl") and (folder := os.environ.get("BETTERANKI_SHOTS")):
+                host.grab().save(str(Path(folder) / f"{page}-{size}.png"))
+
+    page = "startup"
+    assert addon.prefs()["uiScale"] == 1.2
+    verify(view, 1.2)
+    addon.apply_pref("uiSize", "default")
+    pump(200)
+    assert addon.prefs()["uiScale"] == view.zoomFactor() == 1
+    click(".brand")
+    assert js("Array.from(document.querySelectorAll('[data-pref=uiSize]'), b=>b.dataset.value)") == list(PERCENT)
+    click("[data-pref=uiSize][data-value=s]")
+    assert mw.addonManager.getConfig("betteranki")["uiSize"] == "s"
+    for chord, expected in (("Ctrl+-", "xs"), ("Ctrl+-", "xs"), ("Ctrl+=", "s"),
+                            ("Ctrl++", "default"), ("Ctrl+Shift++", "l"), ("Ctrl++", "xl"), ("Ctrl++", "xl")):
+        press(chord)
+        assert addon.prefs()["uiSize"] == expected, (chord, addon.prefs()["uiSize"])
+        assert js("document.querySelector('[data-pref=uiSize][aria-pressed=true]').dataset.value") == expected
+        assert str(PERCENT[expected]) + "%" in js("document.querySelector('#preferences #message').textContent")
+    click("[data-pref=uiSize][data-value=default]")
+    click("[data-close-settings]")
+    for design in os.getenv("BA_PAGE_THEMES", "swiss still native").split():
+        addon.conf.update(design=design, showPet=True, petPages="all", pet="cat", showXP=True)
+        addon.appearance()
+        addon.refresh()
+        pump(950)
+        native = addon.is_native()
+        main = mw.web if native else view
+        for _ in range(35):
+            if js("!!document.querySelector('#ba-pet')", main):
+                break
+            pump(100)
+        check_page("decks", main, pet=True)
+        addon.go("Find")
+        pump(420)
+        check_page("finder", main, "#ba-finder[open]")
+        click("#ba-finder button", main)
+        for name in ("Add", "Browse", "Stats"):
+            addon.go(name)
+            pump(800)
+            if native:
+                host = next(w for w in app.topLevelWidgets() if w.isVisible()
+                            and type(w).__name__ in ("AddCards", "NewAddCards", "Browser", "NewDeckStats", "DeckStats"))
+                check_page(name, host=host)
+                if name == "Stats":
+                    tabs = host.findChild(aqt.qt.QTabWidget, "ba-stats-tabs")
+                    tabs.setCurrentIndex(1)
+                    pump(450)
+                    check_page("stats-extra", tabs.currentWidget(), host=host)
+                host.close()
+                pump(350)
+            else:
+                check_page(name, view, {"Add": ".editor", "Browse": ".cardList [data-card]", "Stats": ".details .forecast"}[name], pet=True)
+                mw.resize(390, 750)
+                pump(180)
+                assert js("document.querySelector('.screen').scrollWidth <= document.querySelector('.screen').clientWidth + 1"), page
+                mw.resize(1280, 860)
+                pump(200)
+        addon.go("Decks")
+        pump(600)
+        addon.go("Settings")
+        pump(550)
+        for tab in ("General", "Study", "Shortcuts", "MCP server", "Voice"):
+            click(f'[data-category="{tab}"]', wait=130)
+            check_page("settings-" + tab, view, "#preferences[open]")
+            assert js("document.querySelector('.settings').scrollWidth <= document.querySelector('.settings').clientWidth + 1"), page
+            if tab == "General":
+                mw.resize(390, 750)
+                pump(260)
+                shot(design + "-narrow-settings")
+                assert js("""[...document.querySelectorAll('[data-pref=uiSize]')].every(b =>
+                    b.offsetWidth && b.scrollWidth <= b.clientWidth + 1 && b.getBoundingClientRect().right <= innerWidth)"""), page
+                mw.resize(1280, 860)
+                pump(200)
+        for subtab in ("Behavior", "Tools", "History"):
+            click(f"[data-vtab={subtab}]", wait=120)
+            check_page("voice-" + subtab, view, ".vRoot")
+        click("[data-close-settings]", wait=500)
+        if native:
+            addon.go("overview:" + str(mw.col.decks.id("Knowledge Base::SWE::Python")))
+            pump(750)
+        else:
+            did = mw.col.decks.id("Knowledge Base")
+            click(f'.row .name[data-deck="{did}"]', wait=500)
+        check_page("overview", main, "#study" if native else ".deckStudy", pet=True)
+        click("#study" if native else ".deckStudy [data-start]", main, wait=1250)
+        card = mw.reviewer.card
+        check_page("question", mw.web, "#qa", pet=True)
+        press("Ctrl+-", mw.web)
+        assert addon.notice.isVisible() and "110%" in addon.notice.text()
+        mw.reviewer.onEnterKey()
+        pump(550)
+        check_page("answer", mw.web, "#answer", pet=True)
+        assert mw.reviewer.card is card and mw.reviewer.state == "answer"
+        addon.go("Settings")
+        pump(550)
+        check_page("review-settings", view, "#preferences[open]", pet=True)
+        click("[data-close-settings]", wait=600)
+        assert mw.reviewer.card is card and mw.reviewer.state == "answer"
+        panel = addon.study_browser()
+        panel.open_browser()
+        panel.browser.setHtml("<button>Look up</button>")
+        pump(350)
+        check_page("lookup", panel.browser, "button")
+        assert panel.site.height() == panel.close_button.width() == round(34 * 1.2)
+        panel.dismiss()
+        if not native:
+            press("E", mw.web)
+            pump(450)
+            check_page("edit", view, "#studyEditor[open]")
+            click("[data-close-study-edit]", wait=450)
+            assert mw.reviewer.card is card and mw.reviewer.state == "answer"
+        addon.apply_pref("showPet", False)
+        for _ in range(110):
+            pump(110)
+            if mw.bottomWeb.isVisible():
+                break
+        assert mw.bottomWeb.isVisible(), page
+        check_page("buttons", mw.bottomWeb, "button[data-ease]")
+        mw.resize(390, 750)
+        pump(350)
+        shot(design + "-narrow-review")
+        if native:
+            assert js("""[...document.querySelectorAll('.hitem')].every(b =>
+                b.getBoundingClientRect().right <= innerWidth + 1 && b.getBoundingClientRect().bottom <= innerHeight + 1)""",
+                mw.toolbarWeb), page
+        assert js("""[...document.querySelectorAll('button[data-ease]')].every(b =>
+            b.offsetWidth && b.getBoundingClientRect().left >= 0 && b.getBoundingClientRect().right <= innerWidth)""",
+            mw.bottomWeb), page
+        assert js("""(() => {
+            const sides = [...document.querySelectorAll('#innertable .stat button')].filter(b => b.offsetWidth && b.offsetHeight);
+            const middle = [...document.querySelectorAll('#middle .nobold, #middle button[data-ease]')].filter(el => el.offsetWidth && el.offsetHeight);
+            return sides.every(a => {
+                const ar = a.getBoundingClientRect();
+                return middle.every(b => {
+                    const br = b.getBoundingClientRect();
+                    return ar.right <= br.left + 1 || ar.left >= br.right - 1 || ar.bottom <= br.top + 1 || ar.top >= br.bottom - 1;
+                });
+            });
+        })()""", mw.bottomWeb), page
+        mw.resize(1280, 860)
+        pump(250)
+        for create in (lambda: CardInfoDialog(mw, mw, card), lambda: DeckOptionsDialog(mw, mw.col.decks.current())):
+            dialog = create()
+            pump(700)
+            check_page(type(dialog).__name__, dialog.web, host=dialog)
+            if hasattr(dialog, "require_close"):
+                dialog.require_close()
+            else:
+                dialog.reject()
+            pump(150)
+        from aqt.addons import AddonsDialog
+        from aqt.preferences import Preferences
+        from aqt.progress import ProgressDialog
+        for cls, parent in ((AddonsDialog, mw.addonManager), (Preferences, mw), (ProgressDialog, mw)):
+            dialog = cls(parent)
+            if cls is ProgressDialog:
+                dialog.form.label.setText("Checking…")
+            dialog.show()
+            pump(250)
+            check_page(cls.__name__, host=dialog)
+            if cls is AddonsDialog:
+                dialog.activateWindow()
+                pump(100)
+                press("Ctrl+-", dialog)
+                assert addon.prefs_size() == "l" and addon.notice.parentWidget() is dialog
+                assert "110%" in addon.notice.text()
+                addon.apply_pref("uiSize", "xl")
+                mw.activateWindow()
+            dialog.hide()
+            for child in dialog.findChildren(AnkiWebView):
+                child.cleanup()
+            dialog.deleteLater()
+            pump(100)
+        menu = QMenu(mw)
+        menu.addAction("Sample command")
+        addon.style_menu(menu)
+        menu.popup(QPoint(50, 50))
+        pump(90)
+        check_page("menu", host=menu)
+        menu.close()
+        aqt.utils.tooltip("Add-on installed", parent=mw, period=5000)
+        pump(100)
+        tip = aqt.utils._tooltipLabel
+        check_page("tooltip", host=tip)
+        assert "cellpadding=12" in tip.text()
+        assert tip.height() >= tip.sizeHint().height()
+        aqt.utils.closeTooltip()
+        addon.message("Sync complete")
+        pump(220)
+        assert addon.notice.isVisible() and addon.notice.font().pixelSize() == round(14 * 1.2)
+        assert addon.notice.geometry().bottom() < mw.bottomWeb.mapTo(mw, QPoint()).y()
+        shot(design + "-sync")
+        addon.go("Decks")
+        pump(650)
+        addon.apply_pref("showPet", True)
+        empty = mw.col.decks.id("Empty")
+        if native:
+            mw.col.decks.select(empty)
+            mw.moveToState("overview")
+        else:
+            addon.study(str(empty), lambda: None)
+        pump(1200)
+        check_page("finished", mw.web, ".congrats" if native else "#ba-decks", pet=True)
+        addon.go("Decks")
+        pump(600)
+        addon.apply_pref("uiSize", "default")
+    print("Interface size checks passed")
 
 
 def check_themes(addon):
@@ -4519,7 +4898,7 @@ def check_voice(addon):
     assert js("Array.from(document.querySelectorAll('.vTools .mcpTool b')).map(b=>b.textContent)") == [
         "show", "rate", "undo", "replay_audio", "pause_audio",
         "get_flag", "set_flag", "mark_card", "bury_card", "find_deck", "decks", "start", "search", "ask",
-        "scroll", "browser_open", "browser_scroll", "browser_close", "stats", "get_settings", "update_settings", "close",
+        "scroll", "browser_open", "browser_scroll", "browser_close", "stats", "set_size", "get_settings", "update_settings", "close",
     ]
     group_css = js(
         "(()=>{const g=document.querySelectorAll('.vToolGroup')[1];const h=g.querySelector('h3');const gs=getComputedStyle(g),hs=getComputedStyle(h),gr=g.getBoundingClientRect(),hr=h.getBoundingClientRect();return {gbt:gs.borderTopWidth,hbt:hs.borderTopWidth,hbb:hs.borderBottomWidth,htt:hs.textTransform,hfs:hs.fontSize,leftGap:hr.left-gr.left};})()"
@@ -5338,6 +5717,10 @@ def check():
         return check_answer_reveal(addon)
     if os.getenv("BA_TEST_DIALOG_THEMES"):
         return check_dialog_themes(addon)
+    if os.getenv("BA_TEST_SIZE_TOOLS"):
+        return check_size_tools(addon)
+    if os.getenv("BA_TEST_SIZES"):
+        return check_sizes(addon)
     if os.getenv("BA_TEST_THEMES"):
         return check_themes(addon)
     if os.getenv("BA_TEST_NATIVE_THEME"):
@@ -5479,13 +5862,18 @@ def check():
         shot("history")
         click('[data-history="1"]', wait=350)
         assert js("!document.querySelector('#dayTooltip')")
-        for expected in ["3 due · ≈ 30s", "0 due · ≈ 0 min", "1 due · ≈ 9s"]:
+        # QtWebEngine's bundled ICU determines the English unit abbreviation.
+        durations = js("""[30, 0, 9].map(n => new Intl.NumberFormat('en-GB',
+            {style:'unit',unit:n ? 'second' : 'minute'}).format(n))""")
+        for count, duration in zip((3, 0, 1), durations):
+            expected = f"{count} due · ≈ {duration}"
             click('[data-history="1"]', wait=85)
-            assert js("document.querySelector('.heat .cell').dataset.details") == expected
+            actual = js("document.querySelector('.heat .cell').dataset.details")
+            assert actual == expected, (actual, expected)
         pump(250)
         js("document.querySelector('.heat .cell').dispatchEvent(new PointerEvent('pointerover', {bubbles:true}))")
         pump(150)
-        assert js("document.querySelector('#dayTooltip').textContent.includes('1 due · ≈ 9s')")
+        assert "1 due · ≈ " + durations[-1] in js("document.querySelector('#dayTooltip').textContent")
         shot("schedule-" + str(js("document.querySelectorAll('.heat .cell').length")))
         assert js("document.querySelector('[data-history=\"1\"]').disabled")
         for _ in range(3):
@@ -5797,8 +6185,8 @@ def check():
     mw.resize(1280, 860)
     pump(150)
     click("[data-category=General]")
-    assert js("document.querySelector('[data-value=default]').getAttribute('aria-pressed') === 'true'")
-    assert js("document.querySelector('[data-value=default] img').naturalWidth > 0")
+    assert js("document.querySelector('[data-pref=icon][data-value=default]').getAttribute('aria-pressed') === 'true'")
+    assert js("document.querySelector('[data-pref=icon][data-value=default] img').naturalWidth > 0")
     from aqt import sync as native_sync
     native_sync.tooltip(parent=mw, msg=tr.sync_collection_complete())
     pump(80)
@@ -5812,7 +6200,7 @@ def check():
         icon = mw.app.windowIcon().pixmap(128, 128).toImage()
         assert icon.pixelColor(4, 64).alpha() == 0
         assert icon.pixelColor(16, 64).alpha() == 255
-    click("[data-value=default]")
+    click("[data-pref=icon][data-value=default]")
     assert mw.app.windowIcon().cacheKey() == addon.original[0].cacheKey()
     click("[data-value=match]")
     for lang, title in [

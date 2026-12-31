@@ -3,6 +3,8 @@
 import importlib.util
 import json
 import os
+import sys
+import types
 from pathlib import Path
 import unittest
 
@@ -13,7 +15,10 @@ class VoicePanelTests(unittest.TestCase):
     def setUpClass(cls):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         path = Path(__file__).resolve().parents[1] / "betteranki/voice/panel.py"
-        spec = importlib.util.spec_from_file_location("voice_panel", path)
+        package = types.ModuleType("test_betteranki")
+        package.__path__ = [str(path.parents[1])]
+        sys.modules[package.__name__] = package
+        spec = importlib.util.spec_from_file_location("test_betteranki.voice.panel", path)
         cls.ui = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cls.ui)
         cls.app = cls.ui.QApplication.instance() or cls.ui.QApplication([])
@@ -29,6 +34,27 @@ class VoicePanelTests(unittest.TestCase):
         self.panel.theme("swiss", False, "#2266ab")
         self.panel.update_text("Listening")
         self.app.processEvents()
+
+    def test_wave_tracks_peaks_without_resizing(self):
+        wave = self.panel.wave
+        before = self.panel.geometry()
+        idle = wave.grab().toImage()
+        wave.feed(4200)
+        wave.feed(350)
+        self.assertTrue(wave.timer.isActive())
+        wave.advance()
+        self.assertEqual(wave.bars[-1], 1)
+        self.assertNotEqual(wave.grab().toImage(), idle)
+        for _ in range(15):
+            wave.advance()
+        self.assertFalse(wave.timer.isActive())
+        self.assertEqual(wave.grab().toImage(), idle)
+        self.assertEqual(self.panel.geometry(), before)
+        self.reduced = True
+        wave.feed(4200)
+        self.assertFalse(wave.timer.isActive())
+        self.panel.update_text("Thinking…")
+        self.assertFalse(wave.isVisible())
 
     def test_instant_actions_show_expandable_tool_calls(self):
         self.panel.expand(True, animate=False)

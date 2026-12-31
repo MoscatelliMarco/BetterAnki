@@ -116,6 +116,36 @@ class VisibilityTests(unittest.TestCase):
         self.current = self.enterContext(patch.object(voice, "window_visible", return_value=False))
         self.enterContext(patch.dict(sys.modules, {"betteranki.desktop": MagicMock()}))
 
+    def test_controller_cannot_grade_noise_or_send_card_on_browser_open(self):
+        v = self.v
+        v.config.update(language="en")
+        v.decks = v.conversation = []
+        v.allowed = lambda name: True
+        v.snapshot = lambda: "same card"
+        v.context = lambda *a, **kw: dict(page="review", side="answer", ratings=["hard", "good", "easy"])
+        v.check_visibility = lambda: True
+        v.record = MagicMock()
+        v.execute = MagicMock()
+        v.work = lambda run, done, fail: done(run())
+        v.store.connection.return_value = ("OpenAI", "https://example.com/v1", "", "test")
+        v.store.thinking_budget.return_value = {"value": ""}
+        with patch.object(voice.providers, "request") as request:
+            request.return_value = {"choices": [{"message": {"tool_calls": [
+                {"function": {"name": "rate", "arguments": '{"rating":"good"}'}}
+            ]}}]}
+            for text in ("uh blargh", "Open the LLM browser", "Write Hard here"):
+                v.answer(text)
+                offered = [entry["function"]["name"] for entry in request.call_args.kwargs["json"]["tools"]]
+                if text.startswith("Open"):
+                    self.assertEqual(offered, ["browser_open"])
+                elif text.startswith("Write"):
+                    self.assertEqual(offered, ["rate"])
+                else:
+                    self.assertNotIn("rate", offered)
+                self.assertEqual(v.execute.call_args.args[0], "reply")
+                self.assertIn("repeat", v.execute.call_args.args[1]["text"])
+                v.execute.reset_mock()
+
     def test_suspend_capture_and_resume_once(self):
         v = self.v
         v.tick()
@@ -196,6 +226,20 @@ class CaptureTests(unittest.TestCase):
         state = patch.object(mw, "state", "review")
         state.start()
         self.addCleanup(state.stop)
+
+    def test_wave_receives_live_speech_only(self):
+        frame = audio.array("h", [800, -800] * 160).tobytes()
+        self.mic.frame(bytes(len(frame)))
+        self.owner.active = False
+        self.mic.frame(frame)
+        self.owner.active = True
+        self.mic.card_audio = lambda: True
+        self.mic.frame(frame)
+        self.owner.panel.wave.feed.assert_not_called()
+        self.mic.reset()
+        self.mic.card_audio = lambda: False
+        self.mic.frame(frame)
+        self.owner.panel.wave.feed.assert_called_once_with(800)
 
     def test_quick_words_keep_onset_and_snapshot_across_device_reads(self):
         import io
@@ -495,6 +539,45 @@ class VoiceActionsSafetyTest(unittest.TestCase):
         return self.h.events[-1]
 
     # --- Direct parsing ---
+
+    def test_size_requests_are_explicit_and_follow_language(self):
+        for command, expected in (
+            ("I want you to increase the size of the text", "increase"),
+            ("Could you make the text bigger?", "increase"),
+            ("Please zoom out", "decrease"),
+            ("Reduce the font size", "decrease"),
+            ("Set the text size to extra small", "xs"),
+            ("Set font size to X S", "xs"),
+            ("Change the interface size to ninety percent", "s"),
+            ("Reset the text size", "default"),
+            ("Set zoom to 100%", "default"),
+            ("Make the text large", "l"),
+            ("Set interface size to XL", "xl"),
+            ("Set the font size to one hundred and twenty percent", "xl"),
+        ):
+            self.assertEqual(actions.direct(command, False, "en-US"), ("set_size", {"size": expected}), command)
+            self.assertIsNone(actions.direct(command, False, "it-IT"))
+        for code, command in (("it", "Aumenta la dimensione del testo"), ("es", "Aumenta el tamaño del texto"),
+                              ("fr", "Augmente la taille du texte"), ("pt", "Aumente o tamanho do texto"),
+                              ("de", "Vergrößere die Schrift"), ("hu", "Növeld a betűméretet"),
+                              ("pl", "Zwiększ rozmiar tekstu")):
+            for language in (code, "auto"):
+                self.assertEqual(actions.direct(command, False, language), ("set_size", {"size": "increase"}))
+        for text in ("large", "Extra small", "110", "Enlarge the pet", "Don't increase the font",
+                     "How do I zoom in?", '"zoom in"', "Set text size to 125%", "Scroll down a little",
+                     "Search for font size", "Make the answer bigger", "Increase text size and rate good"):
+            result = actions.direct(text, False)
+            self.assertTrue(result is None or result[0] != "set_size", (text, result))
+
+    def test_size_tool_permission_cannot_be_bypassed(self):
+        self.h.permissions.update(set_size=False, update_settings=True)
+        self.h.app_options["uiSize"] = ("default", "xs", "s", "l", "xl")
+        self.assertEqual(self.run_action("set_size", {"size": "increase"})["status"], "failed")
+        self.assertEqual(self.run_action("update_settings", {"name": "uiSize", "value": "xl"})["status"], "failed")
+        self.h.app.change_size.assert_not_called()
+        self.h.permissions.update(set_size=True, update_settings=False)
+        self.assertEqual(self.run_action("set_size", {"size": "s"})["status"], "done")
+        self.h.app.change_size.assert_called_once_with("s")
 
     def test_rating_languages_and_regional_variants(self):
         locales = ("en-US", "it-CH", "es-MX", "fr-CA", "pt-BR", "de-AT", "hu-HU", "pl-PL")
@@ -1122,6 +1205,32 @@ class VoiceActionsSafetyTest(unittest.TestCase):
             self.assertIsNone(actions.deck_correction(text, True))
         self.assertEqual(actions.deck_correction("None of those, show the answer", True), "show the answer")
         self.assertIsNone(actions.deck_correction("Non voglio aprire un mazzo", True, "en"))
+
+    def test_correct_deck_request_to_spoken_grade(self):
+        mw.state = "review"
+        mw.reviewer.state = "answer"
+        mw.reviewer.card = types.SimpleNamespace(id=1)
+        self.h.config["language"] = "en"
+        self.h.panel = MagicMock()
+        self.h.log = MagicMock()
+        self.h.answer = MagicMock()
+        self.h.decks = [(12, "Languages::Portuguese")]
+        self.h.deck_reply_pending = True
+        voice.Voice.command(self.h, "No wait, this is not a deck-ending question, I didn't want you "
+                            "to open a deck; instead I want you to say 'good' to the answer.")
+        self.assertFalse(self.h.decks)
+        self.assertFalse(self.h.studied)
+        self.h.answer.assert_not_called()
+        mw.reviewer._answerCard.assert_called_once_with(actions.RATINGS["good"])
+        self.assertEqual(actions.direct("Write Good here", False), ("rate", {"rating": "good"}))
+        for phrase in ("say good", "don't say Good to the answer", "write good or easy here",
+                       "did you say good to the answer?", "I said write good here"):
+            self.assertIsNone(actions.explicit_rating(phrase))
+
+    def test_llm_browser_opens_without_a_lookup(self):
+        for phrase in ("Open the LLM browser", "Please open the L.L.M. browser",
+                       "Could you open the AI side browser?"):
+            self.assertEqual(actions.direct(phrase, True, "en"), ("browser_open", {}))
 
     def test_clipped_grade_requires_an_explicit_request(self):
         text = "I didn't want to go into any deck, I just wanted to answer goo to this question."
