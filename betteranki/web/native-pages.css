@@ -815,6 +815,11 @@ dialog.ba-native-dialog .rankTrack {
   overflow-x: auto;
   scroll-snap-type: x mandatory;
   scrollbar-width: none;
+  cursor: grab;
+  user-select: none;
+}
+dialog.ba-native-dialog .rankTrack.dragging {
+  cursor: grabbing;
 }
 dialog.ba-native-dialog .rankTile {
   flex: 0 0 calc(100% / 3);

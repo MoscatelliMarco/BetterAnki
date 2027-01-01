@@ -6181,6 +6181,51 @@ def check():
     assert js("document.querySelector('.rankTrack').scrollLeft") > position
     click(".rankSlider button:first-child", wait=500)
     assert abs(js("document.querySelector('.rankTrack').scrollLeft") - position) < 2
+    from PyQt6.QtTest import QTest
+    from aqt.qt import QPoint, Qt
+    target = view.focusProxy()
+    track_box = js("(() => { const r = document.querySelector('.rankTrack').getBoundingClientRect(); const t = document.querySelector('.rankTile').getBoundingClientRect().width; return {x: r.left + r.width / 2, y: r.top + r.height / 2, w: t}; })()")
+    start_pt = QPoint(round(track_box["x"]), round(track_box["y"]))
+    drag_delta = round(track_box["w"] * 0.8)
+    end_pt = QPoint(round(track_box["x"]) - drag_delta, round(track_box["y"]))
+    assert js("getComputedStyle(document.querySelector('.rankTrack')).cursor") == "grab"
+    QTest.mousePress(target, Qt.MouseButton.LeftButton, pos=start_pt)
+    pump(50)
+    assert js("document.querySelector('.rankTrack').classList.contains('dragging')")
+    assert js("getComputedStyle(document.querySelector('.rankTrack')).cursor") == "grabbing"
+    QTest.mouseMove(target, end_pt)
+    pump(50)
+    dragged = js("document.querySelector('.rankTrack').scrollLeft")
+    assert abs(dragged - (position + drag_delta)) < 3, (dragged, position, drag_delta)
+    QTest.mouseRelease(target, Qt.MouseButton.LeftButton, pos=end_pt)
+    pump(500)
+    assert js("document.querySelector('#popup').open")
+    assert not js("document.querySelector('.rankTrack').classList.contains('dragging')")
+    assert js("window.getSelection().toString()") == ""
+    snapped = js("document.querySelector('.rankTrack').scrollLeft")
+    assert abs(snapped - (position + track_box["w"])) < 2, (snapped, position, track_box["w"])
+    # Drag back outside the dialog bounds and verify pointer capture keeps scrolling and keeps the dialog open.
+    far_right = QPoint(round(track_box["x"] + 500), round(track_box["y"]))
+    QTest.mousePress(target, Qt.MouseButton.LeftButton, pos=start_pt)
+    pump(50)
+    QTest.mouseMove(target, far_right)
+    pump(50)
+    assert js("document.querySelector('.rankTrack').scrollLeft") < snapped
+    QTest.mouseRelease(target, Qt.MouseButton.LeftButton, pos=far_right)
+    pump(500)
+    assert js("document.querySelector('#popup').open")
+    assert not js("document.querySelector('.rankTrack').classList.contains('dragging')")
+    assert js("document.querySelector('.rankTrack').scrollLeft") < position
+    # Restore position by dragging back to the original tile.
+    drag_restore = round(js("document.querySelector('.rankTrack').scrollLeft") - position)
+    restore_pt = QPoint(round(track_box["x"]) + drag_restore, round(track_box["y"]))
+    QTest.mousePress(target, Qt.MouseButton.LeftButton, pos=start_pt)
+    pump(50)
+    QTest.mouseMove(target, restore_pt)
+    pump(50)
+    QTest.mouseRelease(target, Qt.MouseButton.LeftButton, pos=restore_pt)
+    pump(500)
+    assert abs(js("document.querySelector('.rankTrack').scrollLeft") - position) < 2
     mw.resize(320, 620)
     pump(200)
     assert js("document.querySelector('#popup').scrollWidth <= document.querySelector('#popup').clientWidth")

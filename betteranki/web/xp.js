@@ -119,41 +119,88 @@ function setupRankSlider(dialog) {
   }
   let frame;
   let destination;
+  let drag;
   function stopSlide() {
     cancelAnimationFrame(frame);
     frame = undefined;
     track.style.scrollSnapType = "";
   }
+  function slideTo(target) {
+    const from = track.scrollLeft;
+    destination = Math.max(0, Math.min(target, track.scrollWidth - track.clientWidth));
+    cancelAnimationFrame(frame);
+    if (destination === from || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      stopSlide();
+      track.scrollLeft = destination;
+      return;
+    }
+    track.style.scrollSnapType = "none";
+    let start;
+    function slide(now) {
+      start ??= now;
+      const progress = Math.min(1, (now - start) / 200);
+      const eased = progress * progress * (3 - 2 * progress);
+      track.scrollLeft = from + (destination - from) * eased;
+      if (progress === 1) stopSlide();
+      else frame = requestAnimationFrame(slide);
+    }
+    frame = requestAnimationFrame(slide);
+  }
+  function nearestSnap() {
+    const trackRect = track.getBoundingClientRect();
+    const center = trackRect.left + trackRect.width / 2;
+    let best = track.scrollLeft;
+    let bestDistance = Infinity;
+    for (const tile of track.children) {
+      const rect = tile.getBoundingClientRect();
+      const distance = rect.left + rect.width / 2 - center;
+      if (Math.abs(distance) < Math.abs(bestDistance)) {
+        bestDistance = distance;
+        best = track.scrollLeft + distance;
+      }
+    }
+    return best;
+  }
+  function endDrag(event) {
+    if (!drag || event.pointerId !== drag.id) return;
+    const { id, snap } = drag;
+    drag = undefined;
+    track.classList.remove("dragging");
+    if (track.hasPointerCapture(id)) track.releasePointerCapture(id);
+    if (!snap) return stopSlide();
+    slideTo(nearestSnap());
+  }
   for (const button of [previous, next]) {
     button.onclick = () => {
-      const from = track.scrollLeft;
       const tileWidth = track.firstElementChild.getBoundingClientRect().width;
-      const position = Math.round((frame === undefined ? from : destination) / tileWidth);
-      const target = (position + Number(button.dataset.rankStep)) * tileWidth;
-      destination = Math.max(0, Math.min(target, track.scrollWidth - track.clientWidth));
-      cancelAnimationFrame(frame);
-      if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        stopSlide();
-        track.scrollLeft = destination;
-        return;
-      }
-      track.style.scrollSnapType = "none";
-      let start;
-      function slide(now) {
-        start ??= now;
-        const progress = Math.min(1, (now - start) / 200);
-        const eased = progress * progress * (3 - 2 * progress);
-        track.scrollLeft = from + (destination - from) * eased;
-        if (progress === 1) stopSlide();
-        else frame = requestAnimationFrame(slide);
-      }
-      frame = requestAnimationFrame(slide);
+      const position = Math.round((frame === undefined ? track.scrollLeft : destination) / tileWidth);
+      slideTo((position + Number(button.dataset.rankStep)) * tileWidth);
     };
   }
+  track.onpointerdown = event => {
+    if (event.button !== 0 || event.ctrlKey || !event.isPrimary || event.pointerType === "touch") return;
+    const snap = frame !== undefined;
+    stopSlide();
+    track.style.scrollSnapType = "none";
+    track.classList.add("dragging");
+    track.setPointerCapture(event.pointerId);
+    drag = { id: event.pointerId, x: event.clientX, scrollLeft: track.scrollLeft, snap };
+  };
+  track.onpointermove = event => {
+    if (!drag || event.pointerId !== drag.id) return;
+    const dx = event.clientX - drag.x;
+    if (dx !== 0) drag.snap = true;
+    track.scrollLeft = drag.scrollLeft - dx;
+  };
+  track.onpointerup = endDrag;
+  track.onpointercancel = endDrag;
+  track.onlostpointercapture = endDrag;
   track.onscroll = updateArrows;
   const observer = new ResizeObserver(updateArrows);
   observer.observe(track);
   dialog.addEventListener("close", () => {
+    drag = undefined;
+    track.classList.remove("dragging");
     stopSlide();
     observer.disconnect();
   }, { once: true });
