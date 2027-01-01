@@ -354,6 +354,7 @@ class BetterAnki(QObject):
             self.active_design = "swiss"
         if "petEverywhere" in self.conf:
             self.conf["petPages"] = "all" if self.conf.pop("petEverywhere") else "study"
+        self.pending_pet_scene = None
         self.pet_pose = None
         former = self.conf.pop("mainAI", None)
         if former in lookup.CHATS:
@@ -444,8 +445,57 @@ class BetterAnki(QObject):
                 else:
                     self.arm_cover_timeout()
                 self.set_finding(False)
+                if (self.pending_pet_scene is None and self.pet_overlay
+                        and self.pet_enabled(studying=False)):
+                    token = self.transition
+                    pending = self.capture_pet_scene()
+
+                    def proceed(_scene):
+                        if self.open and token == self.transition and mw.state == "overview" and self.pending_page is None:
+                            if self.prepare_finished_page(direct):
+                                return
+                            show_finished()
+                            if self.open and previous.path() == "/congrats" and previous == mw.web.url():
+                                mw.web.reload()
+                        elif self.pending_pet_scene is pending:
+                            self.pending_pet_scene = None
+
+                    self.when_pet_scene_ready(proceed, consume=False)
+                    return
                 if self.prepare_finished_page(direct):
                     return
+            if (self.open and self.is_native() and mw.state == "overview"
+                    and previous.path() == "/congrats" and self.pending_pet_scene is None
+                    and self.pet_enabled(studying=False)):
+                self.transition += 1
+                token = self.transition
+                if self.cover is None:
+                    self.cover_frame()
+                else:
+                    self.arm_cover_timeout()
+                pending = self.capture_pet_scene()
+                pending["reloading"] = True
+
+                def proceed_native(_scene):
+                    pending["reloading"] = False
+                    if self.open and token == self.transition and mw.state == "overview":
+                        def on_loaded(_ok):
+                            try:
+                                mw.web.loadFinished.disconnect(on_loaded)
+                            except TypeError:
+                                pass
+                            if self.open and token == self.transition and mw.state == "overview" and self.is_native():
+                                self.native_overview_footer()
+
+                        mw.web.loadFinished.connect(on_loaded)
+                        show_finished()
+                        if self.open and previous.path() == "/congrats" and previous == mw.web.url():
+                            mw.web.reload()
+                    elif self.pending_pet_scene is pending:
+                        self.pending_pet_scene = None
+
+                self.when_pet_scene_ready(proceed_native, consume=False)
+                return
             show_finished()
             if self.open and previous.path() == "/congrats" and previous == mw.web.url():
                 # With the same #night fragment Chromium can skip navigation
@@ -1975,6 +2025,7 @@ class BetterAnki(QObject):
     def start(self):
         self.reduce_motion = False
         self.settings_open = False
+        self.pending_pet_scene = None
         self.pet_pose = None
         self._native_deck_seen = False
         self.closing = False
@@ -2262,10 +2313,56 @@ class BetterAnki(QObject):
             return None
         return {"pose": None, "departures": departures}
 
+    def capture_pet_scene(self):
+        pending = self.pending_pet_scene = {"ready": False, "scene": None, "waiters": []}
+        self.pet_pose = None
+
+        def finish(snapshot):
+            if pending["ready"]:
+                return
+            pending["ready"] = True
+            pending["scene"] = snapshot if isinstance(snapshot, dict) else None
+            waiters, pending["waiters"] = pending["waiters"], []
+            for consume, callback in waiters:
+                if consume:
+                    if self.pending_pet_scene is not pending:
+                        continue
+                    self.pending_pet_scene = None
+                callback(pending["scene"])
+
+        mw.web.page().runJavaScript("window.baPet?.previewState(false)", finish)
+        QTimer.singleShot(250, lambda: finish(None))
+        return pending
+
+    def when_pet_scene_ready(self, callback, *, consume=True):
+        pending = self.pending_pet_scene
+        if pending is None:
+            callback(None)
+            return
+        if pending["ready"]:
+            scene = pending["scene"]
+            if consume:
+                self.pending_pet_scene = None
+            callback(scene)
+            return
+        pending["waiters"].append((consume, callback))
+
     def before_state(self, new, old):
         if not self.open:
             return
         self.drop_bar_cover()
+        # Capture before Anki replaces the document. The destination can be
+        # built before this callback runs, and /congrats advances the token
+        # again. Consume this scene only when the new controls are measured.
+        self.pending_pet_scene = None
+        to_overview = new == "overview" and (
+            (old == "review" and self.pet_overlay) or (old == "deckBrowser" and self.is_native())
+        )
+        to_review = self.is_native() and new == "review" and old in ("deckBrowser", "overview")
+        if ((to_overview or to_review)
+                and self.pet_enabled(studying=old == "review")
+                and self.pet_enabled(studying=new == "review")):
+            self.capture_pet_scene()
         leaving = (
             new == "review"
             and old in ("deckBrowser", "overview")
@@ -2290,12 +2387,12 @@ class BetterAnki(QObject):
             self.drop_cover()
             # The footer can present its new buttons while the deck list is
             # still on screen. Keep the last complete frame until both paint.
-            if old == "deckBrowser" and new == "overview" and self.pending_native_overview:
+            if self.pending_pet_scene is not None or (old == "deckBrowser" and new == "overview" and self.pending_native_overview):
                 self.cover_frame()
             if new != "overview":
                 self.pending_native_overview = None
                 self._overview_preloaded = False
-            if old in ("deckBrowser", "overview", "review") and self.shares_dashboard_pet(old):
+            if self.pending_pet_scene is None and old in ("deckBrowser", "overview", "review") and self.shares_dashboard_pet(old):
                 token = self.transition
 
                 def capture_native_pet(pose):
@@ -2327,7 +2424,7 @@ class BetterAnki(QObject):
         ):
             self.cover_frame()
         # Read the outgoing document before Anki replaces it.
-        if not prepared and old in ("review", "overview") and self.shares_dashboard_pet(old):
+        if self.pending_pet_scene is None and not prepared and old in ("review", "overview") and self.shares_dashboard_pet(old):
             token = self.transition
             def return_pet(pose):
                 if self.open and token == self.transition and pose:
@@ -3174,6 +3271,18 @@ class BetterAnki(QObject):
         size = [mw.web.width() / zoom, mw.web.height() / zoom]
         ready_token = self.bar_cover_token if self.bar_cover is not None else None
         mw.web.eval(f"window.baReviewControls?.({js(controls)}, {js(size)}, {js(ready_token)})")
+        if self.pending_pet_scene is not None:
+            token = self.transition
+            pending = self.pending_pet_scene
+
+            def apply_review_scene(scene):
+                if not self.open or token != self.transition or mw.state != "review":
+                    return
+                mw.web.eval(f"window.baPet?.resumeScene({js(scene or {})})")
+                self.wait_for_paint((mw.web,), self.reveal_covered, pet_handoff=True)
+
+            if not pending["waiters"]:
+                self.when_pet_scene_ready(apply_review_scene)
         if "buttons" in self.pending_study:
             self.wait_for_bar(mw.web, "buttons")
 
@@ -3186,6 +3295,8 @@ class BetterAnki(QObject):
                     self._overview_preloaded = False
                 else:
                     self.push_native_overview()
+                if self.pending_pet_scene and self.pending_pet_scene.get("reloading"):
+                    return
                 self.native_overview_footer()
             elif self.pet_overlay:
                 mw.bottomWeb.setVisible(False)
@@ -3207,7 +3318,7 @@ class BetterAnki(QObject):
         }} else (() => {{
             {self.web_appearance()}
             let prefs = {js(self.pet_prefs())};
-            const suspended = false;
+            const suspended = {js(self.pending_pet_scene is not None)};
             const style = document.createElement("style");
             style.textContent = {js(asset("native-footer.css"))};
             document.head.append(style);
@@ -3231,8 +3342,19 @@ class BetterAnki(QObject):
                 # from the visible footer, but must never take key focus.
                 mw.bottomWeb.eval("document.getElementById('header').inert = true")
                 mw.bottomWeb.setVisible(False)
-                mw.web.eval(f"window.baFinishedFooter?.({js(buttons)})")
+                # Measure the actual buttons before restoring the trajectory.
+                # A floor pet can then collide on its first visible frame.
+                def apply_footer(scene):
+                    if not self.open or token != self.transition or mw.state != "overview" or not self.pet_overlay:
+                        return
+                    mw.web.eval(f"window.baFinishedFooter?.({js(buttons)}, {js(scene)})")
+                    if not self.is_native() or self.cover is not None:
+                        self.paint_study(self.reveal_covered)
+
+                self.when_pet_scene_ready(apply_footer)
+                return
             elif self.pet_overlay:
+                self.pending_pet_scene = None
                 self.set_pet_overlay(False)
                 mw.bottomWeb.setVisible(True)
             if not self.is_native() or self.cover is not None:
@@ -3284,7 +3406,7 @@ class BetterAnki(QObject):
         prefs = self.prefs()
         css = self.web_css("finished.css", "finished", prefs) + asset("finder.css")
         sources = "\n".join(map(asset, (*PET_SCRIPTS, "native-overview-pet.js")))
-        suspended = js(bool(self.pending_study and self.pet_overlay))
+        suspended = js(self.pending_pet_scene is not None or bool(self.pending_study and self.pet_overlay))
         body = self.simple_finished_html() if direct else None
         setup = f"""
             (() => {{
@@ -3447,7 +3569,7 @@ class BetterAnki(QObject):
                     + '<template id="ba-native-button-style">' + style("native-review-buttons.css") + "</template>"
                 )
                 pet = self.pet_prefs()
-                if self.warming_reviewer or "card" in self.pending_study:
+                if self.warming_reviewer or "card" in self.pending_study or self.pending_pet_scene is not None:
                     # The moving scene arrives only after the answer row is measured.
                     pet.pop("petPose", None)
                     pet["deferPet"] = pet["showPet"] and (pet["petPages"] == "all" or self.pet_leaving)

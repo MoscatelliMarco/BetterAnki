@@ -39,8 +39,7 @@ function studyAssets() {
     const source = desktop(name + ".js");
     if (name === "pet-flight") return source
       .replace(
-        'const birdPanelSelector = "#preferences[open], #popup[open], #ba-finder[open], .dropmenu:not([hidden]), .xpPanel, .deckSummary";',
-        'const birdPanelSelector = "#preferences[open], #popup[open], #ba-finder[open], #ba-voice-demo:popover-open, .dropmenu:not([hidden]), .xpPanel, .deckSummary";'
+        "#ba-finder[open]", "#ba-finder[open], #ba-voice-demo:popover-open"
       );
     if (name === "pets") return source
       .replace(

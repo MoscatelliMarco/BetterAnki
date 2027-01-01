@@ -29,9 +29,9 @@ function petBounds(studying, preview, nativeBar) {
   const box = selector => document.querySelector(selector)?.getBoundingClientRect();
   // Keep the viewport and button edges from the same layout pass.
   const width = nativeBar?.width ?? box(".lookupPane")?.left ?? innerWidth;
-  const ceiling = preview
+  const ceiling = preview && preview.id !== "preferences"
     ? (preview.querySelector(":scope > .nav")?.getBoundingClientRect().bottom || 0)
-    : box("#swiss > .nav")?.bottom || 0;
+    : box("#swiss:not(.nativeStudy) > .nav")?.bottom || 0;
   let buttons = [];
   if (nativeBar) {
     for (let i=0; i<nativeBar.edges.length; i+=2) {
@@ -44,8 +44,10 @@ function petBounds(studying, preview, nativeBar) {
     buttons = [...document.querySelectorAll(selector)].map(el => el.getBoundingClientRect())
       .filter(rect => rect.width && rect.top < innerHeight && rect.top > ceiling);
   }
-  return {width, ceiling, floor:innerHeight, buttons, left:buttons[0]?.left,
-    right:buttons.at(-1)?.right, top:buttons[0]?.top};
+  const left = buttons.length ? Math.min(...buttons.map(r => r.left)) : undefined;
+  const right = buttons.length ? Math.max(...buttons.map(r => r.right)) : undefined;
+  const top = buttons.length ? Math.min(...buttons.map(r => r.top)) : undefined;
+  return {width, ceiling, floor:innerHeight, buttons, left, right, top};
 }
 
 function normalDelay(min, max, mean, std) {
@@ -211,8 +213,14 @@ function studyPet(studying, {startup = false, suspended = false} = {}) {
     previewState(forSettings = true) {
       // A review opened without a pet has no embedded button row yet.
       // Carry its sidebar boundary in case Settings enables the pet.
-      const bar = stage.studying && prefs.nativePet && stage.nativeBar?.width !== innerWidth
+      let bar = stage.studying && prefs.nativePet && stage.nativeBar?.width !== innerWidth
         ? {width:innerWidth,height:0,edges:[]} : stage.nativeBar;
+      // Settings runs in another document without the overview's footer.
+      // Preserve its platforms just like the reviewer's answer buttons.
+      if (forSettings && prefs.nativePet && !stage.studying && !bar) {
+        const {width,floor,top,buttons} = petBounds(false);
+        bar = {width,height:floor-(top ?? floor),edges:buttons.flatMap(b => [b.left,b.right])};
+      }
       const departures = [...pets.values()].filter(actor => actor.departing).map(actor => actor.pose(true));
       const returnIn = returnTimer !== null ? Math.max(0, returnAt - performance.now()) : 0;
       return {pose:active?.pose(forSettings), departures, ...(returnIn > 0 ? {returnIn} : {}), height:bar?.height, edges:bar?.edges, width:bar?.width};
@@ -355,9 +363,9 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
     frame = requestAnimationFrame(tick);
   }
 
-  function rest(delay = kind === "bird" ? between(2.8,5.5) : between(4.5,8.5)) {
+  function rest(delay = kind === "bird" ? between(2.8,5.5) : between(4.5,8.5), recenter = false) {
     y = support(x);
-    motion = {mode:"rest", until:now()+delay};
+    motion = {mode:"rest", until:now()+delay, ...(recenter ? {recenter:true} : {})};
   }
 
   function walk(target, leaving = false) {
@@ -517,7 +525,7 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
   }
 
   function special(time) {
-    if (preview || stunned > time) return false;
+    if ((preview && preview.id !== "preferences") || stunned > time) return false;
     if (time >= nextTrip) {
       const side = kind === "bird" ? pick([-1,1]) : sideOf(x);
       const safe = Math.min(x,bounds.width-x) <= groundRoom().inner && !overRow(x);
@@ -587,11 +595,16 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
       motion:{...motion}, width:bounds.width, floor:bounds.floor, last, distance, turn,
       visitWall, stunned, nextTrip, nextWash, size, resizing:resizing && {...resizing}
     };
+    const grounded = !["hop","fly","fall","bump","drag","away","wall","grip","coil"].includes(motion.mode);
+    const overButton = !forSettings && overRow(x) && Math.abs(y-bounds.top)<2;
+    const studyStart = !studying && Boolean(document.querySelector(".deckStudy [data-start]"));
+    const onButton = overButton && grounded && !studyStart;
     return {kind, fraction:x/bounds.width, height:bounds.floor-y, facing, flying,
       animation,
       flight:flying ? {target:motion.target/bounds.width, velocity:flightSpeed(), leaving:motion.leaving} : null,
       away:motion.mode === "away" ? Math.max(.1,motion.until-now()) : 0,
-      perched:!forSettings && !studying && overRow(x) && Math.abs(y-bounds.top)<2,
+      perched:overButton && studyStart,
+      ...(onButton ? {onButton:true, rowLeft:bounds.left/bounds.width, rowRight:bounds.right/bounds.width} : {}),
       ...(pageExit ? {pageExit:true} : {})};
   }
 
@@ -626,7 +639,14 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
     const elapsed = Math.max(0,time-state.last);
     if (elapsed > 0) advance(time,elapsed);
     last = time;
-    adjust(bounds);
+    // Preserve button support across pages whose footer height differs.
+    // Floor pets still collide against the new button row below.
+    const previous = saved.onButton && !queuedBump &&
+      Number.isFinite(saved.rowLeft) && Number.isFinite(saved.rowRight)
+      ? {...bounds, buttons:[{}], left:saved.rowLeft*bounds.width,
+          right:saved.rowRight*bounds.width, top:bounds.floor-saved.height}
+      : bounds;
+    adjust(previous);
     draw(time);
     layout();
   }
@@ -635,9 +655,11 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
     if (!host || !saved || saved.kind !== kind || !Number.isFinite(saved.fraction)) return;
     bounds = measure();
     facing = saved.facing === -1 ? -1 : 1;
-    // A settings dialog can open over a moving bird. Restore the live
-    // path first and let panelOpened steer around the new obstacle.
+    // Settings shares the live trajectory, including any turn in progress.
     if (saved.animation && !reduced.matches) return continueMotion(saved, fromEdit);
+    stunned = 0;
+    reaction = null;
+    queuedBump = false;
     x = onScreen(saved.fraction*bounds.width);
     visitWall = false;
     turn = 0;
@@ -1222,12 +1244,12 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
       return displace(1,false,true);
     }
     if (["coil","wall","grip"].includes(motion.mode) && b.width !== previous.width) return fall();
-    // A reveal or rating can change button height without striking the pet.
-    // Follow the surface while supported, otherwise let gravity take over.
-    if (previous.buttons.length && b.buttons.length && previous.width === b.width &&
+    // A reveal, rating or page change can alter button height without striking
+    // a pet already standing on the row. Ride up when taller, fall when shorter.
+    if (previous.buttons.length && b.buttons.length && !(b.width < previous.width && x+half > b.width) &&
         Math.abs(y-previous.top)<2 && x+half>previous.left && x-half<previous.right &&
         !["hop","fall","bump","wall","grip","coil"].includes(motion.mode)) {
-      if (!overRow(x)) return fall();
+      if (!overRow(x) || b.top > y+1) return fall();
       y = b.top;
     }
     if (motion.mode === "bump" && b.width === previous.width) return;
@@ -1276,7 +1298,13 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
         return;
       case "rest":
         if (reaction && time >= reaction.expires) reaction = null;
-        if (reaction && time >= stunned) {
+        if (time < stunned) return;
+        if (m.recenter && b.buttons.length && overRow(x) &&
+            !b.buttons.some(r => x >= r.left+half*.3 && x <= r.right-half*.3)) {
+          walk(buttonCenter(nearest(x)));
+          return;
+        }
+        if (reaction) {
           const {name, line, cue, duration} = reaction;
           reaction = null;
           reacted = time;
@@ -1383,9 +1411,11 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
               m.vx *= Math.exp(-10*h);
               m.vy = 0;
             } else {
-              if (overRow(x) && !b.buttons.some(r => x >= r.left+half*.3 && x <= r.right-half*.3))
-                walk(buttonCenter(nearest(x)));
-              else motion = {mode:"land", until:time+.16, touchdown:kind==="bird", start:time};
+              if (overRow(x) && !b.buttons.some(r => x >= r.left+half*.3 && x <= r.right-half*.3)) {
+                // Finish spinning before stepping from a gap to the nearest button.
+                if (time < stunned) rest(undefined, true);
+                else walk(buttonCenter(nearest(x)));
+              } else motion = {mode:"land", until:time+.16, touchdown:kind==="bird", start:time};
               return;
             }
           }
@@ -1431,7 +1461,8 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
     host.style.opacity = mode === "away" ? "0" : "1";
     const elapsed = time-(motion.start ?? time);
     const progress = motion.duration ? clamp(elapsed/motion.duration,0,1) : 0;
-    const stars = time < stunned && !reduced.matches && (mode !== "bump" || elapsed >= 0);
+    const stars = time < stunned && !reduced.matches &&
+      (mode !== "bump" || elapsed >= 0) && !["walk","run","fly"].includes(mode);
     const wave = Math.sin(elapsed*10);
     let pose = motion.name || mode, angle = 0, dx = 0;
     if (mode === "run") {
@@ -1475,9 +1506,9 @@ function createPet(stage,kind,initial,finished,deferEnter = false) {
         const recoil = Math.sin(Math.PI * progress**.72);
         angle = -facing*(kind === "bird" ? 48 : 65)*recoil;
       }
-    } else if (stars) {
+    } else if (stars && (mode === "rest" || mode === "land")) {
       pose = "stunned";
-      angle = 8*wave;
+      angle = 8*Math.sin((time-(stunned-1.44))*10);
     } else if (mode === "emerge") {
       angle = -facing*(8+5*wave)*Math.sin(Math.PI*progress);
     } else if (mode === "dig") {

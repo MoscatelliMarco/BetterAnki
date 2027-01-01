@@ -1,10 +1,11 @@
 // Embedded footer and companion scene for Overview and finished decks in all themes.
+let awaitingScene = suspended;
 window.baPet = studyPet(false, {suspended});
 window.baReviewSettings = next => {
   prefs = next;
   window.baPet.refresh();
 };
-window.baFinishedFooter = buttons => {
+window.baFinishedFooter = (buttons, scene) => {
   let footer = document.getElementById("ba-finished-actions");
   if (!footer) {
     footer = document.createElement("footer");
@@ -25,5 +26,8 @@ window.baFinishedFooter = buttons => {
     return action;
   }));
   document.documentElement.style.setProperty("--ba-footer-height", footer.offsetHeight + "px");
-  window.baPet?.layout();
+  if (scene || awaitingScene) {
+    awaitingScene = false;
+    window.baPet.resumeScene(scene || {});
+  } else window.baPet.layout();
 };

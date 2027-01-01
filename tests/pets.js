@@ -165,11 +165,17 @@ for (const [kind,roll,sign] of [["cat",.1,1],["dog",.5,-1]]) {
   review.suspend();
   const dialog = document.createElement("dialog");
   dialog.id = "preferences";
+  dialog.style.cssText = "width:80vw;height:90vh";
   document.body.append(dialog);
   dialog.showModal();
   const preview = studyPet(false,{suspended:true});
   preview.previewReview(dialog,scene,true);
+  // The browser queues toggle after showModal. Run it within this clock tick.
+  dialog.dispatchEvent(new ToggleEvent("toggle",{newState:"open"}));
   const opened = preview.pose();
+  check(opened.animation.motion.start===scene.pose.animation.motion.start &&
+    opened.animation.motion.target===scene.pose.animation.motion.target,
+    "Settings rerouted a flight through the dialog");
   check(opened.flying && opened.fraction===scene.pose.fraction && opened.height===scene.pose.height,
     "Opening Settings landed the bird mid-flight");
   step(80);
@@ -183,6 +189,179 @@ for (const [kind,roll,sign] of [["cat",.1,1],["dog",.5,-1]]) {
     "Closing Settings broke the flight");
   review.suspend();
   document.querySelectorAll("[data-ba-pet]").forEach(el => el.remove());
+}
+
+// The overview footer belongs to a different document from Settings.
+{
+  const footer = document.createElement("footer");
+  footer.id = "ba-native-deck-footer";
+  footer.innerHTML = '<button style="position:fixed;left:40%;width:20%;bottom:0;height:80px"></button>';
+  document.body.append(footer);
+  prefs.nativePet = true;
+  const overview = studyPet(false);
+  overview.restore({kind:"bird",fraction:.5,height:80});
+  const scene = overview.previewState();
+  overview.suspend();
+  footer.remove();
+  const dialog = document.createElement("dialog");
+  dialog.id = "preferences";
+  dialog.style.cssText = "width:80vw;height:90vh";
+  document.body.append(dialog);
+  dialog.showModal();
+  const preview = studyPet(false,{suspended:true});
+  preview.previewReview(dialog,scene,false);
+  dialog.dispatchEvent(new ToggleEvent("toggle",{newState:"open"}));
+  step(120);
+  const closing = preview.previewState();
+  check(closing.pose.animation.motion.mode==="rest" && closing.pose.height===80,
+    "Settings disturbed a bird perched on the overview footer");
+  preview.endPreview();
+  dialog.remove();
+  document.body.append(footer);
+  overview.resumeScene(closing);
+  step(160);
+  check(overview.pose().animation.motion.mode==="rest" && overview.pose().height===80 &&
+    !host().hasAttribute("data-stunned"),"Closing Settings knocked the bird off its perch");
+  overview.suspend();
+  footer.remove();
+  document.querySelectorAll("[data-ba-pet]").forEach(el => el.remove());
+  delete prefs.nativePet;
+}
+
+// Regression checks for stunned motion, wrapped footers, and button-to-button transitions.
+{
+  const savedPet = prefs.pet, savedSize = prefs.petSize, savedShow = prefs.showPet, savedPages = prefs.petPages;
+  let scene, footer;
+  try {
+    prefs.pet = "bird";
+    prefs.petSize = "small";
+    prefs.showPet = true;
+    prefs.petPages = "all";
+
+    // 1. Landing in a gap between footer buttons while stunned must wait before walking.
+    footer = document.createElement("footer");
+    footer.id = "ba-finished-actions";
+    footer.innerHTML =
+      '<button style="position:fixed;left:478px;width:72px;bottom:0;height:52px">Options</button>' +
+      '<button style="position:fixed;left:572px;width:113px;bottom:0;height:52px">Custom Study</button>' +
+      '<button style="position:fixed;left:707px;width:95px;bottom:0;height:52px">Description</button>';
+    document.body.append(footer);
+    scene = studyPet(false);
+    scene.restore({kind:"bird", fraction:561/innerWidth, height:80});
+    const falling = scene.pose();
+    falling.animation.motion = {mode:"fall", vx:0, vy:0, start:falling.animation.last};
+    falling.animation.stunned = falling.animation.last + 1.2;
+    scene.restore(falling);
+    for (let i=0;i<25;i++) {
+      step(25);
+      check(!(host().dataset.motion === "walk" && host().hasAttribute("data-stunned")),
+        "Stunned bird walked with spinning stars");
+    }
+    check(host().dataset.motion === "rest" && host().dataset.pose === "stunned" &&
+      host().hasAttribute("data-stunned"), "Bird should rest dizzy in gap until stun finishes");
+    for (let i=0;i<30 && host().hasAttribute("data-stunned");i++) step(40);
+    step(40);
+    check(!host().hasAttribute("data-stunned") && host().dataset.motion === "walk",
+      "Bird should walk smoothly to the nearest button once stun ends");
+    // 2. A short rest() while stunned must not start roaming with stars.
+    const restingStun = scene.pose();
+    restingStun.animation.motion = {mode:"rest", until:restingStun.animation.last + .2};
+    restingStun.animation.stunned = restingStun.animation.last + 1.0;
+    scene.restore(restingStun);
+    step(300);
+    check(host().dataset.motion === "rest" && host().hasAttribute("data-stunned"),
+      "Rest timer expiring during stun must not trigger roaming");
+    // 3. Restoring without animation clears stale stunned state.
+    scene.restore({kind:"bird", fraction:.15, height:0});
+    step(40);
+    check(!host().hasAttribute("data-stunned") && host().dataset.pose === "rest",
+      "Non-animated restore must clear stale stunned state");
+    scene.suspend();
+    host()?.remove();
+
+    // 4. Transitioning from a shorter review button onto a taller (e.g. wrapped) footer
+    //    must ride up smoothly without bumping, and wrapped buttons must bound the whole cluster.
+    const review = studyPet(true);
+    review.buttons(innerWidth, 47, [582, 698]);
+    review.restore({kind:"bird", fraction:640/innerWidth, height:47});
+    step(40);
+    const reviewScene = review.previewState(false);
+    check(reviewScene.pose.onButton === true && reviewScene.pose.perched === false,
+      "Grounded review pet should carry onButton without perched Study Now bump");
+    review.suspend();
+    host()?.remove();
+    footer.innerHTML =
+      '<button style="position:fixed;left:420px;width:90px;bottom:40px;height:36px">Options</button>' +
+      '<button style="position:fixed;left:530px;width:140px;bottom:40px;height:36px">Custom Study</button>' +
+      '<button style="position:fixed;left:490px;width:110px;bottom:0;height:36px">Description</button>';
+    const finished = studyPet(false, {suspended:true});
+    finished.resumeScene(reviewScene);
+    step(40);
+    check(host().dataset.motion !== "bump" && !host().hasAttribute("data-stunned") &&
+      Math.abs(finished.pose().height - 76) < 2,
+      "Pet standing on shorter review button should ride onto wrapped finished footer without stars");
+    finished.suspend();
+    host()?.remove();
+    // A floor pet under the wider top row of a wrapped footer must still bump.
+    const floorReview = studyPet(true);
+    floorReview.buttons(innerWidth, 47, [500, 580]);
+    floorReview.restore({kind:"bird", fraction:650/innerWidth, height:0});
+    step(40);
+    const floorScene = floorReview.previewState(false);
+    check(floorScene.pose.height === 0 && !floorScene.pose.onButton,
+      "Floor pet clear of narrow review buttons must stay on floor");
+    floorReview.suspend();
+    host()?.remove();
+    const wrappedHit = studyPet(false, {suspended:true});
+    wrappedHit.resumeScene(floorScene);
+    step(20);
+    check(host().dataset.motion === "bump",
+      "Wrapped footer bounds must cover the full width of the top row");
+    wrappedHit.suspend();
+    host()?.remove();
+
+    // 5. Perched on a native overview footer button outside Show Answer falls gently instead of bumping.
+    const ov = studyPet(false);
+    ov.restore({kind:"bird", fraction:500/innerWidth, height:76});
+    step(40);
+    const ovScene = ov.previewState(false);
+    check(ovScene.pose.perched === false && ovScene.pose.onButton === true,
+      "Footer button perch should not force Study Now bump");
+    ov.suspend();
+    host()?.remove();
+    const nextReview = studyPet(true, {suspended:true});
+    nextReview.buttons(innerWidth, 47, [582, 698]);
+    nextReview.resumeScene(ovScene);
+    step(40);
+    check(host().dataset.motion === "fall" && !host().hasAttribute("data-stunned"),
+      "Footer perch outside Show Answer should drop gently without stars");
+    nextReview.suspend();
+    host()?.remove();
+    footer.remove();
+
+    // 6. Perched on deckStudy [data-start] still sets perched=true so entering review bumps.
+    const studyBtn = document.createElement("div");
+    studyBtn.className = "deckStudy";
+    studyBtn.innerHTML = '<button data-start="auto" style="position:fixed;left:580px;width:120px;bottom:0;height:80px">Study Now</button>';
+    document.body.append(studyBtn);
+    const dash = studyPet(false);
+    dash.restore({kind:"bird", fraction:640/innerWidth, height:80});
+    step(40);
+    const dashScene = dash.previewState(false);
+    check(dashScene.pose.perched === true, "Study Now perch must remain marked perched");
+    dash.suspend();
+    studyBtn.remove();
+    host()?.remove();
+  } finally {
+    footer?.remove();
+    document.querySelector(".deckStudy")?.remove();
+    prefs.pet = savedPet;
+    prefs.petSize = savedSize;
+    prefs.showPet = savedShow;
+    prefs.petPages = savedPages;
+    scene?.suspend();
+    host()?.remove();
+  }
 }
 // Follow autonomous bird behaviour through a whole approach and return.
 {

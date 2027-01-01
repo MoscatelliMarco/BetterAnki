@@ -1191,6 +1191,129 @@ def check_native_finished(addon):
     print("Native finished checks passed")
 
 
+def check_deck_pet(addon):
+    design = os.getenv("BA_TEST_DECK_PET")
+    if design not in ("swiss", "still", "native"):
+        design = "swiss"
+    native = design == "native"
+    addon.conf.update(design=design, showPet=True, pet="bird", petPages="all", petSize="small", showDeckOverview=True)
+    addon.appearance()
+    addon.refresh()
+    pump(1100)
+    web = mw.web if native else view
+    pose = "window.baPet.pose()" if native else "window.BA.petPose()"
+    restore = "window.baPet.restore" if native else "window.BA.restorePet"
+    js(f"{restore}({{kind:'bird',fraction:.15,height:320,facing:1,flying:true}})", web)
+    flight = js(pose, web)["animation"]["motion"]
+    assert flight["mode"] == "fly"
+    if not native:
+        js("""window.petFrames = [];
+            const originalPet = document.querySelector('#ba-pet');
+            requestAnimationFrame(function sample() {
+                const pet = document.querySelector('#ba-pet');
+                window.petFrames.push(pet === originalPet && pet.checkVisibility({visibilityProperty:true, opacityProperty:true})
+                    && pet.dataset.motion === 'fly' && pet.getBoundingClientRect().width > 0);
+                if (window.petFrames.length < 120) requestAnimationFrame(sample);
+            });""", web)
+    click("tr.deck a.deck" if native else ".row .name", web, wait=650)
+    if not native:
+        frames = js("window.petFrames", web)
+        assert len(frames) > 2 and all(frames), frames
+    assert addon.cover is None
+    assert js("!!document.querySelector('#study')" if native else "!!document.querySelector('.deckStudy')", web)
+    current = js(pose, web)["animation"]["motion"]
+    assert current["mode"] == "fly" and current["start"] == flight["start"], (current, flight)
+    js(f"{restore}({{kind:'bird',fraction:.17}})", web)
+    resting = js(pose, web)
+    click("#study" if native else ".deckStudy [data-start]", web, wait=900)
+    assert mw.state == "review" and addon.cover is None
+    current = js("window.baPet.pose()", mw.web)
+    assert current["animation"]["motion"] == resting["animation"]["motion"], (current, resting)
+    assert abs(current["fraction"] - .17) < .001 and current["height"] == 0
+    print("Deck pet checks passed", design)
+
+
+def check_finish_pet(addon):
+    design = os.getenv("BA_TEST_FINISH_PET")
+    if design not in ("swiss", "still", "native"):
+        design = "swiss"
+    addon.conf.update(design=design, showPet=True, pet="bird", petPages="all", petSize="small", petSpeech=False)
+    addon.appearance()
+    pump(350)
+    for hit in (False, True):
+        did = mw.col.decks.id(f"Finish {hit}")
+        note = mw.col.new_note(mw.col.models.current())
+        note.fields[:2] = [f"Last card {hit}", "Done"]
+        mw.col.add_note(note, did)
+        addon.study(str(did), lambda: None)
+        pump(1300)
+        assert mw.state == "review"
+        review_click("#ansbut", wait=400)
+        # Model a narrow rating row so the new footer can reach the floor pet.
+        fraction = .4 if hit else .17
+        js(f"""window.baPet.buttons(innerWidth,80,[innerWidth/2-50,innerWidth/2+50]);
+            window.baPet.restore({{kind:'bird',fraction:{fraction}}})""", mw.web)
+        pump(80)
+        before = js("window.baPet.pose()", mw.web)
+        assert before["height"] == 0, before
+        review_click('[data-ease="4"]', wait=50)
+        for _ in range(100):
+            pump(40)
+            if mw.state == "overview" and addon.cover is None and js("!!document.querySelector('#ba-finished-actions button')", mw.web):
+                break
+        assert mw.state == "overview" and addon.cover is None
+        after = js("window.baPet.pose()", mw.web)
+        if hit:
+            assert after["animation"]["motion"]["mode"] == "bump", after
+            pump(170)
+            assert js("document.querySelector('#ba-pet').hasAttribute('data-stunned')", mw.web)
+        else:
+            assert abs(after["fraction"] - fraction) < .001 and after["height"] == 0, after
+            assert after["animation"]["motion"] == before["animation"]["motion"], after
+        mw.moveToState("deckBrowser")
+        pump(800)
+    # Finishing while perched on the rating row must never stun or walk while spinning.
+    did = mw.col.decks.id("Finish perched")
+    note = mw.col.new_note(mw.col.models.current())
+    note.fields[:2] = ["Last card perched", "Done"]
+    mw.col.add_note(note, did)
+    addon.study(str(did), lambda: None)
+    pump(1300)
+    review_click("#ansbut", wait=400)
+    js("window.baPet.restore({kind:'bird',fraction:.5,height:innerHeight - document.querySelector('#ba-review-bar').shadowRoot.querySelector('[data-ease]').getBoundingClientRect().top})", mw.web)
+    pump(80)
+    review_click('[data-ease="4"]', wait=50)
+    for _ in range(100):
+        pump(40)
+        if mw.state == "overview" and addon.cover is None and js("!!document.querySelector('#ba-finished-actions button')", mw.web):
+            break
+    assert mw.state == "overview" and addon.cover is None
+    for _ in range(12):
+        assert not js("document.querySelector('#ba-pet').hasAttribute('data-stunned')", mw.web)
+        pump(50)
+    # In-place /congrats reload while perched on Custom Study preserves pose and motion.
+    cs_pos = js("""(() => {
+        const b = document.querySelectorAll('#ba-finished-actions button')[1].getBoundingClientRect();
+        return {fraction: (b.left + b.right) / 2 / innerWidth, height: innerHeight - b.top};
+    })()""", mw.web)
+    js(f"window.baPet.restore({{kind:'bird',fraction:{cs_pos['fraction']},height:{cs_pos['height']}}})", mw.web)
+    pump(80)
+    resting = js("window.baPet.pose()", mw.web)
+    assert resting["animation"]["motion"]["mode"] == "rest", resting
+    mw.overview._show_finished_screen()
+    for _ in range(100):
+        pump(40)
+        if addon.cover is None and js("!!document.querySelector('#ba-finished-actions button')", mw.web):
+            break
+    assert addon.cover is None
+    reloaded = js("window.baPet.pose()", mw.web)
+    assert reloaded["animation"]["motion"] == resting["animation"]["motion"], (reloaded, resting)
+    assert abs(reloaded["fraction"] - cs_pos["fraction"]) < .001, (reloaded, cs_pos)
+    assert abs(reloaded["height"] - cs_pos["height"]) < 2, (reloaded, cs_pos)
+    assert not js("document.querySelector('#ba-pet').hasAttribute('data-stunned')", mw.web)
+    print("Finished pet checks passed")
+
+
 def check_finished_back(addon):
     from unittest.mock import patch
     from aqt.qt import Qt
@@ -1274,7 +1397,8 @@ def check_finished_back(addon):
             js("window.baPet.restore({kind:'cat',fraction:.78,height:0})", mw.web)
             pump(100)
             assert js("document.getElementById('ba-pet').getBoundingClientRect().bottom === innerHeight", mw.web)
-            assert js("window.baPet.previewState().edges === undefined", mw.web)
+            assert js("window.baPet.previewState(false).edges === undefined", mw.web)
+            assert js("window.baPet.previewState().edges.length === 6", mw.web)
             for width in (1280, 320):
                 mw.resize(width, 860)
                 pump(350)
@@ -2711,30 +2835,35 @@ def check_pets(addon):
     assert js(f"Math.abs({box}.bottom-innerHeight+80)<2", mw.web)
     assert js(f"{REVIEW_ROOT}.querySelector('#ansbut').getBoundingClientRect().top === {box}.bottom", mw.web)
     shot("bird-show-answer")
-    # The dialog covers the perch. Fly clear instead of instantly landing
-    # outside the dialog, and keep that flight when closing mid-climb.
-    click(".brand", mw.toolbarWeb, wait=350)
-    takeoff = js("window.BA.petPose().animation.motion")
-    assert takeoff["mode"] == "fly", takeoff
-    click("[data-close-settings]", wait=220)
-    continued = js("window.baPet.pose().animation.motion", mw.web)
-    assert continued["mode"] == "fly" and continued["start"] == takeoff["start"], continued
+    # Settings must leave the perch and the original rest deadline intact.
+    resting = js("window.baPet.pose().animation.motion", mw.web)
+    assert resting["mode"] == "rest"
+    for _ in range(2):
+        click(".brand", mw.toolbarWeb, wait=350)
+        assert js("window.BA.petPose().animation.motion") == resting
+        assert js(f"Math.abs({box}.bottom-innerHeight+80)<2 && !{pet}.hasAttribute('data-stunned')")
+        assert js("document.activeElement.id === 'preferences' && getComputedStyle(document.activeElement).outlineStyle === 'none'")
+        shot("bird-study-settings")
+        click("[data-close-settings]", wait=350)
+        assert js("window.baPet.pose().animation.motion", mw.web) == resting
+        assert js(f"Math.abs({box}.bottom-innerHeight+80)<2 && !{pet}.hasAttribute('data-stunned')", mw.web)
+    # Start a flight across the dialog and check both WebView transfers.
+    js("window.baPet.restore({kind:'bird',fraction:.35,height:310,facing:1,flying:true})", mw.web)
+    def flight_path(web):
+        # The Settings WebView also spans the toolbar. Compare heights above the floor.
+        pose = js("window.BA.petPose()" if web is view else "window.baPet.pose()", web)
+        animation = pose["animation"]
+        path = animation["motion"]
+        for key in ("feet", "cruise", "landing"):
+            path[key] = animation["floor"] - path[key]
+        return path
+
+    flight = flight_path(mw.web)
+    assert flight["mode"] == "fly"
     click(".brand", mw.toolbarWeb, wait=300)
-    assert js(mode) == "fly"
-    for _ in range(120):
-        if js(mode) == "rest":
-            break
-        pump(50)
-    assert js(mode) == "rest"
-    assert js("""(() => {
-        const dialog = document.querySelector('#preferences');
-        const menu = dialog.getBoundingClientRect();
-        const bird = document.querySelector('#ba-pet').getBoundingClientRect();
-        return document.activeElement === dialog && getComputedStyle(dialog).outlineStyle === 'none' &&
-            (bird.right <= menu.left || bird.left >= menu.right || bird.top >= menu.bottom || bird.bottom <= menu.top);
-    })()""")
-    shot("bird-study-settings")
-    click("[data-close-settings]", wait=350)
+    assert flight_path(view) == flight
+    click("[data-close-settings]", wait=250)
+    assert flight_path(mw.web) == flight
     review_click("#ansbut", wait=150)
     assert js(f"{box}.width > 0 && {box}.bottom > 0 && {box}.top < innerHeight", mw.web)
     print("Pet checks passed")
@@ -5778,6 +5907,10 @@ def check():
         return check_study_keys(addon)
     if os.getenv("BA_TEST_NATIVE_FINISHED"):
         return check_native_finished(addon)
+    if os.getenv("BA_TEST_DECK_PET"):
+        return check_deck_pet(addon)
+    if os.getenv("BA_TEST_FINISH_PET"):
+        return check_finish_pet(addon)
     if os.getenv("BA_TEST_FINISHED_BACK"):
         return check_finished_back(addon)
     if os.getenv("BA_TEST_MOTION"):
