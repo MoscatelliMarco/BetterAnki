@@ -419,8 +419,9 @@ function drawReview(reveal = false) {
       `<button type="button" class="webEditBtn" data-edit-card>${esc(t("Edit"))}</button>`);
   }
   if (prefs.showMoreButton) {
+    const moreOpen = !!$("#ba-more-menu")?.matches(":popover-open");
     controls.insertAdjacentHTML("beforeend",
-      `<button type="button" class="webMoreBtn" data-more-menu aria-haspopup="menu" aria-expanded="false">${esc(t("More options"))} ▾</button>`);
+      `<button type="button" class="webMoreBtn" data-more-menu aria-haspopup="menu" aria-expanded="${moreOpen}">${esc(t(moreOpen ? "Fewer options" : "More options"))} ${moreOpen ? "▴" : "▾"}</button>`);
   }
   companion.review(true);
 }

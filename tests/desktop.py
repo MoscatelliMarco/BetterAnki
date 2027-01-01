@@ -4210,27 +4210,57 @@ def check_native_theme(addon):
     pump(80)
     assert js("!document.getElementById('sync')?.matches('.normal-sync, .full-sync') && !document.getElementById('sync-spinner')?.classList.contains('spin')", mw.toolbarWeb)
     # Check native More menu opens above-left of the More button with rounded style & updated shortcuts.
+    from PyQt6.QtGui import QKeyEvent, QMouseEvent
+    from PyQt6.QtCore import QPointF
+    more_btn_state = lambda: js(f"""(() => {{
+        const b = {REVIEW_ROOT}.querySelector('[data-command=more]');
+        return b ? [b.textContent.trim(), b.getAttribute('aria-expanded')] : null;
+    }})()""", mw.web)
     addon.open_more_menu()
     pump(250)
     more_popup = next((w for w in app.topLevelWidgets() if isinstance(w, QMenu) and w.isVisible() and w.property("betterAnkiReviewMenu")), None)
     assert more_popup is not None
     assert "border-radius: 8px" in more_popup.styleSheet()
+    state_open = more_btn_state()
+    assert state_open and state_open[0].startswith("Fewer options") and state_open[1] == "true", state_open
     more_rect = more_popup.property("betterAnkiMoreRect")
     if more_rect is not None:
         assert more_popup.geometry().bottom() <= more_rect.top(), (more_popup.geometry(), more_rect)
         assert more_popup.geometry().right() <= more_rect.right() + 2, (more_popup.geometry(), more_rect)
-    more_popup.close()
-    pump(80)
+    # Pressing M again while the menu is open toggles it closed and restores the button label.
+    app.sendEvent(more_popup, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_M, Qt.KeyboardModifier.NoModifier, "m"))
+    pump(150)
+    assert not more_popup.isVisible() and addon.active_more_menu() is None
+    state_closed = more_btn_state()
+    assert state_closed and state_closed[0].startswith("More options") and state_closed[1] == "false", state_closed
+    # Clicking the Fewer options button closes the menu without replaying the click to reopen it.
+    addon.open_more_menu()
+    pump(250)
+    more_popup_click = addon.active_more_menu()
+    assert more_popup_click is not None
+    click_rect = more_popup_click.property("betterAnkiMoreRect")
+    if click_rect is not None:
+        global_pt = QPointF(click_rect.center())
+        local_pt = QPointF(more_popup_click.mapFromGlobal(click_rect.center()))
+        press = QMouseEvent(QEvent.Type.MouseButtonPress, local_pt, global_pt, Qt.MouseButton.LeftButton,
+                            Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+        assert addon.eventFilter(more_popup_click, press) and press.isAccepted()
+    else:
+        addon.close_more_menu()
+    pump(150)
+    assert addon.active_more_menu() is None
+    state_after_click = more_btn_state()
+    assert state_after_click and state_after_click[0].startswith("More options") and state_after_click[1] == "false", state_after_click
     # Check native lookup menu gets rounded style.
     lmenu = QMenu()
     addon.lookup_menu(mw.web, lmenu)
     assert "border-radius: 8px" in lmenu.styleSheet()
     lmenu.deleteLater()
     # Check review shortcut remapping, suppression, and Edit routing.
-    from PyQt6.QtGui import QKeyEvent
     from unittest.mock import patch
     saved_keys = mw.pm.profile.setdefault("betterankiKeys", {})
     saved_keys["edit"] = ["Ctrl+E"]
+    saved_keys["more"] = ["Ctrl+Shift+O"]
     saved_keys["buryCard"] = ["Ctrl+Shift+B"]
     mw.pm.save()
     ev_old = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_E, Qt.KeyboardModifier.NoModifier, "e")
@@ -4246,8 +4276,15 @@ def check_native_theme(addon):
     assert more_popup2 is not None
     bury_act = next(a for a in more_popup2.actions() if a.text().replace("&", "") == "Bury Card")
     assert bury_act.shortcut().toString() == "Ctrl+Shift+B", bury_act.shortcut().toString()
-    more_popup2.close()
+    # Old M shortcut no longer closes when remapped; new shortcut closes it.
+    app.sendEvent(more_popup2, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_M, Qt.KeyboardModifier.NoModifier, "m"))
+    pump(80)
+    assert more_popup2.isVisible()
+    app.sendEvent(more_popup2, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_O, Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier, ""))
+    pump(120)
+    assert not more_popup2.isVisible() and addon.active_more_menu() is None
     saved_keys.pop("edit", None)
+    saved_keys.pop("more", None)
     saved_keys.pop("buryCard", None)
     mw.pm.save()
     js(f"{REVIEW_ROOT}.querySelector('#ansbut').click()", mw.web)

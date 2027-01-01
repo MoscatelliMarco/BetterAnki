@@ -3,7 +3,7 @@ const middle = document.getElementById("middle");
 const counts = document.createElement("div");
 counts.id = "ba-counts";
 document.body.dataset.remaining = prefs.showRemaining;
-let totals = [], current = -1, overlay = false;
+let totals = [], current = -1, overlay = false, moreOpen = false;
 window.baCounts = (numbers, active) => {
   totals = numbers;
   current = active;
@@ -41,13 +41,24 @@ window.baSideButtons = (edit, more) => {
   prefs.showMoreButton = more;
   document.querySelectorAll("#innertable .stat button").forEach((button, i) => {
     if (button.firstChild?.nodeType === Node.TEXT_NODE) {
-      const arrow = button.firstChild.nodeValue.match(/[▼▾]/)?.[0];
-      button.firstChild.nodeValue = t(i ? "More options" : "Edit") + (arrow ? " " + arrow : "");
+      const arrow = button.firstChild.nodeValue.match(/[▼▾▲▴]/)?.[0];
+      const glyph = i && arrow
+        ? (moreOpen ? ({ "▼": "▲", "▾": "▴" }[arrow] || arrow) : ({ "▲": "▼", "▴": "▾" }[arrow] || arrow))
+        : arrow;
+      button.firstChild.nodeValue = t(i ? (moreOpen ? "Fewer options" : "More options") : "Edit") + (glyph ? " " + glyph : "");
+    }
+    if (i) {
+      button.setAttribute("aria-haspopup", "menu");
+      button.setAttribute("aria-expanded", String(moreOpen));
     }
     button.hidden = !(i ? more : edit);
     button.removeAttribute("title");
   });
   publishControls();
+};
+window.baMoreOpen = open => {
+  moreOpen = !!open;
+  window.baSideButtons(prefs.showEditButton, prefs.showMoreButton);
 };
 window.baReviewKeys = next => {
   prefs.keys = next;
@@ -100,8 +111,11 @@ function publishControls() {
       interval: button.querySelector(".nobold")?.textContent
     }));
   if (!actions.length) return;
-  const sides = [...document.querySelectorAll("#innertable .stat button")].map(button =>
-    ({label:button.textContent.trim(), hidden:button.hidden}));
+  const sides = [...document.querySelectorAll("#innertable .stat button")].map((button, i) => ({
+    label: button.textContent.trim(),
+    hidden: button.hidden,
+    ...(i ? {expanded: String(moreOpen)} : {})
+  }));
   pycmd("better-controls:" + JSON.stringify({
     actions, sides, totals, current, remaining:document.body.dataset.remaining
   }));

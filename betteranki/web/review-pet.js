@@ -20,7 +20,7 @@ panel.className = "ba-bottom";
 panel.innerHTML = `<div id="outer"><div id="innertable">
   <div class="stat"><button data-command="edit"></button></div>
   <div id="middle"></div>
-  <div class="stat"><button data-command="more"></button></div>
+  <div class="stat"><button data-command="more" aria-haspopup="menu" aria-expanded="false"></button></div>
 </div><div id="ba-counts"></div></div>`;
 const middle = root.getElementById("middle");
 let barTarget = null, barRevision = 0;
@@ -70,6 +70,7 @@ window.baReviewControls = ({actions,sides,totals,current,remaining}, target, rea
     button.textContent = sides[i]?.label || "";
     button.removeAttribute("title");
     button.hidden = sides[i]?.hidden ?? true;
+    if (sides[i]?.expanded != null) button.setAttribute("aria-expanded", sides[i].expanded);
   }
   drawCounts(root.getElementById("ba-counts"), totals, current);
   // Timer ticks must preserve hover, focus and a mouse press in progress.

@@ -9,7 +9,7 @@ const keyActions = {
 };
 const reviewCardActions = {
   edit: ["Edit card"],
-  more: ["More options"],
+  more: ["Toggle more options"],
   flag1: ["Red flag"],
   flag2: ["Orange flag"],
   flag3: ["Green flag"],

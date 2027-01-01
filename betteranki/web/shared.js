@@ -62,6 +62,8 @@ const italian = {
   "Delete a deck, its subdecks and their cards using Anki's deck removal.": "Elimina un mazzo, i sottomazzi e le relative carte con la funzione di eliminazione di Anki.",
   "Update selected limits or global switches. Preset changes affect every deck using that preset.": "Modifica i limiti selezionati o le opzioni globali. Le modifiche al profilo di opzioni si applicano a tutti i mazzi che lo usano.",
   "More options": "Altro",
+  "Fewer options": "Meno",
+  "Toggle more options": "Mostra o nascondi altre opzioni",
   "Voice control": "Controllo vocale",
   "Voice settings": "Impostazioni vocali",
   "Use your voice to study and control Anki.": "Usa la voce per studiare e controllare Anki.",

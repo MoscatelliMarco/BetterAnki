@@ -143,6 +143,15 @@ def normalize_key(key):
     if key.startswith("Shift+") and len(key) == 7 and not key[-1].isalnum():
         return key[-1]
     return key
+
+
+def event_key(event):
+    # Qt maps Command to Control on macOS, matching portable sequences on Windows.
+    key = QKeySequence(event.keyCombination()).toString()
+    key = key.replace("Num+", "").replace("Return", "Enter").replace("PgDown", "PageDown").replace("PgUp", "PageUp")
+    if key in ("Backtab", "Shift+Backtab"):
+        key = "Shift+Tab"
+    return normalize_key(key)
 DEFAULTS = {
     **lookup.OPTIONS,
     "uiSize": ("default", "xs", "s", "l", "xl"),
@@ -421,6 +430,9 @@ class BetterAnki(QObject):
         self.pending_native_overview = None
         self.pending_deck_menu_rect = None
         self.pending_more_rect = None
+        self.more_menu = None
+        self.more_menu_open = False
+        self.more_request = 0
         self._native_deck_seen = False
         self._overview_preloaded = False
         self._syncing_theme = False
@@ -938,10 +950,52 @@ class BetterAnki(QObject):
         self.pending_more_rect = None
         if rect is not None:
             menu.setProperty("betterAnkiMoreRect", rect)
+        self.more_menu = menu
+        menu.aboutToHide.connect(self._more_menu_hidden)
+
+    def active_more_menu(self):
+        from PyQt6 import sip
+        menu = self.more_menu
+        if menu is None or sip.isdeleted(menu):
+            self.more_menu = None
+            return None
+        return menu if menu.isVisible() else None
+
+    def set_more_menu_open(self, opened):
+        opened = bool(opened)
+        if self.more_menu_open == opened:
+            return
+        self.more_menu_open = opened
+        if self.open:
+            mw.bottomWeb.eval(f"window.baMoreOpen?.({js(opened)})")
+
+    def _more_menu_hidden(self):
+        menu = self.sender()
+        if menu is not None and self.more_menu is not None and menu is not self.more_menu:
+            return
+        self.more_menu = None
+        self.set_more_menu_open(False)
+
+    def close_more_menu(self):
+        from PyQt6 import sip
+        self.more_request += 1
+        menu = self.more_menu
+        self.more_menu = None
+        if menu is not None and not sip.isdeleted(menu):
+            for child in menu.findChildren(QMenu):
+                if child.isVisible():
+                    child.close()
+            menu.close()
+        self.set_more_menu_open(False)
 
     def open_more_menu(self, rect=None):
         if not self.open or mw.state != "review":
             return
+        if self.active_more_menu():
+            self.close_more_menu()
+            return
+        self.more_request += 1
+        request = self.more_request
         if rect is not None:
             self.pending_more_rect = rect
             mw.reviewer.showContextMenu()
@@ -955,7 +1009,8 @@ class BetterAnki(QObject):
         token = self.transition
 
         def ready(box):
-            if not self.open or mw.state != "review" or token != self.transition:
+            if (not self.open or mw.state != "review" or token != self.transition
+                    or request != self.more_request or self.active_more_menu()):
                 return
             if isinstance(box, list) and len(box) == 4:
                 zoom = web.zoomFactor()
@@ -1204,12 +1259,7 @@ class BetterAnki(QObject):
         if (leaving or loading) and event.key() in (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter):
             event.accept()
             return True
-        # Qt maps Command to Control on macOS, matching portable sequences on Windows.
-        key = QKeySequence(event.keyCombination()).toString()
-        key = key.replace("Num+", "").replace("Return", "Enter").replace("PgDown", "PageDown").replace("PgUp", "PageUp")
-        if key in ("Backtab", "Shift+Backtab"):
-            key = "Shift+Tab"
-        key = normalize_key(key)
+        key = event_key(event)
         bindings = self.bindings()
         if (not self.recording and not self.finding and not self.dashboard_finder
                 and (self.settings_open or self.pending_page == "Settings")
@@ -1640,6 +1690,28 @@ class BetterAnki(QObject):
             if obj is browser or browser.isAncestorOf(obj):
                 return lookup.browser_edit(browser, event)
             return False
+        active_menu = self.active_more_menu() if self.open else None
+        if active_menu and isinstance(obj, QWidget) and not mw.app.activeModalWidget():
+            popup_target = obj is active_menu or active_menu.isAncestorOf(obj)
+            if event.type() in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress) and (
+                popup_target or obj.window() is mw
+            ):
+                if event_key(event) in self.bindings()["more"]:
+                    event.accept()
+                    if event.type() == QEvent.Type.KeyPress and not event.isAutoRepeat():
+                        self.close_more_menu()
+                    return True
+            if popup_target and event.type() == QEvent.Type.MouseButtonPress:
+                rect = active_menu.property("betterAnkiMoreRect")
+                pos = event.globalPosition().toPoint()
+                in_menu = any(
+                    m.isVisible() and m.geometry().contains(pos)
+                    for m in (active_menu, *active_menu.findChildren(QMenu))
+                )
+                if rect is not None and not in_menu and rect.contains(pos):
+                    event.accept()
+                    self.close_more_menu()
+                    return True
         if (event.type() in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress)
                 and self.open and isinstance(obj, QWidget) and obj.window() is mw
                 and not mw.app.activeModalWidget() and not mw.app.activePopupWidget()):
@@ -1657,6 +1729,7 @@ class BetterAnki(QObject):
             if isinstance(obj, QMenu) and obj.property("betterAnkiMenu"):
                 if obj.property("betterAnkiReviewMenu"):
                     anchor, bounds = self.position_more_menu(obj)
+                    self.set_more_menu_open(True)
                 else:
                     anchor = obj.property("betterAnkiAnchor") or QCursor.pos()
                     bounds = self.position_deck_menu(obj, anchor) if obj.property("betterAnkiDeckMenu") else None
@@ -2091,6 +2164,7 @@ class BetterAnki(QObject):
             self.voice.shutdown()
             self.voice = None
         self.set_finding(False)
+        self.close_more_menu()
         self.close_lookup()
         self.mcp.stop()
         self.stats_views.clear()
@@ -2350,6 +2424,8 @@ class BetterAnki(QObject):
     def before_state(self, new, old):
         if not self.open:
             return
+        if old == "review" and new != "review":
+            self.close_more_menu()
         self.drop_bar_cover()
         # Capture before Anki replaces the document. The destination can be
         # built before this callback runs, and /congrats advances the token

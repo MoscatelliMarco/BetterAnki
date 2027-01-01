@@ -62,8 +62,9 @@ for (const lang of languages) {
   assert.equal(run('voiceProgressText("Model · 37%")'), label("Model") + " · 37%");
   assert.equal(run('voiceNotice("Add an API key for OpenAI.")'), label("Add an API key for {name}.").replace("{name}", "OpenAI"));
   const settings = run('category = "Shortcuts"; settings()');
-  for (const k of ["Card actions", "Red flag", "Allow web searches", "Ask an LLM", "Selected text", "Find a deck or tag"])
+  for (const k of ["Card actions", "Toggle more options", "Red flag", "Allow web searches", "Ask an LLM", "Selected text", "Find a deck or tag"])
     assert.ok(settings.includes(label(k)), lang + " " + k);
+  assert.ok(label("Fewer options"));
   assert.ok(settings.includes('data-info="' + label("Shows the Edit button in the bottom-left corner of the study page.") + '"'));
   assert.ok(settings.includes(unit(15, "minute")));
   for (const [tab, key] of Object.entries({Models:"Speech language", Behavior:"Close when idle", Tools:"Tools", History:"No conversations yet"})) {

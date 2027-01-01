@@ -17,12 +17,19 @@ function isMarked(card) {
   return (card?.tags || "").split(/\s+/).some(tag => tag.toLowerCase() === "marked");
 }
 
+function setMoreButtonState(open) {
+  const button = $(".webMoreBtn");
+  if (!button) return;
+  button.setAttribute("aria-expanded", String(open));
+  button.textContent = `${t(open ? "Fewer options" : "More options")} ${open ? "▴" : "▾"}`;
+}
+
 function closeMoreMenu() {
   const menu = $("#ba-more-menu");
   if (!menu) return;
   if (menu.matches(":popover-open")) menu.hidePopover();
   menu.remove();
-  $(".webMoreBtn")?.setAttribute("aria-expanded", "false");
+  setMoreButtonState(false);
 }
 
 function shortcutHint(action) {
@@ -98,7 +105,7 @@ function openMoreMenu(anchor) {
   const left = box.right - widthPx;
   const above = box.top >= menu.offsetHeight * zoom + 16 || box.top > innerHeight - box.bottom;
   placePopup(menu, box, left, above, 8);
-  $(".webMoreBtn")?.setAttribute("aria-expanded", "true");
+  setMoreButtonState(true);
   menu.querySelector("[data-review-action]:enabled, [data-review-flag]")?.focus({ preventScroll: true });
 }
 
