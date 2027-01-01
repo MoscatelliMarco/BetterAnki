@@ -3,6 +3,7 @@
 import json
 import math
 import re
+from time import monotonic
 
 from PyQt6.QtCore import QByteArray, QEasingCurve, QPoint, QPropertyAnimation, QRect, QRectF, QSize, Qt, QTimer
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPainterPath, QPen, QPixmap
@@ -95,7 +96,7 @@ def icon_label(kind, color, size=14):
 
 
 class MicWave(QWidget):
-    """Scroll recent microphone peaks and stop repainting once silent."""
+    """Animate a center-weighted wave from the current microphone power."""
 
     def __init__(self, panel):
         super().__init__()
@@ -103,27 +104,31 @@ class MicWave(QWidget):
         self.setFixedSize(74, 20)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.timer = QTimer(self)
-        self.timer.setInterval(45)
+        self.timer.setInterval(16)
         self.timer.timeout.connect(self.advance)
         self.clear()
 
     def clear(self):
         self.timer.stop()
-        self.peak = 0
-        self.bars = [0] * 15
+        self.power = self.target = self.last_input = 0.0
         self.update()
 
-    def feed(self, level):
+    def feed(self, rms):
         if not self.isVisible() or self.panel.reduced_motion():
             return
-        self.peak = max(self.peak, min(1, math.sqrt(level / 4200)))
+        # Map 16-bit PCM from -60 to 0 dBFS onto VoiceInk's meter range.
+        db = 20 * math.log10(max(1, rms) / 32768)
+        self.target = max(0, min(1, 1 + db / 60))
+        self.last_input = monotonic()
         if not self.timer.isActive():
             self.timer.start()
 
     def advance(self):
-        self.bars = self.bars[1:] + [self.peak]
-        self.peak = 0
-        if not any(self.bars) or self.panel.reduced_motion():
+        # Only voiced frames reach the meter. Allow for batched audio callbacks.
+        if monotonic() - self.last_input > 0.06:
+            self.target = 0
+        self.power = 0.6 * self.power + 0.4 * self.target
+        if self.power < 0.001 or self.panel.reduced_motion():
             self.clear()
         else:
             self.update()
@@ -138,9 +143,19 @@ class MicWave(QWidget):
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(self.panel.palette_tokens["accent"]))
         painter.scale(self.panel.scale, self.panel.scale)
-        for index, value in enumerate(self.bars[-((round(self.width() / self.panel.scale) + 1) // 5):]):
-            height = 4 + 15 * value
-            painter.drawRoundedRect(QRectF(0.5 + index * 5, (20 - height) / 2, 3, height), 1.5, 1.5)
+        width = self.width() / self.panel.scale
+        count = 15 if width > 50 else 8
+        bar_width = 2.5
+        pitch = bar_width + 2
+        left = (width - (count - 1) * pitch - bar_width) / 2
+        phase = monotonic() * 8
+        amplitude = self.power ** 0.7
+        for index in range(count):
+            wave = (1 + math.sin(phase + index * 0.4)) / 2
+            weight = 1 - 0.4 * abs(index - count / 2) / (count // 2)
+            height = 4 + 15 * amplitude * wave * weight
+            rect = QRectF(left + index * pitch, (20 - height) / 2, bar_width, height)
+            painter.drawRoundedRect(rect, bar_width / 2, bar_width / 2)
         painter.end()
 
 

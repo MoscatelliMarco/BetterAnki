@@ -7,6 +7,7 @@ import sys
 import types
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 
 @unittest.skipUnless(importlib.util.find_spec("PyQt6"), "requires PyQt6")
@@ -35,18 +36,21 @@ class VoicePanelTests(unittest.TestCase):
         self.panel.update_text("Listening")
         self.app.processEvents()
 
-    def test_wave_tracks_peaks_without_resizing(self):
+    def test_wave_animates_at_constant_power_without_resizing(self):
         wave = self.panel.wave
         before = self.panel.geometry()
         idle = wave.grab().toImage()
-        wave.feed(4200)
-        wave.feed(350)
-        self.assertTrue(wave.timer.isActive())
-        wave.advance()
-        self.assertEqual(wave.bars[-1], 1)
-        self.assertNotEqual(wave.grab().toImage(), idle)
-        for _ in range(15):
+        with patch.object(self.ui, "monotonic", return_value=1.0) as clock:
+            wave.feed(3276.8)  # -20 dBFS
+            self.assertTrue(wave.timer.isActive())
             wave.advance()
+            self.assertAlmostEqual(wave.power, 0.4 * 2 / 3)
+            active = wave.grab().toImage()
+            self.assertNotEqual(active, idle)
+            clock.return_value += 0.2
+            self.assertNotEqual(wave.grab().toImage(), active)
+            for _ in range(15):
+                wave.advance()
         self.assertFalse(wave.timer.isActive())
         self.assertEqual(wave.grab().toImage(), idle)
         self.assertEqual(self.panel.geometry(), before)

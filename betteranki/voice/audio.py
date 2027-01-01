@@ -3,6 +3,7 @@
 from array import array
 from collections import deque
 import io
+import math
 import re
 import wave
 
@@ -210,7 +211,9 @@ class Audio:
             if self.loud or voiced:
                 self.playback = True
         elif voiced and self.owner.active and not self.playback:
-            self.owner.panel.wave.feed(level)
+            meter_samples = filtered if self.noise is not None else samples
+            rms = math.sqrt(sum(x * x for x in meter_samples) / len(meter_samples))
+            self.owner.panel.wave.feed(rms)
 
         if not self.loud:
             if not voiced:
