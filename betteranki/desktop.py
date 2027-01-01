@@ -443,6 +443,32 @@ class BetterAnki(QObject):
             mw.bottomWeb, "typeof showQuestion === 'function' && document.getElementById('middle')?.childElementCount === 0"
         )
         show_finished = mw.overview._show_finished_screen
+        overview_refresh = mw.overview.refresh
+        overview_render_page = mw.overview._renderPage
+        overview_render_bottom = mw.overview._renderBottom
+
+        def refresh_overview():
+            # Selecting a deck emits study_queues before study() enters review.
+            # Skipping refresh keeps a stale counts query from overwriting the card.
+            if self.open and (mw.state != "overview" or self.selecting_deck):
+                if self.selecting_deck:
+                    mw.overview._refresh_needed = True
+                return
+            overview_refresh()
+
+        def render_overview_page():
+            if self.open and (mw.state != "overview" or self.selecting_deck):
+                if self.selecting_deck:
+                    mw.overview._refresh_needed = True
+                return
+            overview_render_page()
+
+        def render_overview_bottom():
+            if self.open and (mw.state != "overview" or self.selecting_deck):
+                if self.selecting_deck:
+                    mw.overview._refresh_needed = True
+                return
+            overview_render_bottom()
 
         def show_styled_finished():
             previous = mw.web.url()
@@ -514,6 +540,9 @@ class BetterAnki(QObject):
                 # entirely. Anki has already queued its new-document callbacks.
                 mw.web.reload()
 
+        mw.overview.refresh = refresh_overview
+        mw.overview._renderPage = render_overview_page
+        mw.overview._renderBottom = render_overview_bottom
         mw.overview._show_finished_screen = show_styled_finished
         self.transition = 0
         self.pending_study = set()
@@ -653,6 +682,8 @@ class BetterAnki(QObject):
         def done(result):
             self.selecting_deck = False
             if not self.open or not self.is_native() or token != self.transition:
+                if self.open and mw.state == "overview":
+                    mw.overview.refresh_if_needed()
                 return
             # CollectionOp broadcasts operation_did_execute after success.
             # Let it finish on DeckBrowser so Overview renders only once.
@@ -660,11 +691,15 @@ class BetterAnki(QObject):
                 if self.open and self.is_native() and token == self.transition:
                     self.pending_native_overview = result.overview
                     mw.moveToState("overview")
+                elif self.open and mw.state == "overview":
+                    mw.overview.refresh_if_needed()
 
             QTimer.singleShot(0, open_overview)
 
         def fail(_exc):
             self.selecting_deck = False
+            if self.open and mw.state == "overview":
+                mw.overview.refresh_if_needed()
 
         CollectionOp(parent=mw, op=select_and_load).success(done).failure(fail).run_in_background(
             initiator=mw.deckBrowser
@@ -2916,6 +2951,8 @@ class BetterAnki(QObject):
         def start(available):
             self.selecting_deck = False
             if not self.open or token != self.transition or not valid():
+                if self.open and mw.state == "overview":
+                    mw.overview.refresh_if_needed()
                 return reply()
             mw.pm.profile["betterankiRecent"] = db.remember(
                 mw.pm.profile.get("betterankiRecent", []), did
@@ -2923,6 +2960,8 @@ class BetterAnki(QObject):
             mw.pm.save()
             def enter():
                 if not self.open or token != self.transition or not valid():
+                    if self.open and mw.state == "overview":
+                        mw.overview.refresh_if_needed()
                     return reply()
                 if available:
                     mw.col.startTimebox()
@@ -2934,6 +2973,8 @@ class BetterAnki(QObject):
                     and (self.is_native() or mw.state == "overview")):
                 def captured(scene):
                     if not self.open or token != self.transition or not valid():
+                        if self.open and mw.state == "overview":
+                            mw.overview.refresh_if_needed()
                         return reply()
                     self.pet_exit_scene = self.exit_scene(scene)
                     enter()
@@ -2943,6 +2984,8 @@ class BetterAnki(QObject):
 
         def fail(exc):
             self.selecting_deck = False
+            if self.open and mw.state == "overview":
+                mw.overview.refresh_if_needed()
             reply(error=str(exc))
 
         def select_and_check(col):

@@ -142,7 +142,27 @@ body.ba-native-deckbrowser table:has(tr.deck, tr.top-level-drag-row) {
 }
 body.ba-native-deckbrowser table:has(tr.deck, tr.top-level-drag-row) .decktd {
   width: 100%;
+  min-width: 0;
   max-width: none;
+  white-space: normal;
+}
+body.ba-native-deckbrowser .decktd a.deck {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+  body.ba-native-deckbrowser {
+    --ba-native-width: 100%;
+  }
+  body.ba-native-deckbrowser table:has(tr.deck) {
+    padding-inline: 5px;
+  }
+  body.ba-native-deckbrowser table:has(tr.deck) :is(td, th) {
+    padding-inline: 4px;
+    min-width: 0;
+  }
 }
 body.ba-native-deckbrowser table:has(tr.deck, tr.top-level-drag-row) td.count,
 body.ba-native-deckbrowser table:has(tr.deck, tr.top-level-drag-row) td.optscol {

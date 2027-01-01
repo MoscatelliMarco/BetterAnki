@@ -4041,6 +4041,25 @@ def check_native_theme(addon):
     check_native_footer("#ba-native-deck-footer")
     shot("native-decks")
 
+    original_size = mw.size()
+    try:
+        for width in (400, 500, 601):
+            mw.resize(width, 380)
+            pump(350)
+            assert js("""(() => {
+                const table = document.querySelector('table:has(tr.deck)');
+                const top = document.querySelector('#ba-native-top-slot .ba-native-card');
+                return document.documentElement.scrollWidth <= innerWidth &&
+                    Math.abs(table.offsetWidth - top.offsetWidth) <= 2 &&
+                    [...table.querySelectorAll('tr.deck')].every(row => {
+                        const gear = row.querySelector('td.opts');
+                        return gear && gear.getBoundingClientRect().right <= document.documentElement.clientWidth;
+                    });
+            })()""", mw.web), width
+    finally:
+        mw.resize(original_size)
+        pump(350)
+
     # XP breakdown & Daily challenges dialogs + Fun fact refresh on native DeckBrowser.
     click(".ba-native-xp-btn[data-xp]", mw.web, wait=250)
     assert js("!!document.querySelector('dialog#popup[open] .xpBreakdown')", mw.web)
@@ -5839,6 +5858,7 @@ def check():
         voice.store.profile("controller")["model"] = "test"
         voice.store.profile("speech")["model"] = "base"
         did = mw.col.decks.id("Knowledge Base::SWE")
+        empty = mw.col.decks.id("Zzz Empty Voice Deck")
         with patch.object(voice.runtime, "available", return_value=True), patch.object(voice.audio, "start"):
             for design in ("swiss", "still", "native"):
                 addon.conf.update(design=design, showDeckOverview=True)
@@ -5872,6 +5892,46 @@ def check():
                     pump(1200)
                     controller.assert_not_called()
                     assert mw.state == "review" and mw.col.decks.get_current_id() == target
+                    # Switching from a finished/overview page must not let a stale
+                    # overview refresh overwrite the study page with Study Now.
+                    voice.execute("decks", {"query": "Zzz Empty Voice Deck"}, "Open Zzz Empty Voice Deck")
+                    voice.command("Yes.")
+                    pump(900)
+                    assert mw.state == "overview" and mw.col.decks.get_current_id() == empty
+                    mw.overview._refresh_needed = False
+                    addon.selecting_deck = True
+                    try:
+                        mw.overview.refresh()
+                        assert mw.overview._refresh_needed is True
+                    finally:
+                        addon.selecting_deck = False
+                    mw.overview.refresh()
+                    voice.execute("decks", {"query": "software engineering"}, "Open the software engineering deck")
+                    voice.command("Yes.")
+                    pump(1200)
+                    assert mw.state == "review" and mw.col.decks.get_current_id() == did
+                    assert js("!!document.querySelector('#qa') && !document.querySelector('#study')", mw.web), design
+                    mw.overview._renderPage()
+                    mw.overview._renderBottom()
+                    mw.overview.refresh()
+                    pump(500)
+                    assert mw.state == "review"
+                    assert js("!!document.querySelector('#qa') && !document.querySelector('#study')", mw.web), design
+                    if design == "native":
+                        addon.open_native_overview(target)
+                        pump(900)
+                        assert mw.state == "overview" and js("!!document.querySelector('#study')", mw.web)
+                        with patch.object(mw.overview, "refresh_if_needed", wraps=mw.overview.refresh_if_needed) as refresh:
+                            allowed = True
+                            done = []
+                            addon.study(str(did), lambda **kw: done.append(kw), valid=lambda: allowed)
+                            allowed = False
+                            pump(500)
+                            assert done and mw.state == "overview" and refresh.called, (done, mw.state, refresh.called)
+                        voice.execute("start", {}, "Start studying")
+                        pump(1200)
+                        assert mw.state == "review" and mw.col.decks.get_current_id() == target
+                        assert js("!!document.querySelector('#qa') && !document.querySelector('#study')", mw.web), design
                 voice.close()
                 addon.go("Decks")
                 pump(1000)
