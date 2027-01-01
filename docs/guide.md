@@ -39,6 +39,8 @@ Pets react to ratings at most once every 32 seconds. Longer runs of **Good** or 
 
 **Pet sound effects** is off by default. Turn it on for short sounds when you pet or pick up your companion, when it bumps into a control, digs or lands, and when it reacts to a rating. Sounds and messages have separate switches.
 
+## Web and AI lookup
+
 In the desktop reviewer, right-click a selection to copy, search or ask an LLM. Right-click without a selection to use the whole card. Drag the divider to resize the browser. Below 820 px at the default size it covers the reviewer. This threshold follows the interface size. Click **×** to return.
 
 **Settings → Study** lets you disable either feature, switch from Google to Bing, DuckDuckGo, Ecosia, Yandex, Brave Search or Qwant, and enable assistants individually. ChatGPT is enabled by default. When enabled assistants share a shortcut, priority goes to ChatGPT, Claude, Gemini, Grok, DeepSeek, Copilot, Muse, then Qwen. Shortcuts lists any cleared bindings the next time you open it.
@@ -75,9 +77,13 @@ In the ChatGPT composer, press **Enter** to send or **Shift+Enter** for a new li
 
 Click the address bar or press **⌘L** on macOS (**Ctrl+L** on Windows and Linux) to edit a URL or search, then press Enter. Right-click it for **Insert draft** after signing in or **Copy prompt** if the editor blocks insertion. Browser storage is kept per Anki profile. If a provider rejects embedded sign-in, **Open in default browser** opens your system browser, which uses its own sessions.
 
+## Shortcuts
+
 **Settings → Shortcuts** accepts two bindings per action. Select a slot and press a key combination, Backspace to clear, or Esc to cancel. Choose a deck to bind a shortcut that starts it directly. Use **Tab+Enter** to study from All decks, **⌘S** to sync and **⌘[** to go back. Windows and Linux use Ctrl in place of ⌘.
 
 Press **Ctrl+D** to find a deck in Swiss, Still or Native. On macOS, **⌘D** also works. BetterAnki keeps your custom shortcuts. The finder opens over your current page. Its search field uses your system’s editing shortcuts. On macOS, Control+A/C/V/X/Z/Y also select all, copy, paste, cut, undo and redo, respectively. Type a deck name or words from its parent path, then click a result or use ↑ and ↓ and press Enter. Esc closes the finder and keeps your place, including during review. If **Show deck overview before studying** is off, choosing a deck starts study immediately.
+
+![The Swiss deck finder showing Astronomy and its subdecks](../Assets/finder.png)
 
 During review, Space or Enter reveals the answer. Keys 1–4 rate it from Again to Easy, and Space also rates it Good.
 
@@ -95,9 +101,11 @@ The study date alone determines the challenge, even when your deck has too few c
 
 Hover over **Show answer** or the space above it to see the remaining counts. The current category is underlined. In Settings, **Show remaining cards** also offers **Never** and **Always**.
 
-![Web demo showing a revealed card alongside the AI prompt preview](images/review.png)
+![Still showing the desktop lookup menu beside a revealed astronomy card](../Assets/review.png)
 
 ## Voice control
+
+![Voice commands for finding a deck, showing the answer and rating a card, with the Swiss voice panel](../Assets/voice.png)
 
 Open **Settings → Voice → Models**. Select one controller and one transcriber. Switch on **Voice control** and grant Anki microphone access when prompted. Whisper and online transcribers are available across platforms. Apple Speech requires macOS 26 or newer. Parakeet Ultra, Cohere Transcribe 2 and Cohere Transcribe 2 Nano run locally on Apple silicon with macOS 15 or newer in packages that include the FluidAudio worker.
 
@@ -164,7 +172,7 @@ Under **Card checks**, select one or more options to see cards matching any sele
 
 **Inconsistencies** checks note fields for missing local files referenced by Anki media markup and mismatched math delimiters, braces or environments. It recognizes MathJax delimiters, double dollars and Anki’s bracketed LaTeX tags. This is a structural check. It does not compile TeX or fetch remote media.
 
-![The browser with a Music Theory note open for editing beside the card list](images/browse.png)
+![Swiss showing card checks and an astronomy note open for editing beside the card list](../Assets/browse.png)
 
 ## Statistics
 
@@ -178,7 +186,7 @@ On Decks, a deck overview or Stats, use the right arrow under **Review activity*
 
 The model uses up to 84 completed days plus today in the selected deck and its subdecks. Recent answers have a 28-day half-life. New-card volume weights the matching weekday three times as heavily and accounts for daily limits and remaining stock. Recall uses both elapsed time and the previous scheduled interval. Learning steps and newly scheduled reviews follow the user's recorded outcomes. Time uses the mean recorded answer duration for each category, falling back to the selected scope’s mean, or ten seconds without any timed answers. These are workload estimates and assume due reviews are attempted on schedule.
 
-![A year of activity in dark mode with a daily heatmap, recall, and answer ratings](images/stats.png)
+![Swiss showing a year of activity, recall, study habits and answer ratings](../Assets/stats.png)
 
 *All screenshots use fictional decks, cards, and study history.*
 
